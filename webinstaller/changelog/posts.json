@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.1",
+  "latest_version": "v4.3.2",
   "posts": [
+    {
+      "version": "v4.3.2",
+      "date": "2026-11-28",
+      "channel": "stable",
+      "tags": ["FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.2",
+      "title": {
+        "en": "Console Sync Forced Rotation Memory Reclamation & esp32dev PNG Marquee Fix",
+        "fr": "Libération Totale RAM en Sync Console & Correctif Marquees PNG esp32dev",
+        "es": "Liberación Total de RAM en Sync Consola y Corrección de Marquees PNG esp32dev"
+      },
+      "summary": {
+        "en": "Forces full eviction of all rotation engines when Console Sync engages (even live without rebooting), reclaims AnimatedGIF buffers before PNGdec on esp32dev, and supports root /_catalog/ SD fallback.",
+        "fr": "Évince intégralement tous les moteurs de rotation dès l'activation de Sync Console (même à chaud sans redémarrer), libère le décodeur GIF avant PNGdec sur esp32dev et supporte /_catalog/ à la racine SD.",
+        "es": "Evicta por completo los motores de rotación al activar Sync Consola (incluso en caliente sin reiniciar), libera AnimatedGIF antes de PNGdec en esp32dev y soporta /_catalog/ en la raíz SD."
+      },
+      "before_after": {
+        "before": {
+          "en": "Enabling Console Sync live left the active rotation engine paused in RAM, and playing a .gif marquee kept 22.6 KB allocated, starving PNGdec (.png marquees) on non-PSRAM esp32dev.",
+          "fr": "Activer Sync Console à chaud laissait l'écran de rotation en pause en RAM et un marquee .gif conservait 22,6 Ko alloués, empêchant le décodage des marquees .png sur esp32dev sans PSRAM.",
+          "es": "Activar Sync Consola en caliente dejaba el motor de rotación en pausa en RAM y un marquee .gif retenía 22,6 KB, impidiendo decodificar marquees .png en placas esp32dev sin PSRAM."
+        },
+        "after": {
+          "en": "Console Sync runs 100% alone in memory with zero paused rotation engines, swaps GIF/PNG decoders cleanly on esp32dev, and resolves root /_catalog/ SD marquees automatically.",
+          "fr": "Sync Console tourne 100 % seul en mémoire sans aucun moteur en pause, alterne proprement les décodeurs GIF/PNG sur esp32dev et résout automatiquement /_catalog/ sur la carte SD.",
+          "es": "Sync Consola se ejecuta 100 % solo en memoria sin motores en pausa, alterna limpiamente los decodificadores GIF/PNG en esp32dev y resuelve automáticamente /_catalog/ en la SD."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX — Forced rotation eviction (`evictAllActiveEnginesForMemory()`) on Console Sync & live WebUI toggle: zero paused rotation engines remain in RAM.",
+          "FIX — Non-PSRAM `esp32dev` (`RGB JAMMA`) releases `AnimatedGIF` (`22.6 KB`) before `PNGdec` marquee decoding and during `GifEngine::pause()`.",
+          "FIX — Automatic `/_catalog/` root SD fallback alongside `/pixelcade/_catalog/` + clarified trilingual `pixelcade_sync` SD instructions."
+        ],
+        "fr": [
+          "FIX — Éviction forcée de la rotation (`evictAllActiveEnginesForMemory()`) dès l'entrée en Sync Console ou bascule WebUI à chaud : zéro moteur en pause en RAM.",
+          "FIX — Libération systématique d'`AnimatedGIF` (`22,6 Ko`) avant `PNGdec` et durant `GifEngine::pause()` sur `esp32dev` (`RGB JAMMA`).",
+          "FIX — Support automatique `/_catalog/` à la racine SD en plus de `/pixelcade/_catalog/` + clarification trilingue du guide `pixelcade_sync`."
+        ],
+        "es": [
+          "FIX — Evicción forzada de la rotación (`evictAllActiveEnginesForMemory()`) al entrar en Sync Consola o conmutar desde WebUI: cero motores en pausa en RAM.",
+          "FIX — Liberación de `AnimatedGIF` (`22,6 KB`) antes de `PNGdec` y en `GifEngine::pause()` en `esp32dev` (`RGB JAMMA`).",
+          "FIX — Soporte automático `/_catalog/` en la raíz SD además de `/pixelcade/_catalog/` + aclaración trilingüe en `pixelcade_sync`."
+        ]
+      }
+    },
     {
       "version": "v4.3.1",
       "date": "2026-11-21",
