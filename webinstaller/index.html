@@ -540,6 +540,46 @@
       box-shadow: 0 0 15px rgba(0, 240, 255, 0.45);
     }
 
+    .companion-card.fighters-card {
+      margin-top: 1.25rem;
+    }
+    .companion-card.fighters-card:hover {
+      transform: translateY(-4px);
+      border-color: rgba(255, 183, 3, 0.42);
+      box-shadow: 0 12px 26px rgba(255, 183, 3, 0.11);
+    }
+    .companion-card.fighters-card:hover::before { background: #ffb703; }
+
+    .companion-badge.fighters {
+      background: rgba(255, 183, 3, 0.14);
+      color: #ffb703;
+      border-color: rgba(255, 183, 3, 0.34);
+    }
+
+    .companion-btn-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.75rem;
+    }
+
+    @media (min-width: 640px) {
+      .companion-btn-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .companion-btn.fighters {
+      border-color: rgba(255, 183, 3, 0.38);
+      background: rgba(255, 183, 3, 0.11);
+    }
+
+    .companion-btn.fighters:hover {
+      background: #ffb703;
+      border-color: #ffb703;
+      color: #000;
+      box-shadow: 0 0 15px rgba(255, 183, 3, 0.45);
+    }
+
     .companion-btn.tools:hover {
       background: var(--accent-green);
       border-color: var(--accent-green);
@@ -1574,6 +1614,22 @@
           </a>
         </div>
       </div>
+
+      <div class="companion-card fighters-card">
+        <div>
+          <span class="companion-badge fighters" data-i18n="fighters_badge">Optional SD Fighter Sprites (.fgt)</span>
+          <h3 data-i18n="fighters_title">Ready-to-Use MUGEN Fighter Packs (fighters_32_esp32.zip &amp; fighters_64_esp32.zip)</h3>
+          <p data-i18n="fighters_desc">Pre-extracted Capcom vs. SNK 2 roster (84 fighters with virtual-ground alignment) ready to extract directly to the root of your MicroSD card — no Python needed.</p>
+        </div>
+        <div class="companion-btn-row">
+          <a id="dl-fighters32-link" class="companion-btn fighters" href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip" target="_blank" rel="noopener">
+            🥊 <span data-i18n="fighters32_btn">Download fighters_32_esp32.zip (32px / TATE)</span>
+          </a>
+          <a id="dl-fighters64-link" class="companion-btn fighters" href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip" target="_blank" rel="noopener">
+            🥊 <span data-i18n="fighters64_btn">Download fighters_64_esp32.zip (64px HD • S3)</span>
+          </a>
+        </div>
+      </div>
     </section>
 
     <!-- TAB 2: BEGINNER'S GUIDE (BOARDS, WIRING, 5V PSU & COMPANION TOOLS APPENDIX) -->
@@ -1803,6 +1859,11 @@
         tools_title: "Companion Tools Pack (ArcadeMatrix-tools.zip)",
         tools_desc: "Standalone bundle (no source repo needed): Recalbox / Batocera / RetroPie sync installer, Pixelcade sync, MUGEN sprite extractor, BDF→AMF font converters, GIF indexer & Home Assistant blueprints.",
         tools_btn: "Download ArcadeMatrix-tools.zip",
+        fighters_badge: "Optional SD Fighter Sprites (.fgt)",
+        fighters_title: "Ready-to-Use MUGEN Fighter Packs (fighters_32_esp32.zip & fighters_64_esp32.zip)",
+        fighters_desc: "Pre-extracted Capcom vs. SNK 2 roster (84 fighters with virtual-ground alignment) ready to extract directly to the root of your MicroSD card — no Python needed.",
+        fighters32_btn: "Download fighters_32_esp32.zip (32px / TATE)",
+        fighters64_btn: "Download fighters_64_esp32.zip (64px HD • S3)",
         tab_guide: "Beginner's Guide",
         warn_guide_cta: "New here? Open the Beginner's Guide (Boards, Wiring, 5V PSU & Tools) →",
         tools_guide_cta: "How to use each tool (Guide Appendix) →"
@@ -1874,6 +1935,11 @@
         tools_title: "Pack d'Outils Compagnons (ArcadeMatrix-tools.zip)",
         tools_desc: "Archive autonome (sans télécharger le code source) : installation Recalbox / Batocera / RetroPie, Pixelcade sync, extracteur MUGEN, convertisseurs de polices BDF→AMF, indexeur GIF et blueprints Home Assistant.",
         tools_btn: "Télécharger ArcadeMatrix-tools.zip",
+        fighters_badge: "Sprites de Combat SD Optionnels (.fgt)",
+        fighters_title: "Packs de Combattants MUGEN Prêts à l'Emploi (fighters_32_esp32.zip & fighters_64_esp32.zip)",
+        fighters_desc: "Roster Capcom vs. SNK 2 pré-extrait (84 combattants avec alignement de sol virtuel) à décompresser directement à la racine de votre MicroSD — sans Python.",
+        fighters32_btn: "Télécharger fighters_32_esp32.zip (32px / TATE)",
+        fighters64_btn: "Télécharger fighters_64_esp32.zip (64px HD • S3)",
         tab_guide: "Guide Débutant",
         warn_guide_cta: "Première installation ? Ouvrir le Guide Débutant (Cartes, Câblage, Alim 5V & Outils) →",
         tools_guide_cta: "Comment utiliser chaque outil (Annexe du Guide) →"
@@ -1945,6 +2011,11 @@
         tools_title: "Paquete de Herramientas (ArcadeMatrix-tools.zip)",
         tools_desc: "Paquete independiente (sin clonar el código fuente): instalador Recalbox / Batocera / RetroPie, Pixelcade sync, extractor MUGEN, conversores de fuentes BDF→AMF, indexador GIF y blueprints Home Assistant.",
         tools_btn: "Descargar ArcadeMatrix-tools.zip",
+        fighters_badge: "Sprites de Lucha SD Opcionales (.fgt)",
+        fighters_title: "Paquetes de Luchadores MUGEN Listos para Usar (fighters_32_esp32.zip y fighters_64_esp32.zip)",
+        fighters_desc: "Plantilla Capcom vs. SNK 2 preextraída (84 luchadores con alineación de suelo virtual) lista para descomprimir en la raíz de tu MicroSD — sin Python.",
+        fighters32_btn: "Descargar fighters_32_esp32.zip (32px / TATE)",
+        fighters64_btn: "Descargar fighters_64_esp32.zip (64px HD • S3)",
         tab_guide: "Guía Principiantes",
         warn_guide_cta: "¿Primera vez? Abre la Guía para Principiantes (Placas, Conexiones, Fuente 5V y Herramientas) →",
         tools_guide_cta: "Cómo usar cada herramienta (Anexo de la Guía) →"
@@ -2386,7 +2457,7 @@
           },
           {
             title: "🥊 mugen_extractor/ — Custom MUGEN Fighters (.fgt)",
-            desc: "Run <code>start_extractor.bat</code> or <code>./start_extractor.sh</code> (auto-installs Pillow) pointing <code>--src</code> to your MUGEN <code>chars/</code> folder, then copy <code>fighters_32/</code> or <code>fighters_64/</code> to your SD card."
+            desc: "Ready-to-use SD packs (no Python): <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_32_esp32.zip</a> (32px / TATE) &amp; <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_64_esp32.zip</a> (64px HD • S3). To extract your own: run <code>start_extractor.bat</code> or <code>./start_extractor.sh</code> pointing <code>--src</code> to your MUGEN <code>chars/</code> folder."
           },
           {
             title: "🔤 font_conversion/ & bdf_to_amfont/ — Custom SD Fonts",
@@ -2454,7 +2525,7 @@
           },
           {
             title: "🥊 mugen_extractor/ — Combattants MUGEN (.fgt)",
-            desc: "Lancez <code>start_extractor.bat</code> ou <code>./start_extractor.sh</code> (installe Pillow automatiquement) en pointant <code>--src</code> vers vos dossiers <code>chars/</code>, puis copiez <code>fighters_32/</code> ou <code>fighters_64/</code> sur la carte SD."
+            desc: "Packs SD prêts à l'emploi (sans Python) : <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_32_esp32.zip</a> (32px / TATE) &amp; <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_64_esp32.zip</a> (64px HD • S3). Pour vos propres persos : lancez <code>start_extractor.bat</code> ou <code>./start_extractor.sh</code> vers votre dossier <code>chars/</code>."
           },
           {
             title: "🔤 font_conversion/ & bdf_to_amfont/ — Polices Personnalisées",
@@ -2522,7 +2593,7 @@
           },
           {
             title: "🥊 mugen_extractor/ — Luchadores MUGEN (.fgt)",
-            desc: "Ejecuta <code>start_extractor.bat</code> o <code>./start_extractor.sh</code> (instala Pillow solo) apuntando <code>--src</code> a <code>chars/</code>, y copia <code>fighters_32/</code> o <code>fighters_64/</code> en tu tarjeta SD."
+            desc: "Paquetes SD listos para usar (sin Python): <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_32_esp32.zip</a> (32px / TATE) y <a href=\"https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip\" target=\"_blank\" rel=\"noopener\" style=\"color:#ffb703;\">fighters_64_esp32.zip</a> (64px HD • S3). Para tus propios personajes: ejecuta <code>start_extractor.bat</code> o <code>./start_extractor.sh</code> apuntando a <code>chars/</code>."
           },
           {
             title: "🔤 font_conversion/ y bdf_to_amfont/ — Fuentes en SD",

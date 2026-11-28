@@ -115,8 +115,7 @@ default - see `SD_CS_PIN` in `include/HardwareProfile.h`) for:
 - `/config/` — your modular domain settings: `network.json` (Wi-Fi/MQTT/Showcase), `hardware.json` (matrix dimensions/driver), `system.json` (timezone/language/night mode), `playlist.json` (rotation), and `instances/*.json` (edit `config/network.json` directly on the card before first boot, or manage everything via the Web UI once Wi-Fi is up).
 - `/gifs/`, playlists of `.gif`/`.raw`/`.png` assets (see `docs/ARCHITECTURE.md` §4 for the format
   differences between the three).
-- `/fighters_32/` or `/fighters_64/` — MUGEN-derived `.fgt` sprite sheets (see
-  `tools/mugen_extractor/README.md` to generate your own from MUGEN character files).
+- `/fighters_32/` or `/fighters_64/` — MUGEN-derived `.fgt` sprite sheets: download the ready-to-use **[`fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** (32px / TATE) or **[`fighters_64_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip)** (64px HD on ESP32-S3) and extract directly to the root of your SD card, or see `tools/mugen_extractor/README.md` to generate your own from MUGEN character files.
 - Optionally `/fonts/*.amf` — custom SD-loadable bitmap fonts (see `docs/DEVELOPER.md`'s
   "Loading a custom bitmap font from SD" section and `tools/bdf_to_amfont/`).
 

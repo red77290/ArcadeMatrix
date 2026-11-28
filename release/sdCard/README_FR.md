@@ -21,6 +21,11 @@ sdCard/
   └─ gif_indexation/        <- outil côté PC, PAS nécessaire sur la carte SD elle-même (voir ci-dessous)
 ```
 
+## Packs de Combattants Prêts à l'Emploi (`fighters_32_esp32.zip` & `fighters_64_esp32.zip`)
+Pour garder `ArcadeMatrix-sdcard.zip` léger, des packs optionnels de sprites MUGEN pré-extraits (`.fgt` + `index.txt` / `index.json`) sont disponibles en téléchargement séparé — décompressez-les directement à la racine de votre carte SD (`SD:/fighters_32/` ou `SD:/fighters_64/`), sans installer Python :
+- **[⬇️ Télécharger `fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** — pour dalles **32px de haut** (`64×32`, `128×32`) & panneaux verticaux **TATE** (`32×128`, `64×128`) sur ESP32 Standard & ESP32-S3.
+- **[⬇️ Télécharger `fighters_64_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip)** — pour dalles **64px HD** (`128×64`, `256×64`) sur ESP32-S3 (avec PSRAM).
+
 ## À propos de `gif_indexation/`
 Ce sous-dossier est une copie de confort de `tools/gif_indexation/` du dépôt principal - les
 scripts qui régénèrent `gifs/playlists.json` après ajout/suppression de dossiers de GIF. **Ils

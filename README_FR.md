@@ -177,7 +177,9 @@ Le dossier `config/` situé à la racine de votre carte SD répartit les réglag
 Ouvrez les fichiers fournis dans le dossier `release/sdCard/config/` (ou consultez `docs/CONFIGURATION_FR.md`) pour voir toutes les valeurs possibles.
 
 ## Extraction des sprites MUGEN (script `mugen_extractor.py`)
-Pour afficher des combattants dans le module `SPRITES`, l'ESP32 attend des fichiers bruts `.fgt`. Comme l'ESP32 n'est pas assez puissant pour décoder nativement les formats complexes de personnages MUGEN, nous fournissons un script Python sur mesure pour les convertir et générer un manifeste `index.txt` contenant des boîtes englobantes parfaites et les valeurs de sol virtuel.
+Pour afficher des combattants dans le module `SPRITES`, l'ESP32 attend des fichiers bruts `.fgt`. Comme l'ESP32 n'est pas assez puissant pour décoder nativement les formats complexes de personnages MUGEN, nous fournissons à la fois des **packs carte SD prêts à l'emploi** et un script Python sur mesure pour convertir vos propres personnages avec boîtes englobantes et sol virtuel.
+
+> 💡 **Packs Prêts à l'Emploi (Sans Python) :** Téléchargez **[⬇️ `fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** (`64×32`, `128×32` & TATE vertical) ou **[⬇️ `fighters_64_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip)** (`128×64` & `256×64` HD sur ESP32-S3 PSRAM) et décompressez-les directement à la racine de votre carte SD (`SD:/fighters_32/` ou `SD:/fighters_64/`).
 
 ### Comment utiliser l'extracteur :
 1. Assurez-vous d'avoir Python 3 installé avec la bibliothèque `Pillow` (`pip install Pillow`), ou lancez simplement `mugen_extractor/start_extractor.sh`/`.bat` qui s'en charge automatiquement pour vous.

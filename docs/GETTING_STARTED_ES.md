@@ -95,7 +95,7 @@ El firmware necesita una tarjeta SD externa (cableada según `docs/WIRING_ES.md`
 defecto; consulta `SD_CS_PIN` en `include/HardwareProfile.h`) para:
 - `/config/` — tus ajustes modulares por dominio: `network.json` (Wi-Fi/MQTT/Showcase), `hardware.json` (dimensiones de matriz/driver), `system.json` (zona horaria/idioma/modo noche), `playlist.json` (rotación) e `instances/*.json` (edita `config/network.json` directamente en la tarjeta antes del primer arranque, o mediante la interfaz web una vez que el Wi-Fi esté activo).
 - `/gifs/`, playlists de assets `.gif`/`.raw`/`.png` (consulta §4 de `docs/ARCHITECTURE_ES.md` para ver las diferencias de formato entre los tres).
-- `/fighters_32/` o `/fighters_64/` — hojas de sprites `.fgt` derivadas de MUGEN (consulta `tools/mugen_extractor/README_ES.md` para generar las tuyas a partir de archivos de personajes MUGEN).
+- `/fighters_32/` o `/fighters_64/` — hojas de sprites `.fgt` derivadas de MUGEN: descarga los paquetes listos para usar **[`fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** (32px / TATE) o **[`fighters_64_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip)** (64px HD en ESP32-S3) y descomprímelos en la raíz de la SD, o consulta `tools/mugen_extractor/README_ES.md` para generar los tuyos.
 - Opcionalmente `/fonts/*.amf` — fuentes bitmap personalizadas cargables desde la SD (consulta la sección «Cargar una fuente bitmap personalizada desde la SD» de `docs/DEVELOPER_ES.md` y `tools/bdf_to_amfont/`).
 
 Se admiten tarjetas formateadas en **FAT32** o **exFAT** de forma nativa mediante `SdFat`.
