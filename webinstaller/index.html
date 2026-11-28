@@ -1612,7 +1612,7 @@
         <div class="kpi-card">
           <div class="kpi-label" data-i18n="kpi_adoption">Latest Firmware Adoption</div>
           <div class="kpi-value" id="kpi-adoption-val">—</div>
-          <div class="kpi-sub" id="kpi-latest-ver">Latest: v4.3.2</div>
+          <div class="kpi-sub" id="kpi-latest-ver">Latest: v4.3.3</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label" data-i18n="kpi_top_res">Top Board &amp; HUB75 Size</div>
@@ -1953,8 +1953,51 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.2",
+      latest_version: "v4.3.3",
       posts: [
+        {
+          version: "v4.3.3",
+          date: "2026-11-28",
+          tags: ["FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.3",
+          title: {
+            en: "Local SD Marquee Timeout Headroom & pixelcade_sync Recalbox System Mapping",
+            fr: "Marge Timeout Carte SD Locale & Mapping Recalbox dans pixelcade_sync",
+            es: "Margen de Timeout SD Local y Mapeo Recalbox en pixelcade_sync"
+          },
+          summary: {
+            en: "Raises SD lock timeouts across Console Sync local marquee & _catalog lookups so slow FAT32/exFAT cards never skip artwork, and maps Recalbox/Batocera system names (megadrive -> genesis, fbneo -> mame, ps1 -> psx) in pixelcade_sync.",
+            fr: "Augmente confortablement les timeouts d'accès carte SD en Sync Console pour ne jamais sauter _catalog sur les cartes FAT32/exFAT lentes, et mappe automatiquement les noms Recalbox/Batocera (megadrive -> genesis, fbneo -> mame, ps1 -> psx) dans pixelcade_sync.",
+            es: "Amplía los timeouts de acceso a tarjeta SD en Sync Consola para no omitir _catalog en tarjetas FAT32/exFAT lentas, y mapea automáticamente nombres Recalbox/Batocera (megadrive -> genesis, fbneo -> mame, ps1 -> psx) en pixelcade_sync."
+          },
+          before_after: {
+            before: {
+              en: "A short 10 ms SD lock timeout could skip _catalog marquee lookup when closing the previous asset, and filtering pixelcade_sync with Recalbox names like megadrive copied the 2-file folder instead of genesis (1,048 marquees).",
+              fr: "Un timeout SD court de 10 ms pouvait sauter la lecture _catalog lors de la fermeture de l'image précédente, et filtrer pixelcade_sync avec megadrive copiait le dossier de 2 images au lieu de genesis (1 048 marquees).",
+              es: "Un timeout SD corto de 10 ms podía omitir la lectura de _catalog al cerrar la imagen previa, y filtrar pixelcade_sync con megadrive copiaba la carpeta de 2 archivos en lugar de genesis (1.048 marquees)."
+            },
+            after: {
+              en: "Comfortable 250–500 ms SD lock timeouts with automatic Core 0 handoff and 289 canonical Recalbox/Batocera system aliases in pixelcade_sync.{sh,ps1}.",
+              fr: "Timeouts SD confortables de 250–500 ms avec relais automatique sur Core 0 et 289 alias systèmes Recalbox/Batocera dans pixelcade_sync.{sh,ps1}.",
+              es: "Timeouts SD amplios de 250–500 ms con relevo automático en Core 0 y 289 alias de sistemas Recalbox/Batocera en pixelcade_sync.{sh,ps1}."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX — Raised `SdLockGuard` timeouts (`250 ms` Core 1 / `500 ms` Core 0) with Core 0 fallback when SD is busy and zero negative-cache poisoning on lock contention.",
+              "FIX — Mapped 289 Recalbox/Batocera/RetroPie system IDs (`megadrive` -> `genesis`, `fbneo` -> `mame`, `ps1` -> `psx`, `saturn` -> `sega_saturn`, `nds` -> `nintendo_ds`, etc.) + `console.csv` in `pixelcade_sync.sh` & `pixelcade_sync.ps1`."
+            ],
+            fr: [
+              "FIX — Timeouts `SdLockGuard` relevés (`250 ms` Core 1 / `500 ms` Core 0) avec relais Core 0 si la SD est occupée et protection du cache négatif.",
+              "FIX — Mapping automatique de 289 identifiants Recalbox/Batocera/RetroPie (`megadrive` -> `genesis`, `fbneo` -> `mame`, `ps1` -> `psx`, `saturn` -> `sega_saturn`, `nds` -> `nintendo_ds`, etc.) + `console.csv` dans `pixelcade_sync.sh` et `pixelcade_sync.ps1`."
+            ],
+            es: [
+              "FIX — Timeouts `SdLockGuard` ampliados (`250 ms` Core 1 / `500 ms` Core 0) con relevo en Core 0 si la SD está ocupada y protección de caché negativa.",
+              "FIX — Mapeo automático de 289 identificadores Recalbox/Batocera/RetroPie (`megadrive` -> `genesis`, `fbneo` -> `mame`, `ps1` -> `psx`, `saturn` -> `sega_saturn`, `nds` -> `nintendo_ds`, etc.) + `console.csv` en `pixelcade_sync.sh` y `pixelcade_sync.ps1`."
+            ]
+          }
+        },
         {
           version: "v4.3.2",
           date: "2026-11-28",
@@ -2243,7 +2286,7 @@
           new_7d: 0,
           new_30d: 0,
           total_known: 0,
-          latest_version: "v4.3.2",
+          latest_version: "v4.3.3",
           latest_adoption_pct: 0,
           github_downloads_total: 0,
           github_latest_downloads: 0
@@ -2889,7 +2932,7 @@
       const totalKnown = Number(kpis.total_known || 0);
       const new30d = Number(kpis.new_30d || 0);
       const new7d = Number(kpis.new_7d || 0);
-      const latestVer = kpis.latest_version || "v4.3.2";
+      const latestVer = kpis.latest_version || "v4.3.3";
       const adoptionPct = Number(kpis.latest_adoption_pct || 0);
 
       document.getElementById("kpi-active-val").textContent = isLive ? String(active30d) : "—";

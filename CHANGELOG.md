@@ -4,6 +4,11 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.3] - 2026-11-28
+
+### Fixed
+- **Local SD Marquee Lock Headroom & `pixelcade_sync` Recalbox System Alias Mapping**: Raised `SdLockGuard` timeouts across `FrontendSyncEngine` (`250 ms` on Core 1 event transitions with automatic Core 0 handoff when busy, `500 ms` across all Core 0 catalog/artwork probes, and zero negative-cache poisoning on transient SD lock contention) so slow FAT32/exFAT SD cards closing a previous marquee never skip `_catalog` resolution; mapped all 289 Recalbox/Batocera/RetroPie system IDs (`megadrive` -> `genesis` + `megadrive`, `fbneo` -> `mame`, `ps1` -> `psx`, `saturn` -> `sega_saturn`, `nds` -> `nintendo_ds`, etc.) and `console.csv` extraction in both `pixelcade_sync.sh` and `pixelcade_sync.ps1`.
+
 ## [4.3.2] - 2026-11-28
 
 ### Fixed
