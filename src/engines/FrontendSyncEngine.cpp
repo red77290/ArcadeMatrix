@@ -3056,7 +3056,7 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
         if (!isSystem) {
             bool hasLocalCatalog = false;
             {
-                SdLockGuard guard(pdMS_TO_TICKS(10));
+                SdLockGuard guard(pdMS_TO_TICKS(250));
                 if (guard) {
                     char catPath[96];
                     if (primaryFolder && primaryFolder[0] != '\0') {
@@ -3075,6 +3075,9 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
                             hasLocalCatalog = sd.exists(catPath);
                         }
                     }
+                } else {
+                    // SD bus is actively busy (e.g. closing previous asset): hand off to Core 0 worker instead of dropping!
+                    hasLocalCatalog = true;
                 }
             }
             if (!hasLocalCatalog) {
@@ -3084,14 +3087,28 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
     } else if (WiFi.status() != WL_CONNECTED && !isSystem) {
         // Offline on PSRAM boards: still allow local SD `_catalog` resolution if present
         bool hasLocalCatalog = false;
-        SdLockGuard guard(pdMS_TO_TICKS(10));
-        if (guard && primaryFolder && primaryFolder[0] != '\0') {
-            char catPath[96];
-            snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", primaryFolder);
-            hasLocalCatalog = sd.exists(catPath);
-            if (!hasLocalCatalog) {
-                snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", primaryFolder);
-                hasLocalCatalog = sd.exists(catPath);
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(250));
+            if (guard) {
+                char catPath[96];
+                if (primaryFolder && primaryFolder[0] != '\0') {
+                    snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", primaryFolder);
+                    hasLocalCatalog = sd.exists(catPath);
+                    if (!hasLocalCatalog) {
+                        snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", primaryFolder);
+                        hasLocalCatalog = sd.exists(catPath);
+                    }
+                }
+                if (!hasLocalCatalog && secondaryFolder && secondaryFolder[0] != '\0') {
+                    snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", secondaryFolder);
+                    hasLocalCatalog = sd.exists(catPath);
+                    if (!hasLocalCatalog) {
+                        snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", secondaryFolder);
+                        hasLocalCatalog = sd.exists(catPath);
+                    }
+                }
+            } else {
+                hasLocalCatalog = true;
             }
         }
         if (!hasLocalCatalog) {
@@ -3198,10 +3215,10 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     char cleanGameStripped[96] = "";
     engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(gameRaw, cleanGameStripped, sizeof(cleanGameStripped));
 
-    // Fast Core 1 local SD cache probe (< 3 ms, bounded 15 ms lock, checks only existing directories)
+    // Fast Core 1 local SD cache probe (< 3 ms when idle, bounded 250 ms lock, checks only existing directories)
     char foundArtPath[128] = "";
     {
-        SdLockGuard guard(pdMS_TO_TICKS(15));
+        SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard) {
             const char* candFolders[4] = {
                 primaryFolder.c_str(),
@@ -3319,7 +3336,7 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
     // Full `sysVariants` SD & `_catalog` resolution runs asynchronously on Core 0.
     char foundArtPath[128] = "";
     {
-        SdLockGuard guard(pdMS_TO_TICKS(10));
+        SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard && sysStem[0] != '\0') {
             char defaultStem[104] = "";
             snprintf(defaultStem, sizeof(defaultStem), "default-%s", sysStem);
@@ -3415,7 +3432,7 @@ void FrontendSyncEngine::processWorkerArtJob(
             if (downloaded || isCancelled()) break;
             bool dirExists = false;
             {
-                SdLockGuard guard(pdMS_TO_TICKS(100));
+                SdLockGuard guard(pdMS_TO_TICKS(500));
                 if (guard) {
                     dirExists = sd.exists(cDir);
                 }
@@ -3424,7 +3441,7 @@ void FrontendSyncEngine::processWorkerArtJob(
 
             for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
                 if (isCancelled()) return;
-                SdLockGuard guard(pdMS_TO_TICKS(100));
+                SdLockGuard guard(pdMS_TO_TICKS(500));
                 if (!guard) break;
                 char probe[128];
                 snprintf(probe, sizeof(probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
@@ -3494,7 +3511,7 @@ void FrontendSyncEngine::processWorkerArtJob(
 
                 // 1. Check if `pixelcade_sync` already placed the matched file (or fallback) on the SD card (0 network / 0 TLS!)
                 {
-                    SdLockGuard guard(pdMS_TO_TICKS(100));
+                    SdLockGuard guard(pdMS_TO_TICKS(500));
                     if (guard) {
                         for (size_t ci = 0U; ci < 2U && !downloaded; ++ci) {
                             const char* cand = candidates[ci];
@@ -3516,6 +3533,8 @@ void FrontendSyncEngine::processWorkerArtJob(
                                 break;
                             }
                         }
+                    } else {
+                        allFoldersConfirmedMiss = false;
                     }
                 }
                 if (downloaded) break;
@@ -3560,18 +3579,39 @@ void FrontendSyncEngine::processWorkerArtJob(
             }
             // If `hasCatalog` is true and `findMatchInCatalogFile` returned false, the folder
             // definitively does NOT contain this marquee — zero 404 probes needed!
-        } else if (!catalog404 && hasPsram && WiFi.status() == WL_CONNECTED) {
-            // Transient network/SD error fetching catalog on PSRAM board: bounded 2-candidate direct fallback
+        } else if (!catalog404) {
             allFoldersConfirmedMiss = false;
-            const char* saveDir = job.isSystem ? "console" : job.primaryFolder;
-            if (job.isSystem) {
-                const size_t limit = (sysVariants.size() < 2U) ? sysVariants.size() : 2U;
-                for (size_t vi = 0U; vi < limit && !downloaded; ++vi) {
-                    if (isCancelled()) return;
-                    String candPng = sysVariants[vi].name + ".png";
+            if (hasPsram && WiFi.status() == WL_CONNECTED) {
+                // Transient network/SD error fetching catalog on PSRAM board: bounded 2-candidate direct fallback
+                const char* saveDir = job.isSystem ? "console" : job.primaryFolder;
+                if (job.isSystem) {
+                    const size_t limit = (sysVariants.size() < 2U) ? sysVariants.size() : 2U;
+                    for (size_t vi = 0U; vi < limit && !downloaded; ++vi) {
+                        if (isCancelled()) return;
+                        String candPng = sysVariants[vi].name + ".png";
+                        if (downloadExactPixelcadeFile(
+                                "console",
+                                candPng.c_str(),
+                                saveDir,
+                                job.localStem,
+                                job.reqId,
+                                session,
+                                savedPath,
+                                sizeof(savedPath),
+                                nullptr)) {
+                            downloaded = true;
+                            break;
+                        }
+                    }
+                } else if (fi == 0U && job.query[0] != '\0') {
+                    char stripped[96] = "";
+                    engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(job.query, stripped, sizeof(stripped));
+                    const char* base = (stripped[0] != '\0') ? stripped : job.query;
+                    char candName[112];
+                    snprintf(candName, sizeof(candName), "%s.png", base);
                     if (downloadExactPixelcadeFile(
-                            "console",
-                            candPng.c_str(),
+                            folder,
+                            candName,
                             saveDir,
                             job.localStem,
                             job.reqId,
@@ -3580,26 +3620,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                             sizeof(savedPath),
                             nullptr)) {
                         downloaded = true;
-                        break;
                     }
-                }
-            } else if (fi == 0U && job.query[0] != '\0') {
-                char stripped[96] = "";
-                engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(job.query, stripped, sizeof(stripped));
-                const char* base = (stripped[0] != '\0') ? stripped : job.query;
-                char candName[112];
-                snprintf(candName, sizeof(candName), "%s.png", base);
-                if (downloadExactPixelcadeFile(
-                        folder,
-                        candName,
-                        saveDir,
-                        job.localStem,
-                        job.reqId,
-                        session,
-                        savedPath,
-                        sizeof(savedPath),
-                        nullptr)) {
-                    downloaded = true;
                 }
             }
         }
@@ -3654,9 +3675,11 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     char altRootPath[96];
     snprintf(altRootPath, sizeof(altRootPath), "/_catalog/%s.txt", folder);
 
+    bool sdChecked = false;
     {
-        SdLockGuard guard(pdMS_TO_TICKS(100));
+        SdLockGuard guard(pdMS_TO_TICKS(500));
         if (guard) {
+            sdChecked = true;
             const char* localCandidates[2] = { finalPath, altRootPath };
             for (size_t ci = 0U; ci < 2U; ++ci) {
                 const char* candPath = localCandidates[ci];
@@ -3681,7 +3704,7 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
 
     // Non-PSRAM boards (`esp32dev`) NEVER perform live HTTPS catalog downloads: SD-only!
     if (!hardwareHAL.capabilities().hasPsram || WiFi.status() != WL_CONNECTED) {
-        outDefinitive404 = true;
+        outDefinitive404 = sdChecked;
         return false;
     }
 
@@ -3930,7 +3953,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
             FsFile catFile{};
             size_t fileSize = 0U;
             {
-                SdLockGuard guard(pdMS_TO_TICKS(300));
+                SdLockGuard guard(pdMS_TO_TICKS(500));
                 if (guard && sd.exists(catalogPath)) {
                     catFile = sd.open(catalogPath, FILE_OPEN_READ);
                     if (catFile) {
@@ -3958,7 +3981,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
                                 : kPsramLoadChunk;
                             int nRead = 0;
                             {
-                                SdLockGuard guard(pdMS_TO_TICKS(300));
+                                SdLockGuard guard(pdMS_TO_TICKS(500));
                                 if (!guard) {
                                     cancelled = true;
                                     break;
@@ -4028,7 +4051,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
 
         FsFile catFile{};
         {
-            SdLockGuard guard(pdMS_TO_TICKS(300));
+            SdLockGuard guard(pdMS_TO_TICKS(500));
             if (!guard || !sd.exists(catalogPath)) return false;
             catFile = sd.open(catalogPath, FILE_OPEN_READ);
             if (!catFile) return false;
@@ -4045,7 +4068,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
 
             int nRead = 0;
             {
-                SdLockGuard guard(pdMS_TO_TICKS(300));
+                SdLockGuard guard(pdMS_TO_TICKS(500));
                 if (!guard) {
                     cancelled = true;
                     break;

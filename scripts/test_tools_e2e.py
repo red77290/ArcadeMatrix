@@ -1002,13 +1002,20 @@ class CompanionToolsE2ETest(unittest.TestCase):
     def test_05_pixelcade_sync_sh_and_ps1_parity(self) -> None:
         mock_zip = os.path.join(self.work_dir, "mock_pixelcade.zip")
         with zipfile.ZipFile(mock_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("pixelcade-master/console.csv", "megadrive,genesis\n")
             zf.writestr("pixelcade-master/mame/pacman.png", b"\x89PNG\r\n\x1a\nPACMAN")
             zf.writestr("pixelcade-master/mame/sf2.gif", b"GIF89aSF2")
             zf.writestr("pixelcade-master/snes/smw.png", b"\x89PNG\r\n\x1a\nSMW")
+            zf.writestr("pixelcade-master/genesis/sonic.png", b"\x89PNG\r\n\x1a\nSONIC")
+            zf.writestr("pixelcade-master/megadrive/jp_only.png", b"\x89PNG\r\n\x1a\nMDJP")
+            zf.writestr("pixelcade-master/psx/sotn.png", b"\x89PNG\r\n\x1a\nSOTN")
             zf.writestr("pixelcade-master/console/mame.png", b"\x89PNG\r\n\x1a\nCONSOLE_MAME")
-            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\nmame\nsnes\n")
+            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\ngenesis\nmame\nmegadrive\npsx\nsnes\n")
             zf.writestr("pixelcade-master/_catalog/mame.txt", "pacman.png\nsf2.gif\n")
             zf.writestr("pixelcade-master/_catalog/snes.txt", "smw.png\n")
+            zf.writestr("pixelcade-master/_catalog/genesis.txt", "sonic.png\n")
+            zf.writestr("pixelcade-master/_catalog/megadrive.txt", "jp_only.png\n")
+            zf.writestr("pixelcade-master/_catalog/psx.txt", "sotn.png\n")
             zf.writestr("pixelcade-master/scripts/generate_catalog.py", "# ignored\n")
 
         dest_sh = os.path.join(self.work_dir, "px_out_sh")
@@ -1016,7 +1023,13 @@ class CompanionToolsE2ETest(unittest.TestCase):
         env = os.environ.copy()
         env["LOCAL_ZIP"] = mock_zip
         env["DEST"] = dest_sh
-        r_sh = subprocess.run(["bash", px_sh, "mame"], capture_output=True, text=True, env=env, timeout=15)
+        r_sh = subprocess.run(
+            ["bash", px_sh, "megadrive,fbneo,ps1"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+        )
         self.assertEqual(r_sh.returncode, 0, f"pixelcade_sync.sh failed:\n{r_sh.stdout}\n{r_sh.stderr}")
 
         def collect_rel_files(base: str) -> set[str]:
@@ -1027,11 +1040,18 @@ class CompanionToolsE2ETest(unittest.TestCase):
             return out
 
         expected_files = {
+            "console.csv",
             "mame/pacman.png",
             "mame/sf2.gif",
+            "genesis/sonic.png",
+            "megadrive/jp_only.png",
+            "psx/sotn.png",
             "console/mame.png",
             "_catalog/_folders.txt",
             "_catalog/mame.txt",
+            "_catalog/genesis.txt",
+            "_catalog/megadrive.txt",
+            "_catalog/psx.txt",
         }
         self.assertEqual(collect_rel_files(dest_sh), expected_files)
 
@@ -1051,7 +1071,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
                     "-Dest",
                     dest_ps1,
                     "-Systems",
-                    "mame",
+                    "megadrive,fbneo,ps1",
                 ],
                 cwd=ROOT_DIR,
                 capture_output=True,

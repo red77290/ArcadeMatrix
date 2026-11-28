@@ -140,6 +140,7 @@ try {
     $artworkBySystem = New-Object 'System.Collections.Generic.Dictionary[string,System.Collections.Generic.List[System.IO.Compression.ZipArchiveEntry]]' ([System.StringComparer]::OrdinalIgnoreCase)
     # fileName -> ZipArchiveEntry inside _catalog/
     $catalogEntries = New-Object 'System.Collections.Generic.Dictionary[string,System.IO.Compression.ZipArchiveEntry]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $consoleCsvEntry = $null
 
     $prefixWithSlash = "$rootPrefix/"
     foreach ($entry in $zipArchive.Entries) {
@@ -154,6 +155,11 @@ try {
         $topDir = $parts[0]
         if ([string]::IsNullOrEmpty($topDir)) { continue }
         if (($topDir -eq ".") -or ($topDir -eq "..") -or $topDir.Contains("..") -or ($topDir.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0)) {
+            continue
+        }
+
+        if ($parts.Length -eq 1 -and $topDir.Equals("console.csv", [System.StringComparison]::OrdinalIgnoreCase)) {
+            $consoleCsvEntry = $entry
             continue
         }
 
@@ -198,8 +204,119 @@ try {
         exit 1
     }
 
+    # Mirrors `PixelcadeArtResolver::mapSystemToPixelcadeFolder()` + regional companion folders
+    # so Recalbox/Batocera/RetroPie system IDs (e.g. `megadrive`, `fbneo`, `ps1`, `saturn`, `nds`)
+    # always extract the exact Pixelcade folders & `_catalog/*.txt` manifests expected by the ESP32!
+    $systemAliasMap = @{
+        "mame" = @("mame"); "mame2003" = @("mame"); "mame2003plus" = @("mame"); "mame2010" = @("mame")
+        "fbneo" = @("mame"); "fba" = @("mame"); "fbalibretro" = @("mame"); "arcade" = @("mame"); "hbmame" = @("mame")
+        "cps" = @("mame"); "cps1" = @("mame", "capcom_play_system"); "cps2" = @("mame", "capcom_play_system_ii"); "cps3" = @("mame", "capcom_play_system_iii")
+        "capcom" = @("mame"); "konami" = @("mame"); "konamigx" = @("mame"); "taito" = @("mame"); "taitognet" = @("mame")
+        "dataeast" = @("mame"); "deco" = @("mame"); "midway" = @("mame"); "irem" = @("mame"); "iremm72" = @("mame"); "iremm92" = @("mame")
+        "namco" = @("mame"); "namcosystem10" = @("mame"); "namcosystem11" = @("mame"); "namcosystem12" = @("mame")
+        "namcosystem21" = @("mame"); "namcosystem22" = @("mame"); "namcosystem246" = @("mame"); "namcosystem256" = @("mame")
+        "toaplan" = @("mame"); "technos" = @("mame"); "tecmo" = @("mame"); "koeitecmo" = @("mame")
+        "psikyo" = @("mame"); "kaneko" = @("mame"); "atlus" = @("mame"); "seta" = @("mame"); "sunsoft" = @("mame")
+        "videosystem" = @("mame"); "nmk" = @("mame"); "visco" = @("mame"); "raizing" = @("mame"); "eighting" = @("mame")
+        "banpresto" = @("mame"); "jaleco" = @("mame"); "nichibutsu" = @("mame"); "seibu" = @("mame"); "snk" = @("mame")
+        "sammy" = @("mame"); "gaelco" = @("mame"); "igs" = @("mame"); "pgm" = @("mame"); "williams" = @("mame")
+        "bally" = @("mame"); "gottlieb" = @("mame"); "stern" = @("mame"); "universal" = @("mame"); "exidy" = @("mame")
+        "cinematronics" = @("mame"); "atari" = @("mame"); "sega" = @("mame")
+        "segasystem1" = @("mame"); "segasystem2" = @("mame"); "segasystem16" = @("mame"); "segasystem18" = @("mame")
+        "segasystem24" = @("mame"); "segasystem32" = @("mame"); "segachihiro" = @("mame"); "segahikaru" = @("mame")
+        "hikaru" = @("mame"); "chihiro" = @("mame"); "model3" = @("mame"); "segamodel3" = @("mame")
+        "gw" = @("mame"); "gameandwatch" = @("mame")
+        "nintendoarcade" = @("nintendo_arcade_systems")
+        "cave" = @("cave"); "cave3rd" = @("cave")
+        "neogeo" = @("neogeo"); "neogeomvs" = @("snk_neo_geo_mvs"); "neogeoaes" = @("snk_neo_geo_aes")
+        "neogeocd" = @("snk_neo_geo_cd", "neogeo"); "neocdz" = @("snk_neo_geo_cd", "neogeo")
+        "naomi" = @("sega_naomi"); "naomi2" = @("sega_naomi"); "naomigd" = @("sega_naomi"); "seganaomi" = @("sega_naomi")
+        "atomiswave" = @("sammy_atomiswave"); "sammyatomiswave" = @("sammy_atomiswave")
+        "model2" = @("sega_model_2"); "segamodel2" = @("sega_model_2")
+        "stv" = @("sega_st-v"); "segastv" = @("sega_st-v")
+        "triforce" = @("sega_triforce", "triforce"); "segatriforce" = @("sega_triforce", "triforce")
+        "lindbergh" = @("teknoparrot"); "segalindbergh" = @("teknoparrot"); "teknoparrot" = @("teknoparrot")
+        "ringedge" = @("sega_ring"); "ringwide" = @("sega_ring"); "segaringedge" = @("sega_ring"); "segaringwide" = @("sega_ring")
+        "taitotypex" = @("taito_type_x"); "typex" = @("taito_type_x")
+        "daphne" = @("daphne"); "hypseus" = @("daphne")
+        "singe" = @("daphne_singe", "daphne"); "daphnesinge" = @("daphne_singe", "daphne")
+        "actionmax" = @("wow_action_max"); "americanlasergames" = @("american_laser_games"); "alg" = @("american_laser_games")
+        "lightgun" = @("gun_games"); "gungames" = @("gun_games")
+        "nes" = @("nes", "nintendo_famicom"); "nintendoentertainmentsystem" = @("nes", "nintendo_famicom")
+        "famicom" = @("nintendo_famicom", "nes"); "fc" = @("nintendo_famicom", "nes"); "nintendofamicom" = @("nintendo_famicom", "nes")
+        "fds" = @("nintendo_famicom_disk_system", "nes"); "famicomdisksystem" = @("nintendo_famicom_disk_system", "nes")
+        "snes" = @("snes", "nintendo_super_famicom"); "supernintendo" = @("snes", "nintendo_super_famicom")
+        "snesmsu1" = @("snes", "nintendo_super_famicom"); "snesturbo" = @("snes", "nintendo_super_famicom")
+        "sfc" = @("nintendo_super_famicom", "snes"); "superfamicom" = @("nintendo_super_famicom", "snes")
+        "satellaview" = @("nintendo_satellaview"); "bsx" = @("nintendo_satellaview")
+        "sufami" = @("nintendo_sufami_turbo"); "sufamiturbo" = @("nintendo_sufami_turbo")
+        "n64" = @("n64"); "nintendo64" = @("n64"); "n64dd" = @("n64")
+        "gc" = @("nintendo_gamecube"); "gamecube" = @("nintendo_gamecube"); "ngc" = @("nintendo_gamecube"); "nintendogamecube" = @("nintendo_gamecube")
+        "wii" = @("nintendo_wii"); "nintendowii" = @("nintendo_wii"); "wiiware" = @("nintendo_wii")
+        "wiiu" = @("nintendo_wii_u"); "nintendowiiu" = @("nintendo_wii_u")
+        "switch" = @("nintendo_switch"); "nintendoswitch" = @("nintendo_switch")
+        "gb" = @("gb"); "gameboy" = @("gb"); "sgb" = @("gb"); "supergameboy" = @("gb")
+        "gbc" = @("gbc"); "gameboycolor" = @("gbc")
+        "gba" = @("gba"); "gameboyadvance" = @("gba")
+        "nds" = @("nintendo_ds"); "ds" = @("nintendo_ds"); "nintendods" = @("nintendo_ds")
+        "3ds" = @("nintendo_3ds"); "n3ds" = @("nintendo_3ds"); "nintendo3ds" = @("nintendo_3ds")
+        "virtualboy" = @("virtualboy"); "vb" = @("virtualboy")
+        "sg1000" = @("sega_sg-1000"); "segasg1000" = @("sega_sg-1000")
+        "mastersystem" = @("mastersystem"); "sms" = @("mastersystem"); "segamastersystem" = @("mastersystem")
+        "megadrive" = @("genesis", "megadrive"); "genesis" = @("genesis", "megadrive")
+        "segamegadrive" = @("genesis", "megadrive"); "segagenesis" = @("genesis", "megadrive")
+        "megadrivejp" = @("megadrive", "genesis")
+        "segacd" = @("segacd"); "megacd" = @("segacd"); "mcd" = @("segacd")
+        "sega32x" = @("sega32x"); "32x" = @("sega32x"); "mega32x" = @("sega32x")
+        "saturn" = @("sega_saturn"); "segasaturn" = @("sega_saturn")
+        "dreamcast" = @("dreamcast"); "dc" = @("dreamcast"); "segadreamcast" = @("dreamcast")
+        "gamegear" = @("gamegear"); "gg" = @("gamegear"); "segagamegear" = @("gamegear")
+        "psx" = @("psx"); "ps1" = @("psx"); "playstation" = @("psx"); "sonyplaystation" = @("psx")
+        "ps2" = @("ps2"); "playstation2" = @("ps2"); "sonyplaystation2" = @("ps2")
+        "ps3" = @("sony_playstation_3"); "playstation3" = @("sony_playstation_3"); "sonyplaystation3" = @("sony_playstation_3")
+        "psp" = @("psp"); "playstationportable" = @("psp")
+        "pspminis" = @("sony_playstation_minis"); "psminis" = @("sony_playstation_minis")
+        "xbox" = @("microsoft_xbox"); "microsoftxbox" = @("microsoft_xbox")
+        "pcengine" = @("pcengine", "nec_turbografx-16"); "pce" = @("pcengine", "nec_turbografx-16")
+        "tg16" = @("nec_turbografx-16", "pcengine"); "turbografx16" = @("nec_turbografx-16", "pcengine"); "turbografx" = @("nec_turbografx-16", "pcengine")
+        "pcenginecd" = @("nec_pc_engine-cd", "nec_turbografx_cd"); "pcecd" = @("nec_pc_engine-cd", "nec_turbografx_cd")
+        "tg16cd" = @("nec_turbografx_cd", "nec_pc_engine-cd"); "turbografxcd" = @("nec_turbografx_cd", "nec_pc_engine-cd"); "cdrom2" = @("nec_turbografx_cd", "nec_pc_engine-cd")
+        "supergrafx" = @("supergrafx", "nec_supergrafx"); "sgx" = @("supergrafx", "nec_supergrafx")
+        "necsupergrafx" = @("nec_supergrafx", "supergrafx")
+        "pcfx" = @("nec_pc_fx"); "necpcfx" = @("nec_pc_fx")
+        "ngp" = @("ngpc"); "ngpc" = @("ngpc"); "neogeopocket" = @("ngpc"); "neogeopocketcolor" = @("ngpc")
+        "wswan" = @("wonderswan"); "wonderswan" = @("wonderswan"); "ws" = @("wonderswan")
+        "wswanc" = @("wonderswancolor"); "wonderswancolor" = @("wonderswancolor"); "wsc" = @("wonderswancolor")
+        "supervision" = @("watara_supervision"); "watarasupervision" = @("watara_supervision")
+        "casio" = @("casio_pv-1000"); "pv1000" = @("casio_pv-1000"); "casiopv1000" = @("casio_pv-1000")
+        "adventurevision" = @("entex_adventure_vision"); "advision" = @("entex_adventure_vision")
+        "atari2600" = @("atari2600"); "a2600" = @("atari2600")
+        "atari5200" = @("atari5200"); "a5200" = @("atari5200")
+        "atari7800" = @("atari7800"); "a7800" = @("atari7800")
+        "atari800" = @("atari800"); "atarixe" = @("atari800"); "xegs" = @("atari800")
+        "atarist" = @("atari_st"); "atariste" = @("atari_st")
+        "atarilynx" = @("atarilynx"); "lynx" = @("atarilynx")
+        "atarijaguar" = @("atarijaguar"); "jaguar" = @("atarijaguar"); "atarijaguarcd" = @("atarijaguar")
+        "colecovision" = @("coleco"); "coleco" = @("coleco")
+        "intellivision" = @("intellivision"); "intv" = @("intellivision")
+        "odyssey2" = @("odyssey"); "videopac" = @("odyssey"); "o2em" = @("odyssey"); "odyssey" = @("odyssey")
+        "astrocade" = @("bally_astrocade"); "ballyastrocade" = @("bally_astrocade")
+        "arcadia" = @("emerson_arcadia_2001"); "arcadia2001" = @("emerson_arcadia_2001")
+        "3do" = @("3do"); "panasonic3do" = @("3do")
+        "amiga" = @("amiga"); "amiga500" = @("amiga"); "amiga600" = @("amiga"); "amiga1200" = @("amiga"); "amigacd32" = @("amiga"); "cd32" = @("amiga")
+        "c64" = @("c64"); "commodore64" = @("c64")
+        "amstradcpc" = @("amstradcpc"); "cpc" = @("amstradcpc")
+        "gx4000" = @("amstrad_gx4000", "amstradcpc"); "amstradgx4000" = @("amstrad_gx4000", "amstradcpc")
+        "dos" = @("dos", "pc"); "msdos" = @("dos", "pc"); "pc" = @("pc", "dos")
+        "mugen" = @("mugen"); "ikemen" = @("mugen")
+        "vpinball" = @("visualpinball"); "visualpinball" = @("visualpinball")
+        "fpinball" = @("futurepinball"); "futurepinball" = @("futurepinball")
+        "pinballfx" = @("pinball_fx"); "pinballfx2" = @("pinball_fx2"); "pinballfx3" = @("pinball_fx3")
+    }
+
     $selectedSystems = New-Object 'System.Collections.Generic.List[string]'
-    $seenSelected = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $seenRaw = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $seenFinalSystems = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
     if ($Systems.Count -gt 0) {
         $requestedRaw = New-Object 'System.Collections.Generic.List[string]'
@@ -207,26 +324,59 @@ try {
             if ($null -eq $item) { continue }
             foreach ($part in ($item -split ',')) {
                 $trimmed = $part.Trim()
-                if ($trimmed.Length -gt 0 -and $seenSelected.Add($trimmed)) {
+                if ($trimmed.Length -gt 0 -and $seenRaw.Add($trimmed)) {
                     $requestedRaw.Add($trimmed)
                 }
             }
         }
-        if ($availableSystems.ContainsKey("console") -and $seenSelected.Add("console")) {
-            $requestedRaw.Add("console")
-        }
-        Write-Host "Filtering to systems: $($requestedRaw -join ', ')"
+        Write-Host "Filtering to systems: $($requestedRaw -join ', ') (plus console logos)"
         foreach ($req in $requestedRaw) {
-            if ($availableSystems.ContainsKey($req)) {
-                $selectedSystems.Add($availableSystems[$req])
-            } else {
-                Write-Host "WARNING: no such system folder in Pixelcade repo: $req (skipped)" -ForegroundColor Yellow
+            $normKey = ($req.ToLowerInvariant() -replace '[\s_\-\.]', '')
+            $matchedAny = $false
+            $resolvedNames = New-Object 'System.Collections.Generic.List[string]'
+
+            if ($systemAliasMap.ContainsKey($normKey)) {
+                foreach ($targetFolder in $systemAliasMap[$normKey]) {
+                    if ($availableSystems.ContainsKey($targetFolder)) {
+                        $canon = $availableSystems[$targetFolder]
+                        $matchedAny = $true
+                        $resolvedNames.Add($canon)
+                        if ($seenFinalSystems.Add($canon)) {
+                            $selectedSystems.Add($canon)
+                        }
+                    }
+                }
+                if ($matchedAny) {
+                    $joinedResolved = ($resolvedNames -join ', ')
+                    if (-not $joinedResolved.Equals($req, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        Write-Host "  -> Mapped '$req' to Pixelcade folder(s): $joinedResolved" -ForegroundColor Cyan
+                    }
+                }
+            }
+
+            if (-not $matchedAny) {
+                if ($availableSystems.ContainsKey($req)) {
+                    $canon = $availableSystems[$req]
+                    if ($seenFinalSystems.Add($canon)) {
+                        $selectedSystems.Add($canon)
+                    }
+                } else {
+                    Write-Host "WARNING: no such system folder in Pixelcade repo: $req (skipped)" -ForegroundColor Yellow
+                }
+            }
+        }
+        if ($availableSystems.ContainsKey("console")) {
+            $canonConsole = $availableSystems["console"]
+            if ($seenFinalSystems.Add($canonConsole)) {
+                $selectedSystems.Add($canonConsole)
             }
         }
     } else {
         $allNames = @($availableSystems.Values) | Sort-Object
         foreach ($sysName in $allNames) {
-            $selectedSystems.Add($sysName)
+            if ($seenFinalSystems.Add($sysName)) {
+                $selectedSystems.Add($sysName)
+            }
         }
     }
 
@@ -252,6 +402,13 @@ try {
             }
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $targetFile, $true)
             $copied++
+        }
+    }
+
+    if ($null -ne $consoleCsvEntry) {
+        $csvTarget = [System.IO.Path]::GetFullPath((Join-Path $DestFullPath "console.csv"))
+        if ($csvTarget.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($consoleCsvEntry, $csvTarget, $true)
         }
     }
 
@@ -290,7 +447,7 @@ try {
 
     Write-Host ""
     Write-Host "Done. Copied $copied artwork files (+ $catalogCopied catalog manifests) into $DestFullPath" -ForegroundColor Green
-    Write-Host "Next step: copy the contents of '$DestFullPath' onto your SD card's \pixelcade folder,"
+    Write-Host "Next step: copy the '$DestFullPath' folder directly to the root of your SD card,"
     Write-Host "so paths look like \pixelcade\mame\pacman.png on the card."
 } finally {
     if ($null -ne $zipArchive) {

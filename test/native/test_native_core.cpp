@@ -24,6 +24,7 @@
 #include "engines/mqttdata/FeedPayloads.h"
 #include "engines/mqttdata/DataSession.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -4849,6 +4850,119 @@ void test_console_sync_forced_rotation_eviction_zero_paused_and_multi_pass_retir
     TEST_ASSERT_EQUAL(0, syncStack.depth());
 }
 
+static std::string readRepoFileForNativeTest(const char* relPath) {
+    const char* prefixes[] = { "", "../", "../../" };
+    for (size_t i = 0U; i < 3U; ++i) {
+        std::string fullPath = std::string(prefixes[i]) + relPath;
+        FILE* fp = fopen(fullPath.c_str(), "rb");
+        if (fp) {
+            fseek(fp, 0, SEEK_END);
+            long sz = ftell(fp);
+            fseek(fp, 0, SEEK_SET);
+            std::string buf;
+            if (sz > 0) {
+                buf.resize(static_cast<size_t>(sz));
+                size_t got = fread(&buf[0], 1U, static_cast<size_t>(sz), fp);
+                buf.resize(got);
+            }
+            fclose(fp);
+            return buf;
+        }
+    }
+    return std::string();
+}
+
+void test_pixelcade_sync_alias_parity_and_comfortable_sd_lock_timeouts(void) {
+    using engines::PixelcadeArtResolver;
+
+    // 1. Canonical Recalbox / Batocera / RetroPie alias mappings in firmware AND sync scripts
+    struct AliasExpectation {
+        const char* rawInput;
+        const char* compactKey;
+        const char* expectedPrimary;
+        const char* expectedSecondary;
+    };
+    static const AliasExpectation kAliases[] = {
+        { "megadrive", "megadrive", "genesis", "megadrive" },
+        { "mega-drive", "megadrive", "genesis", "megadrive" },
+        { "fbneo", "fbneo", "mame", "" },
+        { "fba", "fba", "mame", "" },
+        { "mame2003-plus", "mame2003plus", "mame", "" },
+        { "cps1", "cps1", "mame", "capcom_play_system" },
+        { "cps2", "cps2", "mame", "capcom_play_system_ii" },
+        { "cps3", "cps3", "mame", "capcom_play_system_iii" },
+        { "ps1", "ps1", "psx", "" },
+        { "ps3", "ps3", "sony_playstation_3", "" },
+        { "saturn", "saturn", "sega_saturn", "" },
+        { "nds", "nds", "nintendo_ds", "" },
+        { "3ds", "3ds", "nintendo_3ds", "" },
+        { "gamecube", "gamecube", "nintendo_gamecube", "" },
+        { "wii", "wii", "nintendo_wii", "" },
+        { "wiiu", "wiiu", "nintendo_wii_u", "" },
+        { "switch", "switch", "nintendo_switch", "" },
+        { "xbox", "xbox", "microsoft_xbox", "" },
+        { "sfc", "sfc", "nintendo_super_famicom", "snes" },
+        { "famicom", "famicom", "nintendo_famicom", "nes" },
+        { "fds", "fds", "nintendo_famicom_disk_system", "nes" },
+        { "tg16", "tg16", "nec_turbografx-16", "pcengine" },
+        { "pcenginecd", "pcenginecd", "nec_pc_engine-cd", "nec_turbografx_cd" },
+        { "ngp", "ngp", "ngpc", "" },
+        { "atarist", "atarist", "atari_st", "" },
+        { "colecovision", "colecovision", "coleco", "" },
+        { "gx4000", "gx4000", "amstrad_gx4000", "amstradcpc" },
+        { "naomi", "naomi", "sega_naomi", "" },
+        { "atomiswave", "atomiswave", "sammy_atomiswave", "" },
+        { "model2", "model2", "sega_model_2", "" },
+        { "model3", "model3", "mame", "" },
+        { "stv", "stv", "sega_st-v", "" }
+    };
+
+    std::string shScript = readRepoFileForNativeTest("tools/pixelcade_sync/pixelcade_sync.sh");
+    std::string ps1Script = readRepoFileForNativeTest("tools/pixelcade_sync/pixelcade_sync.ps1");
+    TEST_ASSERT_TRUE_MESSAGE(!shScript.empty(), "tools/pixelcade_sync/pixelcade_sync.sh must be readable");
+    TEST_ASSERT_TRUE_MESSAGE(!ps1Script.empty(), "tools/pixelcade_sync/pixelcade_sync.ps1 must be readable");
+    TEST_ASSERT_TRUE(shScript.find("console.csv") != std::string::npos);
+    TEST_ASSERT_TRUE(ps1Script.find("console.csv") != std::string::npos);
+
+    for (size_t i = 0U; i < sizeof(kAliases) / sizeof(kAliases[0]); ++i) {
+        const AliasExpectation& a = kAliases[i];
+        TEST_ASSERT_EQUAL_STRING(a.expectedPrimary, PixelcadeArtResolver::mapSystemToPixelcadeFolder(a.rawInput).c_str());
+        if (a.expectedSecondary[0] != '\0') {
+            TEST_ASSERT_EQUAL_STRING(a.expectedSecondary, PixelcadeArtResolver::getSecondaryPixelcadeFolder(a.rawInput).c_str());
+        }
+        TEST_ASSERT_TRUE_MESSAGE(shScript.find(a.compactKey) != std::string::npos, a.compactKey);
+        TEST_ASSERT_TRUE_MESSAGE(shScript.find(a.expectedPrimary) != std::string::npos, a.expectedPrimary);
+        std::string ps1Key = std::string("\"") + a.compactKey + "\"";
+        std::string ps1Target = std::string("\"") + a.expectedPrimary + "\"";
+        TEST_ASSERT_TRUE_MESSAGE(ps1Script.find(ps1Key) != std::string::npos, ps1Key.c_str());
+        TEST_ASSERT_TRUE_MESSAGE(ps1Script.find(ps1Target) != std::string::npos, ps1Target.c_str());
+    }
+
+    // 2. Comfortable SD lock timeouts in FrontendSyncEngine.cpp (>= 250 ms everywhere, 0 fragile 10/15/100 ms locks)
+    std::string syncSrc = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE_MESSAGE(!syncSrc.empty(), "src/engines/FrontendSyncEngine.cpp must be readable");
+    TEST_ASSERT_TRUE(syncSrc.find("hasLocalCatalog = true;") != std::string::npos);
+
+    size_t pos = 0U;
+    size_t guardCount = 0U;
+    const std::string needle = "SdLockGuard";
+    const std::string tickTag = "pdMS_TO_TICKS(";
+    while ((pos = syncSrc.find(needle, pos)) != std::string::npos) {
+        size_t lineEnd = syncSrc.find('\n', pos);
+        if (lineEnd == std::string::npos) lineEnd = syncSrc.size();
+        std::string line = syncSrc.substr(pos, lineEnd - pos);
+        size_t tickPos = line.find(tickTag);
+        if (tickPos != std::string::npos) {
+            const char* numPtr = line.c_str() + tickPos + tickTag.size();
+            long timeoutMs = strtol(numPtr, nullptr, 10);
+            TEST_ASSERT_TRUE_MESSAGE(timeoutMs >= 250L, line.c_str());
+            ++guardCount;
+        }
+        pos = lineEnd;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(guardCount >= 18U, "Expected all SdLockGuard calls in FrontendSyncEngine.cpp to be verified");
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -4959,6 +5073,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_mqtt_stream_parser_fragmented_oversized_qos1_and_keepalive);
     RUN_TEST(test_marquee_fit_geometry_proportional_and_text_bounds);
     RUN_TEST(test_console_sync_forced_rotation_eviction_zero_paused_and_multi_pass_retirement);
+    RUN_TEST(test_pixelcade_sync_alias_parity_and_comfortable_sd_lock_timeouts);
 
     return UNITY_END();
 }

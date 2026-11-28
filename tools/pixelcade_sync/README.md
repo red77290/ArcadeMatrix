@@ -70,11 +70,12 @@ Copy the generated `pixelcade` output folder directly to the root of your Arcade
 /pixelcade/snes/super_mario_world.png
 ```
 
-The system folder names (`mame`, `snes`, `nes`, ...) match Pixelcade's own repository layout, and
-`FrontendSyncEngine::mapSystemToPixelcadeFolder()` (firmware side) maps Recalbox/Batocera
-`SystemId` values (e.g. `fbneo`, `megadrive`) to these same folder names - kept in sync with
-`ArcadeMatrix_RPi/core/dmd_cache.py`'s `SYSTEM_MAP`. If you add a system there, mirror the change
-in both places.
+The system folder names (`mame`, `snes`, `nes`, ...) match Pixelcade's own repository layout. Both
+`pixelcade_sync` (when filtering systems) and `FrontendSyncEngine::mapSystemToPixelcadeFolder()`
+(firmware side) automatically map Recalbox/Batocera `SystemId` values (e.g. `fbneo` -> `mame`,
+`megadrive` -> `genesis`, `ps1` -> `psx`) to these canonical folder names and their `_catalog/`
+manifests - kept in sync with `ArcadeMatrix_RPi`'s system map. If you add a system there, mirror
+the change in both places.
 
 ## Re-running / keeping artwork up to date
 
