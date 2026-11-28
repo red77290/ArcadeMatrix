@@ -160,6 +160,22 @@ void DisplayRuntime::purgeEngineReferences(IEngine* engine, const char* instance
     }
 }
 
+void DisplayRuntime::purgeRotationPreemptionEntries() {
+    if (m_session.sourceId == DisplaySourceId::ROTATION) {
+        m_session.activeEngine = nullptr;
+    }
+    for (size_t i = 0; i < m_preemptionDepth; ) {
+        if (m_preemptionStack[i].sourceId == DisplaySourceId::ROTATION) {
+            for (size_t j = i; j < m_preemptionDepth - 1; ++j) {
+                m_preemptionStack[j] = m_preemptionStack[j + 1];
+            }
+            m_preemptionDepth--;
+        } else {
+            i++;
+        }
+    }
+}
+
 void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // PHASE 1: Resolve target engine
     IEngine* targetEngine = resolveEngine(decision.engineHandle, decision.sourceId);
 
@@ -250,21 +266,36 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
     }
 
     // CASE 3: PREEMPTION (preemptive && not rotation && new source && outgoing session still active)
-    // If the outgoing non-rotation session was already cancelled in DisplayArbiter (e.g. peer handoff
-    // between GifEngine marquee and MessageEngine fallback banner), fall through to CASE 4 (REPLACE)
-    // so cancelled sessions are deactivated rather than leaked onto PreemptionStack.
+    // When a real RotationManager owns ROTATION, leaving ROTATION for any priority source (Console Sync
+    // MQTT/GIF/MARQUEE/INGAME_SHOWCASE/SYNC_CELEBRATION, VISUALIZER, ALERT, WEBUI_SYNC) performs a forced
+    // rotation eviction (CASE 4: REPLACE) instead of pausing ROTATION on PreemptionStack, reclaiming 100%
+    // of rotation engine memory. If an outgoing non-rotation session was already cancelled in DisplayArbiter
+    // (e.g. peer handoff between GifEngine marquee and MessageEngine fallback banner), also fall through
+    // to CASE 4 (REPLACE) so cancelled sessions are deactivated rather than leaked onto PreemptionStack.
+    const bool evictManagedRotation =
+        (m_rotationManager != nullptr) &&
+        (m_session.sourceId == DisplaySourceId::ROTATION) &&
+        (decision.sourceId != DisplaySourceId::ROTATION);
+
     const bool outgoingStillActive =
         (m_arbiter == nullptr) ||
         (m_session.sourceId == DisplaySourceId::ROTATION) ||
         m_arbiter->hasActiveSource(m_session.sourceId);
 
-    if (decision.preemptive && decision.sourceId != DisplaySourceId::ROTATION && !sameSource && outgoingStillActive) {
+    if (!evictManagedRotation &&
+        decision.preemptive &&
+        decision.sourceId != DisplaySourceId::ROTATION &&
+        !sameSource &&
+        outgoingStillActive) {
         if (m_preemptionDepth >= MAX_PREEMPTION_DEPTH) {
             LOGW("DisplayRuntime", "Preemption stack full (%u), rejecting preemption", (unsigned)m_preemptionDepth);
             return; // Deterministic rejection: protect baseline session without corruption
         }
         if (oldEngine && !sameEngine) {
             oldEngine->pause();
+        }
+        if (m_rotationManager && m_rotationManager->getActiveEngineCount() > 0) {
+            m_rotationManager->evictAllActiveEnginesForMemory();
         }
         m_preemptionStack[m_preemptionDepth++] = PreemptionEntry{
             m_session.engineHandle,
@@ -301,7 +332,10 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
     // CASE 4: REPLACE
     const bool isInternalRotationSwitch = (decision.sourceId == DisplaySourceId::ROTATION && m_session.sourceId == DisplaySourceId::ROTATION);
 
-    if (oldEngine && !sameEngine) {
+    if (evictManagedRotation) {
+        m_rotationManager->evictAllActiveEnginesForMemory();
+        oldEngine = nullptr;
+    } else if (oldEngine && !sameEngine) {
         if (!isInternalRotationSwitch) {
             oldEngine->deactivate();
         }
@@ -316,9 +350,9 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
         }
         m_preemptionDepth = 0;
     }
-    if (decision.sourceId == DisplaySourceId::WEBUI_SYNC &&
-        !hardwareHAL.capabilities().hasPsram &&
-        m_rotationManager) {
+    if (decision.sourceId != DisplaySourceId::ROTATION &&
+        m_rotationManager &&
+        m_rotationManager->getActiveEngineCount() > 0) {
         m_rotationManager->evictAllActiveEnginesForMemory();
     }
     if (targetEngine && !sameEngine) {

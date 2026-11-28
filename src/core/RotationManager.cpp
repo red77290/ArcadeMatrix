@@ -72,15 +72,16 @@ void RotationManager::retireEngineSlot(size_t slotIndex) {
     // Release Barrier Step 1: stop / deactivate (state-only, non-blocking on Core 1)
     eng->deactivate();
 
-    // Release Barrier Step 2: clear currentActiveInstanceId if matching
+    // Release Barrier Step 2: purge all references from DisplayRuntime BEFORE clearing currentActiveInstanceId
+    // so resolveEngine(..., ROTATION) still matches eng when PreemptionEntry handle has empty instanceId.
+    if (m_displayRuntime) {
+        m_displayRuntime->purgeEngineReferences(eng, instId);
+    }
+
+    // Release Barrier Step 3: clear currentActiveInstanceId if matching
     if (instId[0] != '\0' && strcmp(currentActiveInstanceId, instId) == 0) {
         currentActiveInstanceId[0] = '\0';
         currentActiveEngineId[0] = '\0';
-    }
-
-    // Release Barrier Step 3: purge all references from DisplayRuntime (session activeEngine & preemption stack)
-    if (m_displayRuntime) {
-        m_displayRuntime->purgeEngineReferences(eng, instId);
     }
 
     // Release Barrier Step 4: mark engine state as CORE1_RELEASED
@@ -236,7 +237,10 @@ void RotationManager::evictAllActiveEnginesForMemory() {
     currentActiveEngineId[0] = '\0';
     m_slotMissing = false;
     m_missingClears = 0;
-#if defined(ESP32)
+    if (m_displayRuntime) {
+        m_displayRuntime->purgeRotationPreemptionEntries();
+    }
+#if defined(ESP32) && !defined(UNIT_TEST)
     if (retiredAny) {
         uint32_t waitStart = millis();
         while (Core0LifecycleDispatcher::instance().hasPending() && (millis() - waitStart) < 250U) {
@@ -253,11 +257,21 @@ void RotationManager::evictAllActiveEnginesForMemory() {
         while (Core0LifecycleDispatcher::instance().hasPending() && (millis() - waitStart) < 150U) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        LOGI("RotationManager", "WEBUI_SYNC evicted active rotation engines -> Free=%u, LargestBlock=%u",
+        LOGI("RotationManager", "Evicted active rotation engines for priority session -> Free=%u, LargestBlock=%u",
              (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
     }
 #else
-    (void)retiredAny;
+    if (retiredAny) {
+        Core0LifecycleDispatcher::instance().processRetirements();
+        for (size_t i = 0; i < MAX_ACTIVE_ENGINES; ++i) {
+            if (activeEngines[i].pendingRetirement && activeEngines[i].engine) {
+                if (Core0LifecycleDispatcher::instance().retire(std::move(activeEngines[i].engine))) {
+                    activeEngines[i].pendingRetirement = false;
+                }
+            }
+        }
+        Core0LifecycleDispatcher::instance().processRetirements();
+    }
 #endif
 }
 

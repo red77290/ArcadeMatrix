@@ -259,7 +259,11 @@ bool GifEngine::refreshSingleFileOnSurface() {
         pngShowStartTime = millis();
         needsInitialFlip = true;
     } else if (isRaw) {
-        if (currentFile) currentFile.seek(0);
+        if (!currentFile && lastPlayedGif.length() > 0) {
+            playGif(lastPlayedGif.c_str());
+        } else if (currentFile) {
+            currentFile.seek(0);
+        }
         rawLastFrameTime = 0;
     } else {
         ensureGifDecoder();
@@ -308,9 +312,25 @@ void GifEngine::activate() {
 void GifEngine::pause() {
     instance = this;
     if (!m_hasPsram) {
+        stopPreloadTask();
+        freePreloadBuffer();
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) {
+                if (!isRaw && !isPng && gif && s_sharedGifDecoderOwner == this) {
+                    gif->close();
+                    s_sharedGifDecoderOwner = nullptr;
+                }
+                if (currentFile) {
+                    currentFile.close();
+                }
+            }
+        }
+        freeGifDecoder();
         delete png;
         png = nullptr;
         freeShadows();
+        freeCanvasBuffer();
     }
 }
 
@@ -917,6 +937,19 @@ void GifEngine::preloadWorker() {
 
 bool GifEngine::decodePng(const char* filepath) {
     instance = this;
+    if (!m_hasPsram) {
+        stopPreloadTask();
+        freePreloadBuffer();
+        freeShadows();
+        if (gif && s_sharedGifDecoderOwner == this) {
+            SdLockGuard closeGuard(pdMS_TO_TICKS(500));
+            if (closeGuard) {
+                gif->close();
+                s_sharedGifDecoderOwner = nullptr;
+            }
+        }
+        freeGifDecoder();
+    }
     if (!png) png = new (std::nothrow) PNG();
     if (!png) {
         LOGE("GifEngine", "Failed to allocate memory for PNG decoder!");

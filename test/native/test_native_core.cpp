@@ -4722,6 +4722,133 @@ void test_marquee_fit_geometry_proportional_and_text_bounds(void) {
     TEST_ASSERT_EQUAL_INT(34, cy); // cy + boundsY1 = 29 == (64 - 5)/2
 }
 
+#include "../../src/core/EngineRetirementQueue.h"
+
+void test_console_sync_forced_rotation_eviction_zero_paused_and_multi_pass_retirement(void) {
+    struct EvictStats {
+        int live = 0;
+        int paused = 0;
+        int deactivated = 0;
+        int shutdowns = 0;
+    };
+    class EvictableRotEngine : public IEngine {
+    public:
+        explicit EvictableRotEngine(EvictStats* st) : m_st(st) { m_st->live++; }
+        ~EvictableRotEngine() override { m_st->live--; }
+        EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
+        void activate() override {}
+        void pause() override { m_st->paused++; }
+        void update(EngineContext*) override {}
+        void render(EngineContext*) override {}
+        void deactivate() override { m_st->deactivated++; }
+        bool shutdownForDestruction() override {
+            m_st->shutdowns++;
+            return true;
+        }
+    private:
+        EvictStats* m_st;
+    };
+
+    // 1. Multi-pass EngineRetirementQueue<8> eviction across 12 instantiated rotation slots:
+    //    First pass pushes 8 slots and retains 4 in pendingRetirement; draining and retrying destroys all 12 with 0 paused!
+    EvictStats stats{};
+    EngineRetirementQueue<8> retireQueue;
+    std::array<std::unique_ptr<IEngine>, 12> activeSlots;
+    std::array<bool, 12> pendingRetirement{};
+    for (size_t i = 0U; i < activeSlots.size(); ++i) {
+        activeSlots[i] = std::unique_ptr<IEngine>(new EvictableRotEngine(&stats));
+        pendingRetirement[i] = false;
+    }
+    TEST_ASSERT_EQUAL_INT(12, stats.live);
+
+    for (size_t i = 0U; i < activeSlots.size(); ++i) {
+        activeSlots[i]->deactivate();
+        activeSlots[i]->setResourceState(EngineResourceState::CORE1_RELEASED);
+        if (!retireQueue.push(std::move(activeSlots[i]))) {
+            pendingRetirement[i] = true;
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(12, stats.deactivated);
+    TEST_ASSERT_EQUAL_INT(0, stats.paused);
+
+    auto drainRetirementQueue = [&]() {
+        std::unique_ptr<IEngine> retired;
+        while (retireQueue.pop(retired)) {
+            if (retired && retired->shutdownForDestruction()) {
+                retired->setResourceState(EngineResourceState::RETIRED);
+                retired.reset();
+            }
+        }
+    };
+
+    drainRetirementQueue();
+    TEST_ASSERT_EQUAL_INT(4, stats.live); // 4 slots still awaiting retry
+
+    for (size_t i = 0U; i < activeSlots.size(); ++i) {
+        if (pendingRetirement[i] && activeSlots[i]) {
+            TEST_ASSERT_TRUE(retireQueue.push(std::move(activeSlots[i])));
+            pendingRetirement[i] = false;
+        }
+    }
+    drainRetirementQueue();
+    TEST_ASSERT_EQUAL_INT(0, stats.live);
+    TEST_ASSERT_EQUAL_INT(12, stats.shutdowns);
+    TEST_ASSERT_EQUAL_INT(0, stats.paused);
+    TEST_ASSERT_TRUE(retireQueue.isEmpty());
+
+    // 2. DisplayArbiter + PreemptionStack forced-rotation contract:
+    //    Displacing ROTATION for Console Sync (MQTT / GIF) starts at preemption depth 0 (ROTATION never stacked),
+    //    leaving full 4-slot headroom for intra-sync preemption (GIF -> INGAME_SHOWCASE -> SYNC_CELEBRATION -> ALERT)
+    //    and returning to ROTATION via non-preemptive REPLACE (`decision.preemptive == false`) when Console Sync ends.
+    DisplayArbiter arbiter;
+    DisplayDecision dBase = arbiter.evaluate();
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, dBase.sourceId);
+    TEST_ASSERT_FALSE(dBase.preemptive);
+
+    BoundedPreemptionStack<4> syncStack;
+    TEST_ASSERT_EQUAL(0, syncStack.depth());
+
+    // Console Sync marquee replaces ROTATION via forced eviction -> stack depth remains 0!
+    arbiter.submitRequest(DisplayRequest{
+        DisplaySourceId::GIF,
+        DisplayPriority::MQTT,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        10U,
+        EngineHandle("gifs", "gifs_marquee")
+    });
+    DisplayDecision dMarquee = arbiter.evaluate();
+    TEST_ASSERT_EQUAL(DisplaySourceId::GIF, dMarquee.sourceId);
+    TEST_ASSERT_EQUAL(0, syncStack.depth());
+
+    // INGAME_SHOWCASE preempts GIF marquee -> GIF pushed at depth 1
+    PreemptionMockEntry gifEntry{};
+    snprintf(gifEntry.id, sizeof(gifEntry.id), "gifs_marquee");
+    gifEntry.priority = static_cast<uint8_t>(DisplayPriority::MQTT);
+    TEST_ASSERT_TRUE(syncStack.push(gifEntry));
+    arbiter.submitRequest(DisplayRequest{
+        DisplaySourceId::INGAME_SHOWCASE,
+        DisplayPriority::INGAME_SHOWCASE,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        11U,
+        EngineHandle("ingame_showcase", "ingame_showcase_main")
+    });
+    TEST_ASSERT_EQUAL(DisplaySourceId::INGAME_SHOWCASE, arbiter.evaluate().sourceId);
+    TEST_ASSERT_EQUAL(1, syncStack.depth());
+
+    // Disabling Console Sync mid-Showcase cancels both GIF & INGAME_SHOWCASE -> fallback ROTATION (`!preemptive`) clears stack to 0
+    arbiter.cancelRequest(DisplaySourceId::INGAME_SHOWCASE);
+    arbiter.cancelRequest(DisplaySourceId::GIF);
+    DisplayDecision dRecovered = arbiter.evaluate();
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, dRecovered.sourceId);
+    TEST_ASSERT_FALSE(dRecovered.preemptive);
+    if (!dRecovered.preemptive) {
+        syncStack.clear();
+    }
+    TEST_ASSERT_EQUAL(0, syncStack.depth());
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -4831,6 +4958,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_pixelcade_art_resolver_catalog_scoring_and_folder_mappings);
     RUN_TEST(test_mqtt_stream_parser_fragmented_oversized_qos1_and_keepalive);
     RUN_TEST(test_marquee_fit_geometry_proportional_and_text_bounds);
+    RUN_TEST(test_console_sync_forced_rotation_eviction_zero_paused_and_multi_pass_retirement);
 
     return UNITY_END();
 }

@@ -96,7 +96,7 @@ public:
 
     /**
      * @brief Retire and destroy all instantiated rotation engines on Core 1 to reclaim internal SRAM
-     *        during priority `WEBUI_SYNC` single-page bundle loads on non-PSRAM ESP32 boards.
+     *        when priority sources (Console Sync, `WEBUI_SYNC`, `VISUALIZER`, `ALERT`) take over.
      */
     void evictAllActiveEnginesForMemory();
     

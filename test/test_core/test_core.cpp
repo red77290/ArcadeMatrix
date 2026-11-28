@@ -4013,6 +4013,170 @@ void test_frontend_sync_title_and_peer_marquee_banner_handoff(void) {
     }
 }
 
+namespace {
+struct ManagedRotEvictStats {
+    int liveInstances = 0;
+    int activateCalls = 0;
+    int pauseCalls = 0;
+    int deactivateCalls = 0;
+    int shutdownCalls = 0;
+};
+
+class ManagedRotTrackingEngine : public IEngine {
+public:
+    explicit ManagedRotTrackingEngine(ManagedRotEvictStats* stats) : m_stats(stats) {
+        if (m_stats) m_stats->liveInstances++;
+    }
+    ~ManagedRotTrackingEngine() override {
+        if (m_stats) m_stats->liveInstances--;
+    }
+    EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
+    void activate() override { if (m_stats) m_stats->activateCalls++; }
+    void pause() override { if (m_stats) m_stats->pauseCalls++; }
+    void resume() override {}
+    void update(EngineContext*) override {}
+    void render(EngineContext*) override {}
+    void deactivate() override { if (m_stats) m_stats->deactivateCalls++; }
+    bool shutdownForDestruction() override {
+        if (m_stats) m_stats->shutdownCalls++;
+        return true;
+    }
+private:
+    ManagedRotEvictStats* m_stats;
+};
+} // namespace
+
+void test_managed_rotation_forced_eviction_on_console_sync_and_clean_recovery(void) {
+    extern ConfigLoader config;
+    std::vector<EngineInstance> origInstances = config.instances;
+    std::vector<RotationEntry> origRotation = config.rotation;
+
+    ManagedRotEvictStats rotStats;
+    EngineDescriptor desc;
+    desc.metadata = {"rot_evict_mock", "Rot Evict Mock", "test", "1.0"};
+    desc.available = true;
+    desc.factory = [&rotStats]() -> std::unique_ptr<IEngine> {
+        return std::unique_ptr<IEngine>(new ManagedRotTrackingEngine(&rotStats));
+    };
+    EngineRegistry::registerEngine(desc);
+
+    config.mutate([](ConfigLoader& c) {
+        c.instances.clear();
+        c.instances.push_back(EngineInstance{"rot_slot_1", "rot_evict_mock", DictionaryEngineConfig{}});
+        c.instances.push_back(EngineInstance{"rot_slot_2", "rot_evict_mock", DictionaryEngineConfig{}});
+        c.rotation.clear();
+        c.rotation.push_back(RotationEntry("rot_slot_1", 15));
+        c.rotation.push_back(RotationEntry("rot_slot_2", 15));
+    });
+
+    DisplayArbiter arbiter;
+    RotationManager rot;
+    DisplayRuntime runtime;
+    runtime.begin(nullptr, nullptr, &rot, nullptr, nullptr, &arbiter);
+    rot.begin(config);
+
+    TrackingMockEngine marqueeGif("gifs_marquee");
+    TrackingMockEngine inGameEng("ingame_showcase");
+    TrackingMockEngine celebEng("sync_celebration");
+    runtime.registerSourceEngine(DisplaySourceId::GIF, &marqueeGif, EngineHandle("gifs", "gifs_marquee"));
+    runtime.registerSourceEngine(DisplaySourceId::INGAME_SHOWCASE, &inGameEng, EngineHandle("ingame_showcase", "ingame_showcase_main"));
+    runtime.registerSourceEngine(DisplaySourceId::SYNC_CELEBRATION, &celebEng, EngineHandle("sync_celebration", "sync_celebration_main"));
+
+    // 1. Baseline ROTATION active: instantiate both rotation slots so 2 engines live in RotationManager
+    runtime.update(config.acquireSnapshot().get());
+    rot.loop();
+    TEST_ASSERT_NOT_NULL(rot.getOrCreateEngine("rot_slot_2"));
+    TEST_ASSERT_EQUAL(2, (int)rot.getActiveEngineCount());
+    TEST_ASSERT_EQUAL(2, rotStats.liveInstances);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, runtime.getCurrentSession().sourceId);
+    TEST_ASSERT_EQUAL(0, runtime.getPreemptionDepth());
+
+    // 2. Console Sync marquee arrives (preemptive = true) -> MUST force-evict ALL rotation engines
+    //    with ZERO paused rotation entry on PreemptionStack (depth == 0, pauseCalls == 0)!
+    DisplayRequest reqSyncGif{
+        DisplaySourceId::GIF,
+        DisplayPriority::MQTT,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        700,
+        EngineHandle("gifs", "gifs_marquee")
+    };
+    arbiter.submitRequest(reqSyncGif);
+    runtime.update(config.acquireSnapshot().get());
+    Core0LifecycleDispatcher::instance().processRetirements();
+
+    TEST_ASSERT_EQUAL(DisplaySourceId::GIF, runtime.getCurrentSession().sourceId);
+    TEST_ASSERT_EQUAL_PTR(&marqueeGif, runtime.getCurrentSession().activeEngine);
+    TEST_ASSERT_EQUAL(TransitionMode::REPLACE, runtime.getCurrentSession().lastTransitionMode);
+    TEST_ASSERT_EQUAL(0, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(0, (int)rot.getActiveEngineCount());
+    TEST_ASSERT_EQUAL(0, rotStats.liveInstances);
+    TEST_ASSERT_EQUAL(0, rotStats.pauseCalls);
+    TEST_ASSERT_TRUE(rotStats.shutdownCalls >= 2);
+
+    // 3. Intra-sync preemption (GIF marquee -> INGAME_SHOWCASE -> SYNC_CELEBRATION -> unwind) works cleanly
+    DisplayRequest reqInGame{
+        DisplaySourceId::INGAME_SHOWCASE,
+        DisplayPriority::INGAME_SHOWCASE,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        701,
+        EngineHandle("ingame_showcase", "ingame_showcase_main")
+    };
+    arbiter.submitRequest(reqInGame);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(1, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(1, marqueeGif.pauseCalls);
+
+    DisplayRequest reqCeleb{
+        DisplaySourceId::SYNC_CELEBRATION,
+        DisplayPriority::SYNC_CELEBRATION,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        702,
+        EngineHandle("sync_celebration", "sync_celebration_main")
+    };
+    arbiter.submitRequest(reqCeleb);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(2, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(1, inGameEng.pauseCalls);
+
+    arbiter.cancelRequest(DisplaySourceId::SYNC_CELEBRATION);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(1, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(TransitionMode::RESUME, runtime.getCurrentSession().lastTransitionMode);
+    TEST_ASSERT_EQUAL_PTR(&inGameEng, runtime.getCurrentSession().activeEngine);
+
+    arbiter.cancelRequest(DisplaySourceId::INGAME_SHOWCASE);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(0, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(TransitionMode::RESUME, runtime.getCurrentSession().lastTransitionMode);
+    TEST_ASSERT_EQUAL_PTR(&marqueeGif, runtime.getCurrentSession().activeEngine);
+    TEST_ASSERT_EQUAL(1, marqueeGif.resumeCalls);
+
+    // 4. Console Sync disabled -> returns to ROTATION via REPLACE and RotationManager re-instantiates slot 0 cleanly
+    arbiter.cancelRequest(DisplaySourceId::GIF);
+    runtime.update(config.acquireSnapshot().get());
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, runtime.getCurrentSession().sourceId);
+    TEST_ASSERT_EQUAL(0, runtime.getPreemptionDepth());
+    TEST_ASSERT_EQUAL(1, marqueeGif.deactivateCalls);
+
+    rot.loop();
+    TEST_ASSERT_EQUAL(1, (int)rot.getActiveEngineCount());
+    TEST_ASSERT_EQUAL(1, rotStats.liveInstances);
+
+    // Cleanup test engines and restore config
+    rot.evictAllActiveEnginesForMemory();
+    Core0LifecycleDispatcher::instance().processRetirements();
+    TEST_ASSERT_EQUAL(0, rotStats.liveInstances);
+
+    config.mutate([&origInstances, &origRotation](ConfigLoader& c) {
+        c.instances = origInstances;
+        c.rotation = origRotation;
+    });
+}
+
 void setup() {
     Serial.begin(115200);
     delay(100);
@@ -4150,6 +4314,7 @@ void setup() {
     RUN_TEST(test_dmdz_http_stream_paths_ring_buffer_and_esp32dev_8bit_admission);
     RUN_TEST(test_dmdz_v2_lossless_decoder_and_spsc_ring_contracts);
     RUN_TEST(test_frontend_sync_title_and_peer_marquee_banner_handoff);
+    RUN_TEST(test_managed_rotation_forced_eviction_on_console_sync_and_clean_recovery);
 
     UNITY_END();
 }

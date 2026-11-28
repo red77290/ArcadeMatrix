@@ -109,6 +109,7 @@ public:
      * retains a dangling pointer before the engine is destroyed on Core 0.
      */
     void purgeEngineReferences(IEngine* engine, const char* instanceId);
+    void purgeRotationPreemptionEntries();
 
     /**
      * @brief Reset the Adafruit_GFX text state (font, size, wrap) shared through the panel object.

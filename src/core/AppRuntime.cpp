@@ -62,6 +62,13 @@ VisualizerEngine* visualizerEngine = nullptr;
 GifEngine* gifEngine = nullptr;
 AppRuntime app;
 
+static void onPreSyncEvictRotation(void* ctx) {
+    (void)ctx;
+    if (rotationManager && rotationManager->getActiveEngineCount() > 0) {
+        rotationManager->evictAllActiveEnginesForMemory();
+    }
+}
+
 ConfigLoader& AppRuntime::getConfig() {
     return config;
 }
@@ -806,6 +813,7 @@ void AppRuntime::initialize() {
     m_lastMqttPass = snapshot.mqtt.pass;
     if (snapshot.mqtt.enabled) {
         m_frontendListener = new FrontendSyncEngine(snapshot.mqtt, gifEngine, m_messageEngine, m_inGameShowcaseEngine, m_syncCelebrationEngine);
+        m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
         m_frontendListener->begin();
         if (m_appCtx) m_appCtx->setEventBus(m_frontendListener);
     }
@@ -925,7 +933,11 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
                 delete m_frontendListener;
                 m_frontendListener = nullptr;
             }
+            if (rotationManager && rotationManager->getActiveEngineCount() > 0) {
+                rotationManager->evictAllActiveEnginesForMemory();
+            }
             m_frontendListener = new FrontendSyncEngine(snapshot.mqtt, gifEngine, m_messageEngine, m_inGameShowcaseEngine, m_syncCelebrationEngine);
+            m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
             m_frontendListener->begin();
             if (m_appCtx) m_appCtx->setEventBus(m_frontendListener);
         } else {

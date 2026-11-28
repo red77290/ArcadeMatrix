@@ -1286,6 +1286,8 @@ void FrontendSyncEngine::begin() {
     stop();
     if (!mqttConfig.enabled) return;
 
+    evictHostRotationBeforeSync();
+
     hasReceivedAnyEvent = false;
     hasPendingEvent = false;
     m_hasPendingNetArt = false;
@@ -1471,6 +1473,7 @@ bool FrontendSyncEngine::loop() {
             if (res.downloaded && res.savedPath[0] != '\0' &&
                 res.reqId == currentRequestId && isGamePlaying) {
                 LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
+                evictHostRotationBeforeSync();
                 (void)tryPlayMarqueePath(res.savedPath);
             }
         }
@@ -1644,6 +1647,7 @@ bool FrontendSyncEngine::loop() {
             handleGameEvent(pendingPayload, reqId);
         }
     } else if (!hasReceivedAnyEvent && (!waitingDisplayed || (message && !message->isActive())) && message) {
+        evictHostRotationBeforeSync();
         waitingDisplayed = true;
         const uint8_t waitSize = (!message->hasCustomFont() && m_panelW >= 240 && m_panelH >= 48) ? 2 : 1;
         MessageConfig cfg = { "WAITING FOR MARQUEE", 0xFFFF, waitSize, "none", 40, 0, 0 };
@@ -2916,6 +2920,7 @@ bool FrontendSyncEngine::handleCompanionEvent(const String& jsonPayload) {
         if (meta.hiscoreCount == 0U && meta.ra.valid == 0U) {
             return true;
         }
+        evictHostRotationBeforeSync();
         m_sessionSyncMeta = meta;
         m_hasSessionSyncMeta = true;
         m_syncCardsCompletedOnce = false;
@@ -2928,6 +2933,7 @@ bool FrontendSyncEngine::handleCompanionEvent(const String& jsonPayload) {
         if (!mqttConfig.sync_celebrate_events || !m_celebrationEngine) {
             return true;
         }
+        evictHostRotationBeforeSync();
         SyncCelebrationPayloadPod celeb{};
         const char* kindStr = doc["kind"] | "achievement";
         celeb.kind = (strcasecmp(kindStr, "highscore") == 0)
@@ -3041,7 +3047,7 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
     if (!hasPsram) {
         // Non-PSRAM boards (`esp32dev`) NEVER perform live HTTPS/TLS downloads from GitHub:
         // artwork must be pre-cached onto the SD card via `tools/pixelcade_sync/pixelcade_sync.{sh,ps1}`.
-        // Wake Core 0 for system variant SD lookup or when a local `/pixelcade/_catalog/<folder>.txt` exists.
+        // Wake Core 0 for system variant SD lookup or when a local `/pixelcade/_catalog/<folder>.txt` (or `/_catalog/<folder>.txt`) exists.
         if (WebUiSyncEngine::isRequested() ||
             WebUiSyncEngine::isReadyForServing() ||
             NetworkBudget::isBulkTransferActive()) {
@@ -3056,10 +3062,18 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
                     if (primaryFolder && primaryFolder[0] != '\0') {
                         snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", primaryFolder);
                         hasLocalCatalog = sd.exists(catPath);
+                        if (!hasLocalCatalog) {
+                            snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", primaryFolder);
+                            hasLocalCatalog = sd.exists(catPath);
+                        }
                     }
                     if (!hasLocalCatalog && secondaryFolder && secondaryFolder[0] != '\0') {
                         snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", secondaryFolder);
                         hasLocalCatalog = sd.exists(catPath);
+                        if (!hasLocalCatalog) {
+                            snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", secondaryFolder);
+                            hasLocalCatalog = sd.exists(catPath);
+                        }
                     }
                 }
             }
@@ -3075,6 +3089,10 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
             char catPath[96];
             snprintf(catPath, sizeof(catPath), "/pixelcade/_catalog/%s.txt", primaryFolder);
             hasLocalCatalog = sd.exists(catPath);
+            if (!hasLocalCatalog) {
+                snprintf(catPath, sizeof(catPath), "/_catalog/%s.txt", primaryFolder);
+                hasLocalCatalog = sd.exists(catPath);
+            }
         }
         if (!hasLocalCatalog) {
             return;
@@ -3138,6 +3156,8 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         m_hasPendingNetArt = false;
         return;
     }
+
+    evictHostRotationBeforeSync();
 
     const bool isPlaying = (strcmp(status, "playing") == 0);
     if (!isPlaying) {
@@ -3273,6 +3293,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
 }
 
 void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqId) {
+    evictHostRotationBeforeSync();
     isGamePlaying = true;
     waitingDisplayed = false;
     m_activeMarqueePath[0] = '\0';
@@ -3435,13 +3456,22 @@ void FrontendSyncEngine::processWorkerArtJob(
         if (isCancelled()) return;
 
         bool catalog404 = false;
-        const bool hasCatalog = ensureFolderCatalogCachedOnWorker(folder, job.reqId, session, catalog404);
+        char catalogPath[96] = "";
+        const bool hasCatalog = ensureFolderCatalogCachedOnWorker(
+            folder,
+            job.reqId,
+            session,
+            catalog404,
+            catalogPath,
+            sizeof(catalogPath)
+        );
         lastArtActivityMs = millis() == 0U ? 1U : millis();
         if (isCancelled()) return;
 
         if (hasCatalog) {
-            char catalogPath[96];
-            snprintf(catalogPath, sizeof(catalogPath), "/pixelcade/_catalog/%s.txt", folder);
+            if (catalogPath[0] == '\0') {
+                snprintf(catalogPath, sizeof(catalogPath), "/pixelcade/_catalog/%s.txt", folder);
+            }
 
             char matchedFilename[160] = "";
             char fallbackFilename[160] = "";
@@ -3595,9 +3625,14 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     const char* folder,
     uint32_t reqId,
     std::unique_ptr<net::SecureHttpSession>& session,
-    bool& outDefinitive404
+    bool& outDefinitive404,
+    char* outCatalogPath,
+    size_t outCatalogCap
 ) {
     outDefinitive404 = false;
+    if (outCatalogPath && outCatalogCap > 0U) {
+        outCatalogPath[0] = '\0';
+    }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!folder || folder[0] == '\0') {
         outDefinitive404 = true;
@@ -3616,19 +3651,31 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
 
     char finalPath[96];
     snprintf(finalPath, sizeof(finalPath), "/pixelcade/_catalog/%s.txt", folder);
+    char altRootPath[96];
+    snprintf(altRootPath, sizeof(altRootPath), "/_catalog/%s.txt", folder);
 
     {
         SdLockGuard guard(pdMS_TO_TICKS(100));
-        if (guard && sd.exists(finalPath)) {
-            FsFile check = sd.open(finalPath, FILE_OPEN_READ);
-            if (check) {
-                const size_t sz = check.size();
-                check.close();
-                if (sz >= 4U) {
-                    return true;
+        if (guard) {
+            const char* localCandidates[2] = { finalPath, altRootPath };
+            for (size_t ci = 0U; ci < 2U; ++ci) {
+                const char* candPath = localCandidates[ci];
+                if (!sd.exists(candPath)) continue;
+                FsFile check = sd.open(candPath, FILE_OPEN_READ);
+                if (check) {
+                    const size_t sz = check.size();
+                    check.close();
+                    if (sz >= 4U) {
+                        if (outCatalogPath && outCatalogCap > 0U) {
+                            copySafeCStr(outCatalogPath, outCatalogCap, candPath);
+                        }
+                        return true;
+                    }
+                }
+                if (ci == 0U) {
+                    sd.remove(candPath);
                 }
             }
-            sd.remove(finalPath);
         }
     }
 
@@ -3799,11 +3846,16 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
+    if (committed && outCatalogPath && outCatalogCap > 0U) {
+        copySafeCStr(outCatalogPath, outCatalogCap, finalPath);
+    }
     return committed;
 #else
     (void)folder;
     (void)reqId;
     (void)session;
+    (void)outCatalogPath;
+    (void)outCatalogCap;
     return false;
 #endif
 }

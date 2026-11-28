@@ -59,8 +59,7 @@ lancez : `powershell -ExecutionPolicy Bypass -File .\pixelcade_sync.ps1`
 
 ## Application sur votre carte SD
 
-Copiez le contenu du dossier de sortie à la racine de votre carte SD ArcadeMatrix, afin d'obtenir
-par exemple :
+Copiez le dossier `pixelcade` généré directement à la racine de votre carte SD ArcadeMatrix (ne copiez pas ses sous-dossiers en vrac à la racine), afin d'obtenir par exemple :
 
 ```
 /pixelcade/mame/pacman.png

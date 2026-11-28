@@ -290,9 +290,15 @@ public:
     );
     ~FrontendSyncEngine();
 
+    typedef void (*PreSyncEvictFn)(void* ctx);
+
     void begin();
     bool loop();
     void stop();
+    void setPreSyncEvictHook(PreSyncEvictFn fn, void* ctx) {
+        m_preSyncEvictFn = fn;
+        m_preSyncEvictCtx = ctx;
+    }
     bool isPlaying() const { return isGamePlaying; }
     bool wantsInGameShowcaseDisplay() const {
         return m_wantsInGameDisplay.load(std::memory_order_acquire) ||
@@ -612,7 +618,9 @@ private:
         const char* folder,
         uint32_t reqId,
         std::unique_ptr<net::SecureHttpSession>& session,
-        bool& outDefinitive404
+        bool& outDefinitive404,
+        char* outCatalogPath = nullptr,
+        size_t outCatalogCap = 0
     );
     bool findMatchInCatalogFile(
         const char* catalogPath,
@@ -635,6 +643,14 @@ private:
         bool* outDefinitive404 = nullptr,
         bool* outPermanentSkip = nullptr
     );
+
+    PreSyncEvictFn m_preSyncEvictFn = nullptr;
+    void* m_preSyncEvictCtx = nullptr;
+    void evictHostRotationBeforeSync() {
+        if (m_preSyncEvictFn) {
+            m_preSyncEvictFn(m_preSyncEvictCtx);
+        }
+    }
 
     void handleGameEvent(const String& jsonPayload, uint32_t reqId);
     void handleSystemEvent(const String& systemId, uint32_t reqId);
