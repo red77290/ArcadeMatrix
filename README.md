@@ -177,7 +177,9 @@ The `config/` folder located at the root of your SD card splits settings by doma
 Open the files provided in `release/sdCard/config/` (or see `docs/CONFIGURATION.md`) to explore all available options.
 
 ## MUGEN Sprite Extraction (The `mugen_extractor.py` Script)
-To display fighters in the `SPRITES` module, the ESP32 expects `.fgt` raw files. Since the ESP32 is not powerful enough to decode complex MUGEN character formats natively, we provide a custom Python script to convert them and generate an `index.txt` manifest containing perfect bounding boxes and virtual ground values.
+To display fighters in the `SPRITES` module, the ESP32 expects `.fgt` raw files. Since the ESP32 is not powerful enough to decode complex MUGEN character formats natively, we provide both **ready-to-use SD packs** and a custom Python script to convert your own characters with perfect bounding boxes and virtual ground values.
+
+> 💡 **Ready-to-Use Packs (No Python Required):** Download **[⬇️ `fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** (`64×32`, `128×32` & vertical TATE) or **[⬇️ `fighters_64_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip)** (`128×64` & `256×64` HD on ESP32-S3 PSRAM) and extract directly to the root of your SD card (`SD:/fighters_32/` or `SD:/fighters_64/`).
 
 ### How to use the extractor:
 1. Make sure you have Python 3 installed with the `Pillow` library (`pip install Pillow`), or just run `mugen_extractor/start_extractor.sh`/`.bat` which sets this up for you automatically.
