@@ -25,6 +25,7 @@
 #include "core/storage/ModularConfigManager.h"
 #include "core/CompatibilityEvaluator.h"
 #include "core/drawing/DmdzStreamDecoder.h"
+#include "core/drawing/LitePngDecoder.h"
 #include "core/net/DmdzStreamClient.h"
 #include "engines/MediaShowcaseEngines.h"
 #include "engines/FrontendSyncEngine.h"
@@ -4177,6 +4178,52 @@ void test_managed_rotation_forced_eviction_on_console_sync_and_clean_recovery(vo
     });
 }
 
+void test_lite_png_decoder_esp32dev_low_ram_paged_decode(void) {
+    using core::drawing::LitePngDecoder;
+    using core::drawing::LitePngMemoryCursor;
+    using core::drawing::LitePngStreamIo;
+    using core::drawing::initLitePngMemoryStream;
+
+    static const uint8_t kPngPal4Trns[111] = {
+        0x89U, 0x50U, 0x4EU, 0x47U, 0x0DU, 0x0AU, 0x1AU, 0x0AU, 0x00U, 0x00U, 0x00U, 0x0DU, 0x49U, 0x48U, 0x44U, 0x52U,
+        0x00U, 0x00U, 0x00U, 0x04U, 0x00U, 0x00U, 0x00U, 0x02U, 0x04U, 0x03U, 0x00U, 0x00U, 0x00U, 0x8DU, 0x86U, 0x60U,
+        0x50U, 0x00U, 0x00U, 0x00U, 0x0CU, 0x50U, 0x4CU, 0x54U, 0x45U, 0x00U, 0x00U, 0x00U, 0xFFU, 0x00U, 0x00U, 0x00U,
+        0xFFU, 0x00U, 0x00U, 0x00U, 0xFFU, 0x9BU, 0xC0U, 0x13U, 0xDCU, 0x00U, 0x00U, 0x00U, 0x04U, 0x74U, 0x52U, 0x4EU,
+        0x53U, 0x00U, 0xFFU, 0xFFU, 0x80U, 0x73U, 0x97U, 0x2CU, 0x25U, 0x00U, 0x00U, 0x00U, 0x0EU, 0x49U, 0x44U, 0x41U,
+        0x54U, 0x78U, 0xDAU, 0x63U, 0x60U, 0x54U, 0x66U, 0x32U, 0x7CU, 0x0BU, 0x00U, 0x01U, 0xECU, 0x01U, 0x45U, 0xD4U,
+        0x31U, 0xF8U, 0x4DU, 0x00U, 0x00U, 0x00U, 0x00U, 0x49U, 0x45U, 0x4EU, 0x44U, 0xAEU, 0x42U, 0x60U, 0x82U
+    };
+
+    struct RowOut {
+        uint16_t px[8];
+        int rows;
+        static bool onRow(int y, int width, const uint16_t* row, void* ctx) {
+            RowOut* r = static_cast<RowOut*>(ctx);
+            if (y < 0 || y >= 2 || width != 4) return false;
+            memcpy(r->px + y * 4, row, 4U * sizeof(uint16_t));
+            r->rows++;
+            return true;
+        }
+    };
+
+    LitePngMemoryCursor cur;
+    LitePngStreamIo io;
+    initLitePngMemoryStream(kPngPal4Trns, sizeof(kPngPal4Trns), cur, io);
+
+    LitePngDecoder dec;
+    TEST_ASSERT_TRUE(dec.open(io, 512U, 512U));
+    RowOut out = {{0U}, 0};
+    TEST_ASSERT_TRUE(dec.decode(&RowOut::onRow, &out));
+    TEST_ASSERT_TRUE(dec.stats().maxSingleBlockBytes <= 8192U);
+    dec.close();
+    TEST_ASSERT_EQUAL_UINT32(0U, static_cast<uint32_t>(dec.stats().currentAllocatedBytes));
+    TEST_ASSERT_EQUAL_INT(2, out.rows);
+    TEST_ASSERT_EQUAL_HEX16(0x0000U, out.px[0]);
+    TEST_ASSERT_EQUAL_HEX16(0xF800U, out.px[1]);
+    TEST_ASSERT_EQUAL_HEX16(0x07E0U, out.px[2]);
+    TEST_ASSERT_EQUAL_HEX16(0x0010U, out.px[3]);
+}
+
 void setup() {
     Serial.begin(115200);
     delay(100);
@@ -4315,6 +4362,7 @@ void setup() {
     RUN_TEST(test_dmdz_v2_lossless_decoder_and_spsc_ring_contracts);
     RUN_TEST(test_frontend_sync_title_and_peer_marquee_banner_handoff);
     RUN_TEST(test_managed_rotation_forced_eviction_on_console_sync_and_clean_recovery);
+    RUN_TEST(test_lite_png_decoder_esp32dev_low_ram_paged_decode);
 
     UNITY_END();
 }

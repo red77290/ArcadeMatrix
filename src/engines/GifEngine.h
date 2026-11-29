@@ -16,7 +16,9 @@
 #ifdef INTELLONG
 #undef INTELLONG
 #endif
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
 #include <PNGdec.h>
+#endif
 class IDrawingSurface;
 #ifdef FILE_READ
 #undef FILE_READ
@@ -137,7 +139,9 @@ private:
     // specific feature is actually used. See docs/HARDWARE.md and the "AsyncTCP failed to start
     // task" troubleshooting entry in docs/GETTING_STARTED.md for why this matters on a
     // non-PSRAM classic ESP32 (only ~320KB total internal RAM).
-    PNG* png = nullptr;              ///< The PNGdec decoder instance, lazily allocated on first PNG decode
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
+    PNG* png = nullptr;              ///< The PNGdec decoder instance, lazily allocated on first PNG decode (PSRAM boards only)
+#endif
     IDrawingSurface* matrix = nullptr; ///< Drawing surface hardware abstraction reference
     bool isPlaying;                  ///< State flag for active playback
     bool playlistMode;               ///< State flag for playlist rotation
@@ -196,6 +200,7 @@ private:
     void loadNextFileInPlaylist();
     bool playRawFrame();
     bool decodePng(const char* filepath);
+    void drawScaledRgb565Row(int y, int srcWidth, const uint16_t* linePixels);
     
     // PSRAM caching & private fallback canvas (for rotated or direct DMA surfaces)
     uint16_t* canvasBuffer = nullptr;
@@ -286,12 +291,16 @@ private:
     static int32_t GIFSeekFile(GIFFILE *pFile, int32_t iPosition);
     static void GIFDraw(GIFDRAW *pDraw);
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    static bool litePngRowCallback(int y, int width, const uint16_t* rgb565Row, void* userCtx);
+#else
     // Callbacks for PNGdec to read from SD (separate File handle from GIF's, but same pattern)
     static void* PNGOpenFile(const char *fname, int32_t *pSize);
     static void PNGCloseFile(void *pHandle);
     static int32_t PNGReadFile(PNGFILE *pFile, uint8_t *pBuf, int32_t iLen);
     static int32_t PNGSeekFile(PNGFILE *pFile, int32_t iPosition);
     static int PNGDrawCallback(PNGDRAW *pDraw);
+#endif
 
     bool m_hasPsram = false;
     bool m_lastFrameDrew = true;

@@ -1,6 +1,9 @@
 #include "GifEngine.h"
 #include "../core/drawing/IDrawingSurface.h"
 #include "../core/drawing/MarqueeFitGeometry.h"
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#include "../core/drawing/LitePngDecoder.h"
+#endif
 #include "../hal/BoardProfile.h"
 #include "../core/SpiRamJsonDocument.h"
 #include "../core/RenderStats.h"
@@ -14,7 +17,22 @@
 
 GifEngine* GifEngine::instance = nullptr;
 
-GifEngine::GifEngine() : gif(nullptr), m_gifAllocatedInPsram(false), png(nullptr), matrix(nullptr), isPlaying(false), playlistMode(false), isRaw(false), isPng(false), needsInitialFlip(false), rawLastFrameTime(0), pngShowStartTime(0), psramBuffer(nullptr), psramBufferSize(0) {
+GifEngine::GifEngine()
+    : gif(nullptr),
+      m_gifAllocatedInPsram(false),
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
+      png(nullptr),
+#endif
+      matrix(nullptr),
+      isPlaying(false),
+      playlistMode(false),
+      isRaw(false),
+      isPng(false),
+      needsInitialFlip(false),
+      rawLastFrameTime(0),
+      pngShowStartTime(0),
+      psramBuffer(nullptr),
+      psramBufferSize(0) {
     instance = this;
 }
 
@@ -27,7 +45,9 @@ GifEngine::~GifEngine() {
         free(recentHashes);
     }
     recentHashes = nullptr;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
     delete png;
+#endif
     freeGifDecoder();
     freeCanvasBuffer();
     if (instance == this) {
@@ -327,8 +347,10 @@ void GifEngine::pause() {
             }
         }
         freeGifDecoder();
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
         delete png;
         png = nullptr;
+#endif
         freeShadows();
         freeCanvasBuffer();
     }
@@ -373,11 +395,13 @@ void GifEngine::deactivate() {
     freeShadows();
     freeCanvasBuffer();
     freeGifDecoder();
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
     if (png) {
         delete png;
         png = nullptr;
         LOGI("GifEngine", "Deallocated PNG decoder on demand.");
     }
+#endif
     std::vector<String>().swap(playlists);
     std::vector<uint32_t>().swap(playlistWeights);
     std::vector<String>().swap(activeFiles);
@@ -950,6 +974,104 @@ bool GifEngine::decodePng(const char* filepath) {
         }
         freeGifDecoder();
     }
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    static const uint16_t kMaxPngDecodeDim = 512U;
+    bool decodedOk = false;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(2000));
+        if (!guard) {
+            LOGE("GifEngine", "Failed to acquire sdMutex for %s", filepath);
+            return false;
+        }
+
+        if (pngFile) {
+            pngFile.close();
+        }
+        pngFile = sd.open(filepath, FILE_OPEN_READ);
+        if (!pngFile) {
+            LOGE("GifEngine", "LitePngDecoder failed to open %s", filepath);
+            return false;
+        }
+
+        struct PngFileCloseGuard {
+            FsFile* f;
+            ~PngFileCloseGuard() {
+                if (f && *f) f->close();
+            }
+        } closeFile = {&pngFile};
+        (void)closeFile;
+
+        struct FsStreamBridge {
+            static size_t readCb(void* ctx, uint8_t* dst, size_t len) {
+                FsFile* f = static_cast<FsFile*>(ctx);
+                if (!f || !*f || len == 0U) return 0U;
+                const int32_t n = f->read(dst, len);
+                return (n > 0) ? static_cast<size_t>(n) : 0U;
+            }
+            static bool skipCb(void* ctx, size_t count) {
+                FsFile* f = static_cast<FsFile*>(ctx);
+                if (!f || !*f) return false;
+                const uint64_t pos = static_cast<uint64_t>(f->position());
+                const uint64_t sz = static_cast<uint64_t>(f->size());
+                if (count > (sz - pos)) return false;
+                return f->seek(pos + count);
+            }
+        };
+
+        core::drawing::LitePngStreamIo io;
+        io.userCtx = &pngFile;
+        io.read = &FsStreamBridge::readCb;
+        io.skip = &FsStreamBridge::skipCb;
+
+        core::drawing::LitePngDecoder decoder;
+        if (!decoder.open(io, kMaxPngDecodeDim, kMaxPngDecodeDim)) {
+            LOGW("GifEngine", "LitePngDecoder rejected or failed to open %s", filepath);
+            return false;
+        }
+
+        updateFitGeometry(static_cast<int>(decoder.width()), static_cast<int>(decoder.height()));
+
+        if (matrix && matrix->hasCanvas() && matrix->getRotation() == 0) {
+            ScopedCanvasGuard canvasGuard(matrix);
+            if (canvasGuard.isValid()) {
+                canvasBuffer = canvasGuard.data();
+                m_borrowedSurfaceCanvas = true;
+                memset(canvasBuffer, 0, static_cast<size_t>(matrix->width()) * static_cast<size_t>(matrix->height()) * sizeof(uint16_t));
+                decodedOk = decoder.decode(&GifEngine::litePngRowCallback, this);
+                canvasGuard.markDrawnAndRelease();
+                canvasBuffer = nullptr;
+                m_borrowedSurfaceCanvas = false;
+            }
+        } else {
+            ensureCanvasBuffer();
+            canvasBuffer = m_privateCanvasBuffer;
+            m_borrowedSurfaceCanvas = false;
+            if (canvasBuffer && matrix) {
+                memset(canvasBuffer, 0, static_cast<size_t>(matrix->width()) * static_cast<size_t>(matrix->height()) * sizeof(uint16_t));
+            }
+            decodedOk = decoder.decode(&GifEngine::litePngRowCallback, this);
+            if (decodedOk && canvasBuffer) {
+                blitCanvas();
+            }
+            canvasBuffer = nullptr;
+        }
+
+        if (decodedOk) {
+            LOGD("GifEngine", "LitePngDecoder rendered %ux%u PNG (peak=%u B, maxBlk=%u B): %s",
+                 static_cast<unsigned>(decoder.width()),
+                 static_cast<unsigned>(decoder.height()),
+                 static_cast<unsigned>(decoder.stats().peakAllocatedBytes),
+                 static_cast<unsigned>(decoder.stats().maxSingleBlockBytes),
+                 filepath);
+        } else {
+            LOGE("GifEngine", "LitePngDecoder decode failed for %s (freeHeap=%u, maxBlk=%u)",
+                 filepath,
+                 static_cast<unsigned>(ESP.getFreeHeap()),
+                 static_cast<unsigned>(ESP.getMaxAllocHeap()));
+        }
+    }
+    return decodedOk;
+#else
     if (!png) png = new (std::nothrow) PNG();
     if (!png) {
         LOGE("GifEngine", "Failed to allocate memory for PNG decoder!");
@@ -1020,6 +1142,7 @@ bool GifEngine::decodePng(const char* filepath) {
         return false;
     }
     return true;
+#endif
 }
 
 void GifEngine::expandPlaylists(const std::vector<String>& inputPaths, std::vector<String>& outPaths) {
@@ -1944,7 +2067,85 @@ void GifEngine::GIFDraw(GIFDRAW *pDraw) {
     }
 }
 
-// --- PNGdec callbacks (static .png assets, mirrors GIF callbacks above) ---
+void GifEngine::drawScaledRgb565Row(int y, int iWidth, const uint16_t* linePixels) {
+    if (!matrix || !linePixels || iWidth <= 0) return;
+
+    const int scaleX = m_fitScaleX;
+    const int scaleY = m_fitScaleY;
+    const int offsetX = m_fitOffX;
+    const int offsetY = m_fitOffY;
+    const int mW = matrix->width();
+    const int mH = matrix->height();
+
+    if (!m_fitIntegerScale) {
+        int dy0 = 0, dy1 = 0;
+        if (!core::drawing::mapSourceSpanToDest(y, m_srcH, m_fitDstH, offsetY, dy0, dy1)) {
+            return;
+        }
+        if (dy0 < 0) dy0 = 0;
+        if (dy1 > mH) dy1 = mH;
+        if (dy0 >= dy1) return;
+
+        for (int x = 0; x < iWidth; ++x) {
+            int dx0 = 0, dx1 = 0;
+            if (!core::drawing::mapSourceSpanToDest(x, m_srcW, m_fitDstW, offsetX, dx0, dx1)) {
+                continue;
+            }
+            if (dx0 < 0) dx0 = 0;
+            if (dx1 > mW) dx1 = mW;
+            if (dx0 >= dx1) continue;
+            const uint16_t color = linePixels[x];
+            if (canvasBuffer) {
+                for (int py = dy0; py < dy1; ++py) {
+                    uint16_t* row = canvasBuffer + py * mW;
+                    for (int ppx = dx0; ppx < dx1; ++ppx) {
+                        row[ppx] = color;
+                    }
+                }
+            } else {
+                matrix->fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0, color);
+            }
+        }
+        return;
+    }
+
+    const int baseY = offsetY + y * scaleY;
+    for (int x = 0; x < iWidth; x++) {
+        uint16_t color = linePixels[x];
+        int px = offsetX + x * scaleX;
+        if (scaleX == 1 && scaleY == 1) {
+            if (px >= 0 && px < mW && baseY >= 0 && baseY < mH) {
+                if (canvasBuffer) canvasBuffer[baseY * mW + px] = color;
+                else matrix->drawPixel(px, baseY, color);
+            }
+        } else {
+            for (int dy = 0; dy < scaleY; dy++) {
+                int py = baseY + dy;
+                if (py < 0 || py >= mH) continue;
+                for (int dx = 0; dx < scaleX; dx++) {
+                    int ppx = px + dx;
+                    if (ppx < 0 || ppx >= mW) continue;
+                    if (canvasBuffer) canvasBuffer[py * mW + ppx] = color;
+                }
+            }
+            if (!canvasBuffer) matrix->fillRect(px, baseY, scaleX, scaleY, color);
+        }
+    }
+}
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+
+bool GifEngine::litePngRowCallback(int y, int width, const uint16_t* rgb565Row, void* userCtx) {
+    GifEngine* self = static_cast<GifEngine*>(userCtx);
+    if (!self) self = instance;
+    if (!self || !self->matrix || !rgb565Row || width <= 0) return false;
+    self->drawScaledRgb565Row(y, width, rgb565Row);
+    return true;
+}
+
+#else
+
+// --- PNGdec callbacks (static .png assets on PSRAM boards, mirrors GIF callbacks above) ---
 
 void* GifEngine::PNGOpenFile(const char *fname, int32_t *pSize) {
     if (instance) {
@@ -2003,71 +2204,11 @@ int GifEngine::PNGDrawCallback(PNGDRAW *pDraw) {
 
     // Composite alpha / tRNS pixels onto pure black (0x00000000) rather than white/file bKGD (0xffffffff).
     self->png->getLineAsRGB565(pDraw, lineBuffer, PNG_RGB565_LITTLE_ENDIAN, 0x00000000U);
-
-    const int scaleX = self->m_fitScaleX;
-    const int scaleY = self->m_fitScaleY;
-    const int offsetX = self->m_fitOffX;
-    const int offsetY = self->m_fitOffY;
-    const int y = pDraw->y;
-    const int mW = self->matrix->width();
-    const int mH = self->matrix->height();
-
-    if (!self->m_fitIntegerScale) {
-        int dy0 = 0, dy1 = 0;
-        if (!core::drawing::mapSourceSpanToDest(y, self->m_srcH, self->m_fitDstH, offsetY, dy0, dy1)) {
-            return 1;
-        }
-        if (dy0 < 0) dy0 = 0;
-        if (dy1 > mH) dy1 = mH;
-        if (dy0 >= dy1) return 1;
-
-        for (int x = 0; x < iWidth; ++x) {
-            int dx0 = 0, dx1 = 0;
-            if (!core::drawing::mapSourceSpanToDest(x, self->m_srcW, self->m_fitDstW, offsetX, dx0, dx1)) {
-                continue;
-            }
-            if (dx0 < 0) dx0 = 0;
-            if (dx1 > mW) dx1 = mW;
-            if (dx0 >= dx1) continue;
-            const uint16_t color = lineBuffer[x];
-            if (self->canvasBuffer) {
-                for (int py = dy0; py < dy1; ++py) {
-                    uint16_t* row = self->canvasBuffer + py * mW;
-                    for (int ppx = dx0; ppx < dx1; ++ppx) {
-                        row[ppx] = color;
-                    }
-                }
-            } else {
-                self->matrix->fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0, color);
-            }
-        }
-        return 1;
-    }
-
-    const int baseY = offsetY + y * scaleY;
-    for (int x = 0; x < iWidth; x++) {
-        uint16_t color = lineBuffer[x];
-        int px = offsetX + x * scaleX;
-        if (scaleX == 1 && scaleY == 1) {
-            if (px >= 0 && px < mW && baseY >= 0 && baseY < mH) {
-                if (self->canvasBuffer) self->canvasBuffer[baseY * mW + px] = color;
-                else self->matrix->drawPixel(px, baseY, color);
-            }
-        } else {
-            for (int dy = 0; dy < scaleY; dy++) {
-                int py = baseY + dy;
-                if (py < 0 || py >= mH) continue;
-                for (int dx = 0; dx < scaleX; dx++) {
-                    int ppx = px + dx;
-                    if (ppx < 0 || ppx >= mW) continue;
-                    if (self->canvasBuffer) self->canvasBuffer[py * mW + ppx] = color;
-                }
-            }
-            if (!self->canvasBuffer) self->matrix->fillRect(px, baseY, scaleX, scaleY, color);
-        }
-    }
+    self->drawScaledRgb565Row(pDraw->y, iWidth, lineBuffer);
     return 1;
 }
+
+#endif
 
 EngineDescriptor GifEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_gifs;
