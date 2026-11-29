@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.3",
+  "latest_version": "v4.3.4",
   "posts": [
+    {
+      "version": "v4.3.4",
+      "date": "2026-11-29",
+      "channel": "stable",
+      "tags": ["FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.4",
+      "title": {
+        "en": "Lightweight Paged PNG Marquee Decoder for Classic ESP32 (esp32dev)",
+        "fr": "Décodeur PNG Léger Paginé pour ESP32 Classique (esp32dev)",
+        "es": "Decodificador PNG Ligero Paginado para ESP32 Clásico (esp32dev)"
+      },
+      "summary": {
+        "en": "Replaces PNGdec (~45.6 KB contiguous RAM) on classic non-PSRAM esp32dev with a paged <= 8 KB-per-page streaming PNG RGB565 decoder (~5.5–19.8 KB total for 128x32 marquees), enabling static .png system logos and game marquees alongside Console Sync while keeping ESP32-S3 untouched.",
+        "fr": "Remplace PNGdec (~45,6 Ko contigus) sur ESP32 classique sans PSRAM (esp32dev) par un décodeur PNG streaming paginé <= 8 Ko par page (~5,5 à 19,8 Ko au total en 128x32), affichant les logos systèmes et marquees .png en Sync Console sans toucher à l'ESP32-S3.",
+        "es": "Reemplaza PNGdec (~45,6 KB contiguos) en ESP32 clásico sin PSRAM (esp32dev) por un decodificador PNG en streaming paginado <= 8 KB por página (~5,5 a 19,8 KB totales en 128x32), mostrando logos de sistemas y marquees .png en Sync Consola sin alterar ESP32-S3."
+      },
+      "before_after": {
+        "before": {
+          "en": "On classic non-PSRAM esp32dev, static .png console logos and game marquees required a single ~45.6 KB contiguous PNGdec allocation that failed under Wi-Fi + PicoMQTT Console Sync, falling back to cyan text.",
+          "fr": "Sur ESP32 classique sans PSRAM (esp32dev), les logos systèmes et marquees .png exigeaient un bloc contigu de ~45,6 Ko (PNGdec) impossible avec Wi-Fi + Sync Console PicoMQTT, retombant sur le texte cyan.",
+          "es": "En ESP32 clásico sin PSRAM (esp32dev), los logos de sistemas y marquees .png requerían un bloque contiguo de ~45,6 KB (PNGdec) inviable junto a Wi-Fi + Sync Consola PicoMQTT, mostrando solo texto cian."
+        },
+        "after": {
+          "en": "LitePngDecoder decodes all non-interlaced Pixelcade .png formats (1/2/4/8/16-bit palette, RGB, RGBA, tRNS) on esp32dev using <= 8 KB max heap blocks and 0 B idle .bss RAM.",
+          "fr": "LitePngDecoder décode tous les formats .png Pixelcade (palette 1/2/4/8/16 bits, RGB, RGBA, tRNS) sur esp32dev avec des pages <= 8 Ko max et 0 octet de RAM .bss au repos.",
+          "es": "LitePngDecoder decodifica todos los formatos .png de Pixelcade (paleta 1/2/4/8/16 bits, RGB, RGBA, tRNS) en esp32dev con páginas <= 8 KB máx y 0 B de RAM .bss en reposo."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX — Added `LitePngDecoder` strictly on `esp32dev` (`HARDWARE_PROFILE_ESP32_DEV`), reducing `128x32` PNG decode RAM from `~45.6 KB` contiguous to `~5.5–19.8 KB` across `<= 8 KB` pages (`ESP32-S3` keeps `PNGdec` untouched).",
+          "PERF — Reclaimed `1,024 B` of permanent `.bss` internal DRAM on `esp32dev` when PNG decoding is idle.",
+          "FEAT — Localized `MqttDataEngine` connecting screen title (`#78`) in EN/FR/ES and added ready-to-use `*_esp32.zip` MUGEN fighter pack links."
+        ],
+        "fr": [
+          "FIX — Ajout de `LitePngDecoder` exclusivement sur `esp32dev` (`HARDWARE_PROFILE_ESP32_DEV`), réduisant la RAM de décodage PNG `128x32` de `~45,6 Ko` contigus à `~5,5–19,8 Ko` paginés en blocs `<= 8 Ko` (`ESP32-S3` inchangé).",
+          "PERF — Récupération de `1 024 octets` de DRAM `.bss` permanente au repos sur `esp32dev`.",
+          "FEAT — Écran d'attente `MqttDataEngine` localisé EN/FR/ES avec `screen_title` (`#78`) et liens directs vers les packs MUGEN `*_esp32.zip`."
+        ],
+        "es": [
+          "FIX — Añadido `LitePngDecoder` exclusivamente en `esp32dev` (`HARDWARE_PROFILE_ESP32_DEV`), reduciendo la RAM de decodificación PNG `128x32` de `~45,6 KB` contiguos a `~5,5–19,8 KB` en páginas `<= 8 KB` (`ESP32-S3` intacto).",
+          "PERF — Recuperados `1.024 B` de DRAM interna `.bss` permanente en reposo en `esp32dev`.",
+          "FEAT — Pantalla de conexión `MqttDataEngine` localizada EN/FR/ES con `screen_title` (`#78`) y enlaces directos a packs MUGEN `*_esp32.zip`."
+        ]
+      }
+    },
     {
       "version": "v4.3.3",
       "date": "2026-11-28",

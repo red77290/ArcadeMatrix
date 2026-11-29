@@ -4,6 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.4] - 2026-11-29
+
+### Fixed
+- **Lightweight Paged PNG Marquee Decoder for Classic `esp32dev`**: Added `core::drawing::LitePngDecoder` exclusively on `HARDWARE_PROFILE_ESP32_DEV` (`esp32dev` without PSRAM, leaving `PNGdec` untouched on ESP32-S3), replacing `PNGdec`'s contiguous `~45.6 KB` allocation + `1 KB` static `.bss` line buffer with an on-demand paged `<= 8 KB`-per-page streaming DEFLATE/PNG RGB565 scanline decoder (`~5.5–19.8 KB` total RAM for `128x32` palette/RGB/RGBA marquees, `0 B` idle `.bss`), enabling static `.png` console logos and game marquees from `/pixelcade/` on classic ESP32 alongside Wi-Fi and Console Sync (`PicoMQTT`).
+
+### Added
+- **MQTT Data Connecting Screen Title & Localized Waiting Suffix (`#78`)**: Displayed `screen_title` while `MqttDataEngine` connects to its broker with localized EN/FR/ES incoming waiting labels, and added ready-to-use `*_esp32.zip` MUGEN fighter pack links in the Web Installer & SD documentation.
+
 ## [4.3.3] - 2026-11-28
 
 ### Fixed
