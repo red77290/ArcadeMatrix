@@ -840,23 +840,26 @@ void test_mqttdata_limits_topics_and_parsing(void) {
 
 void test_mqttdata_waiting_label_from_screen_title(void) {
     char out[mqd::WAIT_LABEL_LEN];
-    mqd::makeWaitingLabel("Weather", out);
+    mqd::makeWaitingLabel("Weather", out, Lang::EN);
     TEST_ASSERT_EQUAL_STRING("WEATHER INCOMING...", out);
-    mqd::makeWaitingLabel("  back yard  ", out);
+    mqd::makeWaitingLabel("  back yard  ", out, Lang::EN);
     TEST_ASSERT_EQUAL_STRING("BACK YARD INCOMING...", out);
-    mqd::makeWaitingLabel("M\xC3\xA9t\xC3\xA9o", out);           // "Météo": accents folded
-    TEST_ASSERT_EQUAL_STRING("METEO INCOMING...", out);
-    // Cut to 19 title characters: fits WAIT_LABEL_LEN with the suffix.
-    mqd::makeWaitingLabel("A very long screen title here", out);
+    mqd::makeWaitingLabel("M\xC3\xA9t\xC3\xA9o", out, Lang::FR);   // "Météo" in FR: accents folded + localized suffix
+    TEST_ASSERT_EQUAL_STRING("METEO EN COURS...", out);
+    mqd::makeWaitingLabel("Clima", out, Lang::ES);                 // ES localized suffix
+    TEST_ASSERT_EQUAL_STRING("CLIMA CARGANDO...", out);
+    // Cut to 19 title characters: fits WAIT_LABEL_LEN with the 12-byte suffix in every language.
+    mqd::makeWaitingLabel("A very long screen title here", out, Lang::EN);
     TEST_ASSERT_EQUAL_STRING("A VERY LONG SCREEN INCOMING...", out);
-    mqd::makeWaitingLabel("0123456789012345678901234", out);
-    TEST_ASSERT_EQUAL_STRING("0123456789012345678 INCOMING...", out);
-    TEST_ASSERT_EQUAL(31, (int)strlen(out));
+    for (Lang l : {Lang::EN, Lang::FR, Lang::ES}) {
+        mqd::makeWaitingLabel("0123456789012345678901234", out, l);
+        TEST_ASSERT_EQUAL(31, (int)strlen(out));
+    }
     // No title, or still the engine's default name: plain CONNECTING.
     const char* none[] = {"", "   ", nullptr, "MQTT Data", "mqtt data", "Donn\xC3\xA9" "es MQTT", "Donnees MQTT", "Datos MQTT"};
     for (const char* t : none) {
         out[0] = 'x';
-        mqd::makeWaitingLabel(t, out);
+        mqd::makeWaitingLabel(t, out, Lang::FR);
         TEST_ASSERT_EQUAL_STRING("", out);
     }
 }

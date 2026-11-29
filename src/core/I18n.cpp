@@ -758,6 +758,10 @@ const char* I18n::getConnectingLabel(Lang l) {
     return (l == Lang::FR) ? "CONNEXION" : (l == Lang::ES) ? "CONECTANDO" : "CONNECTING";
 }
 
+const char* I18n::getIncomingSuffix(Lang l) {
+    return (l == Lang::FR) ? " EN COURS..." : (l == Lang::ES) ? " CARGANDO..." : " INCOMING...";
+}
+
 const char* I18n::getNoConnectionLabel(Lang l) {
     return (l == Lang::FR) ? "PAS DE CONNEXION" : (l == Lang::ES) ? "SIN CONEXION" : "NO CONNECTION";
 }

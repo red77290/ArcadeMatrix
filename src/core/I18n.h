@@ -60,6 +60,7 @@ public:
     // Panel / MQTT Status Notices
     static const char* getNoDataLabel(Lang l);
     static const char* getConnectingLabel(Lang l);
+    static const char* getIncomingSuffix(Lang l);
     static const char* getNoConnectionLabel(Lang l);
     static const char* getUnsupportedLabel(Lang l);
 

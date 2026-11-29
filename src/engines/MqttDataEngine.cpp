@@ -60,7 +60,7 @@ void MqttDataEngine::onConfigChanged(const EngineConfig* cfg) {
     m_topicCount[spare] = mqd::parseTopics(list.c_str(), m_topics[spare], limits.maxTopics, &tooLong);
     if (tooLong) LOGW("MqttData", "%u topic(s) longer than %u characters ignored", tooLong, (unsigned)(mqd::TOPIC_LEN - 1));
     String title = cfg->getString("screen_title", "");
-    mqd::makeWaitingLabel(title.c_str(), m_waitingLabel[spare]);
+    mqd::cleanWaitingTitle(title.c_str(), m_waitingTitle[spare]);
     // Every settings save notifies every engine; reconnect only when this instance's topics changed.
     bool changed = m_topicCount[spare] != m_topicCount[cur];
     for (uint8_t i = 0; !changed && i < m_topicCount[spare]; i++) changed = strcmp(m_topics[spare][i], m_topics[cur][i]) != 0;
@@ -70,7 +70,7 @@ void MqttDataEngine::onConfigChanged(const EngineConfig* cfg) {
         m_cycle = mqd::Cycle();
         m_cycle.sinceMs = millis();
         m_viewTopic = -1;
-    } else if (strcmp(m_waitingLabel[spare], m_waitingLabel[cur]) != 0) {
+    } else if (strcmp(m_waitingTitle[spare], m_waitingTitle[cur]) != 0) {
         // Only the title changed: publish the spare slot (same topics), no reconnect.
         m_topicsIdx.store(spare, std::memory_order_release);
     }
@@ -296,9 +296,14 @@ void MqttDataEngine::draw(mqd::Session& s) {
 void MqttDataEngine::drawNotice(Notice n) {
     if (n == Notice::NoData) { panel_text::drawNoData(m_surface); return; }
     if (n == Notice::Connecting) {
-        const char* label = m_waitingLabel[m_topicsIdx.load(std::memory_order_acquire)];
-        if (*label) panel_text::drawWaitingLabel(m_surface, label);
-        else panel_text::drawNotice(m_surface, panel_text::Message::Connecting);
+        const char* stem = m_waitingTitle[m_topicsIdx.load(std::memory_order_acquire)];
+        if (*stem) {
+            char label[mqd::WAIT_LABEL_LEN];
+            snprintf(label, sizeof(label), "%s%s", stem, I18n::getIncomingSuffix(I18n::getLang()));
+            panel_text::drawWaitingLabel(m_surface, label);
+        } else {
+            panel_text::drawNotice(m_surface, panel_text::Message::Connecting);
+        }
         return;
     }
     if (n == Notice::NoConnection) { panel_text::drawNotice(m_surface, panel_text::Message::NoConnection); return; }

@@ -45,7 +45,7 @@ char foldLatin1(uint32_t cp) {
 }
 }  // namespace
 
-void makeWaitingLabel(const char* screenTitle, char out[WAIT_LABEL_LEN]) {
+void cleanWaitingTitle(const char* screenTitle, char out[WAIT_TITLE_MAX + 1]) {
     out[0] = '\0';
     const uint8_t* p = (const uint8_t*)(screenTitle ? screenTitle : "");
     char t[WAIT_TITLE_MAX + 1];
@@ -69,7 +69,15 @@ void makeWaitingLabel(const char* screenTitle, char out[WAIT_LABEL_LEN]) {
     while (n > 0 && t[n - 1] == ' ') n--;                   // trailing whitespace dropped
     t[n] = '\0';
     if (n == 0 || strcmp(t, "MQTT DATA") == 0 || strcmp(t, "DONNEES MQTT") == 0 || strcmp(t, "DATOS MQTT") == 0) return;
-    snprintf(out, WAIT_LABEL_LEN, "%s INCOMING...", t);
+    memcpy(out, t, n + 1);
+}
+
+void makeWaitingLabel(const char* screenTitle, char out[WAIT_LABEL_LEN], Lang lang) {
+    out[0] = '\0';
+    char stem[WAIT_TITLE_MAX + 1];
+    cleanWaitingTitle(screenTitle, stem);
+    if (!stem[0]) return;
+    snprintf(out, WAIT_LABEL_LEN, "%s%s", stem, I18n::getIncomingSuffix(lang));
 }
 
 uint8_t subPageCount(const View& v) {
