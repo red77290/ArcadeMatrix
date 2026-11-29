@@ -23,6 +23,10 @@ namespace mqd {
 
 static constexpr uint8_t MAX_TOPICS = 6;
 static constexpr size_t TOPIC_LEN = 96;
+/// Size (with the NUL) of the "<SCREEN TITLE> INCOMING..." label shown while connecting.
+static constexpr size_t WAIT_LABEL_LEN = 32;
+/// Screen-title characters kept for that label (19 + " INCOMING..." + NUL = 31 bytes).
+static constexpr size_t WAIT_TITLE_MAX = 19;
 static constexpr uint8_t MAX_WEATHER_DAYS = 5;
 
 /// Memory budget of one activation.
@@ -40,6 +44,12 @@ Limits limitsFor(bool hasPsram);
 /// repeated entries. Returns how many were kept (at most `max`); `tooLong` counts entries dropped
 /// for not fitting TOPIC_LEN.
 uint8_t parseTopics(const char* list, char out[][TOPIC_LEN], uint8_t max, uint8_t* tooLong = nullptr);
+
+/// Builds the label shown instead of CONNECTING from the screen's `screen_title`: trimmed,
+/// uppercased (Latin-1 accents folded to their base letter, other non-ASCII dropped), cut to
+/// WAIT_TITLE_MAX characters, plus " INCOMING...". `out` is left empty when there is no title
+/// or it is the engine's default name (MQTT DATA / DONNEES MQTT / DATOS MQTT). No allocation.
+void makeWaitingLabel(const char* screenTitle, char out[WAIT_LABEL_LEN]);
 
 struct Allocator {
     void* (*alloc)(size_t bytes);

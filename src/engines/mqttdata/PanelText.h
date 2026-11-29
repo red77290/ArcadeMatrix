@@ -43,4 +43,8 @@ enum class Message : uint8_t { Connecting, NoConnection, Unsupported };
 /// NON PRIS EN CHARGE / NO COMPATIBLE in #C08000.
 void drawNotice(IDrawingSurface* m, Message msg);
 
+/// The connecting notice with the screen's own label ("WEATHER INCOMING..."), #787878, placed like
+/// drawNotice; drawn in the tiny font when it is too wide for G1 on this panel.
+void drawWaitingLabel(IDrawingSurface* m, const char* text);
+
 }  // namespace panel_text

@@ -33,6 +33,45 @@ uint8_t parseTopics(const char* list, char out[][TOPIC_LEN], uint8_t max, uint8_
     return n;
 }
 
+namespace {
+// Latin-1 letters U+00C0..U+00FF folded to an uppercase ASCII base letter (0 = drop).
+char foldLatin1(uint32_t cp) {
+    static const char kFold[] =
+        "AAAAAAACEEEEIIII"   // C0..CF
+        "DNOOOOO\0OUUUUY\0S"  // D0..DF (D7 x and DE thorn dropped)
+        "AAAAAAACEEEEIIII"   // E0..EF
+        "DNOOOOO\0OUUUUY\0Y"; // F0..FF (F7 division and FE thorn dropped)
+    return (cp >= 0xC0 && cp <= 0xFF) ? kFold[cp - 0xC0] : 0;
+}
+}  // namespace
+
+void makeWaitingLabel(const char* screenTitle, char out[WAIT_LABEL_LEN]) {
+    out[0] = '\0';
+    const uint8_t* p = (const uint8_t*)(screenTitle ? screenTitle : "");
+    char t[WAIT_TITLE_MAX + 1];
+    size_t n = 0;
+    while (*p && n < WAIT_TITLE_MAX) {
+        uint32_t cp = *p++;
+        if (cp >= 0x80) {                                   // UTF-8 lead byte: decode, skip the rest
+            int extra = (cp & 0xE0) == 0xC0 ? 1 : (cp & 0xF0) == 0xE0 ? 2 : (cp & 0xF8) == 0xF0 ? 3 : 0;
+            cp &= extra == 1 ? 0x1F : extra == 2 ? 0x0F : 0x07;
+            for (; extra > 0 && (*p & 0xC0) == 0x80; extra--) cp = (cp << 6) | (*p++ & 0x3F);
+            char c = foldLatin1(cp);
+            if (c) t[n++] = c;
+            continue;
+        }
+        if (cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n') {
+            if (n > 0) t[n++] = ' ';                        // leading whitespace dropped
+            continue;
+        }
+        t[n++] = (cp >= 'a' && cp <= 'z') ? (char)(cp - 32) : (char)cp;
+    }
+    while (n > 0 && t[n - 1] == ' ') n--;                   // trailing whitespace dropped
+    t[n] = '\0';
+    if (n == 0 || strcmp(t, "MQTT DATA") == 0 || strcmp(t, "DONNEES MQTT") == 0 || strcmp(t, "DATOS MQTT") == 0) return;
+    snprintf(out, WAIT_LABEL_LEN, "%s INCOMING...", t);
+}
+
 uint8_t subPageCount(const View& v) {
     if (v.kind != feed::Kind::Weather || !v.weather.valid) return 1;
     uint8_t days = v.weather.dayCount < MAX_WEATHER_DAYS ? v.weather.dayCount : MAX_WEATHER_DAYS;

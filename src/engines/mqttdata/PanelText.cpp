@@ -110,4 +110,12 @@ void drawNotice(IDrawingSurface* m, Message msg) {
     }
 }
 
+void drawWaitingLabel(IDrawingSurface* m, const char* text) {
+    if (!m || !text || !*text) return;
+    const uint16_t grey = m->color565(0x78, 0x78, 0x78);
+    if (width(text, 1) <= m->width()) { drawCentred(m, text, grey); return; }
+    const int x = (m->width() - width(text, TINY)) / 2;
+    print(m, x > 0 ? x : 0, (m->height() - height(TINY)) / 2, text, TINY, grey, m->width());
+}
+
 }  // namespace panel_text
