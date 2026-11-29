@@ -59,6 +59,10 @@ private:
     char m_topics[2][mqd::MAX_TOPICS][mqd::TOPIC_LEN] = {};
     uint8_t m_topicCount[2] = {0, 0};
     std::atomic<uint8_t> m_topicsIdx{0};
+    // "<SCREEN TITLE> INCOMING..." shown instead of CONNECTING (empty = default notice). Double-
+    // buffered with m_topics: written to the spare slot on config apply, published by the
+    // m_topicsIdx release store, read on Core 1.
+    char m_waitingLabel[2][mqd::WAIT_LABEL_LEN] = {};
     std::atomic<uint32_t> m_configGen{0};
 
     // Task lifecycle.

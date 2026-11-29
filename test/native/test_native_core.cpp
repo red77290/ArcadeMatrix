@@ -838,6 +838,29 @@ void test_mqttdata_limits_topics_and_parsing(void) {
     TEST_ASSERT_EQUAL_STRING("t/4", s.topic(3));
 }
 
+void test_mqttdata_waiting_label_from_screen_title(void) {
+    char out[mqd::WAIT_LABEL_LEN];
+    mqd::makeWaitingLabel("Weather", out);
+    TEST_ASSERT_EQUAL_STRING("WEATHER INCOMING...", out);
+    mqd::makeWaitingLabel("  back yard  ", out);
+    TEST_ASSERT_EQUAL_STRING("BACK YARD INCOMING...", out);
+    mqd::makeWaitingLabel("M\xC3\xA9t\xC3\xA9o", out);           // "Météo": accents folded
+    TEST_ASSERT_EQUAL_STRING("METEO INCOMING...", out);
+    // Cut to 19 title characters: fits WAIT_LABEL_LEN with the suffix.
+    mqd::makeWaitingLabel("A very long screen title here", out);
+    TEST_ASSERT_EQUAL_STRING("A VERY LONG SCREEN INCOMING...", out);
+    mqd::makeWaitingLabel("0123456789012345678901234", out);
+    TEST_ASSERT_EQUAL_STRING("0123456789012345678 INCOMING...", out);
+    TEST_ASSERT_EQUAL(31, (int)strlen(out));
+    // No title, or still the engine's default name: plain CONNECTING.
+    const char* none[] = {"", "   ", nullptr, "MQTT Data", "mqtt data", "Donn\xC3\xA9" "es MQTT", "Donnees MQTT", "Datos MQTT"};
+    for (const char* t : none) {
+        out[0] = 'x';
+        mqd::makeWaitingLabel(t, out);
+        TEST_ASSERT_EQUAL_STRING("", out);
+    }
+}
+
 void test_mqttdata_session_pages_types_and_handoff(void) {
     mqd::Session s;
     uint8_t n = mqd::parseTopics("ha/g,ha/v,ha/w", g_topics, mqd::MAX_TOPICS);
@@ -5013,6 +5036,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_feed_weather_payload_and_conditions);
     RUN_TEST(test_mqttdata_session_allocations_balance_over_activations);
     RUN_TEST(test_mqttdata_limits_topics_and_parsing);
+    RUN_TEST(test_mqttdata_waiting_label_from_screen_title);
     RUN_TEST(test_mqttdata_session_pages_types_and_handoff);
     RUN_TEST(test_mqttdata_page_cycle);
     RUN_TEST(test_mqttdata_blueprint_payloads);
