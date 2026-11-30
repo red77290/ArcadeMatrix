@@ -206,11 +206,11 @@ void HardwareHAL::begin() {
 #else
     _capabilities.hasMicrophone = false; // Standard ESP32 dev boards have no onboard microphone
     _capabilities.audio.input = false;
-    _capabilities.audio.output = true; // External I2S DAC (MAX98357A / PCM5102A)
+    _capabilities.audio.output = false; // HUB75 uses GPIOs 22/25/26; no onboard speaker/DAC
     _capabilities.audio.fullDuplex = false;
-    _capabilities.audio.maxSampleRate = 44100;
-    _capabilities.audio.maxChannels = 2;
-    _capabilities.audio.bluetoothClassic = true; // ESP32 Standard supports Classic BT A2DP Sink
+    _capabilities.audio.maxSampleRate = 0;
+    _capabilities.audio.maxChannels = 0;
+    _capabilities.audio.bluetoothClassic = false; // Classic BT excluded on 4MB esp32dev for Dual-OTA
 #endif
 
     LOGI("HardwareHAL", "HAL Init complete. Temp Sensor: %s, Audio Input: %s, Audio Output: %s (Full-Duplex: %s)",

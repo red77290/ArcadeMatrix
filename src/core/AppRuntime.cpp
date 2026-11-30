@@ -154,7 +154,7 @@ AppRuntime::AppRuntime() {}
 AppRuntime::~AppRuntime() {
     delete rotationManager;
     delete m_appCtx;
-    delete visualizerEngine;
+    delete static_cast<IEngine*>(visualizerEngine);
     delete m_messageEngine;
     delete m_marqueeEngine;
     delete gifEngine;
@@ -735,7 +735,7 @@ void AppRuntime::initialize() {
     if (desc && desc->available && desc->factory) {
         auto visPtr = desc->factory();
         visualizerEngine = static_cast<VisualizerEngine*>(visPtr.release());
-        visualizerEngine->initialize(m_appCtx, nullptr);
+        static_cast<IEngine*>(visualizerEngine)->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::VISUALIZER, visualizerEngine, EngineHandle("audiovisualizer", "visualizer_main"));
     }
     MemTrace::mark("after visualizer engine");
@@ -985,7 +985,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
 
         EngineHandle handle = EngineHandle("audiovisualizer", activeInst ? activeInst->instance_id.c_str() : "visualizer_main");
         if (visRequested) {
-            if (activeInst) visualizerEngine->onConfigChanged(&activeInst->config);
+            if (activeInst) static_cast<IEngine*>(visualizerEngine)->onConfigChanged(&activeInst->config);
             if (!m_syncVis.active || m_syncVis.handle != handle) {
                 m_syncVis.active = true;
                 m_syncVis.handle = handle;

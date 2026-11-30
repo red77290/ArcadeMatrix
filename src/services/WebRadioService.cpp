@@ -1,3 +1,17 @@
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#include "WebRadioService.h"
+
+WebRadioService webRadioService;
+
+WebRadioService::WebRadioService() : _isPlaying(false) {}
+WebRadioService::~WebRadioService() {}
+bool WebRadioService::play(const String&, const String&) { return false; }
+void WebRadioService::stop() { _isPlaying = false; }
+String WebRadioService::getStationName() { return String(); }
+String WebRadioService::getStreamUrl() { return String(); }
+
+#else
+
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
 #include "WebRadioService.h"
@@ -5,10 +19,6 @@
 #include "../core/NetworkBudget.h"
 #include "AudioAnalysisService.h"
 #include <esp_heap_caps.h>
-
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
-#pragma GCC optimize("Os")
-#endif
 
 WebRadioService webRadioService;
 
@@ -19,18 +29,13 @@ WebRadioService webRadioService;
 static constexpr uint32_t IDLE_SHUTDOWN_MS = 5000;
 
 WebRadioService::WebRadioService()
-    : _activeClient(nullptr), _requestPlay(false), _requestStop(false),
-      _isPlaying(false), _taskRunning(false),
+    : _isPlaying(false), _activeClient(nullptr), _requestPlay(false), _requestStop(false),
+      _taskRunning(false),
       _isHttps(false), _isWavStream(false), _wavHeaderParsed(false),
       _metaint(0), _bytesUntilMeta(0),
       _audioTaskHandle(nullptr), _idleSinceMs(0), _mp3d(nullptr), _pcmDecBuf(nullptr),
       _streamBuf(nullptr),
       _streamBufCapacity(0), _streamBufLen(0), _isBuffering(true) {
-    // Buffers are deliberately NOT allocated here. This object is a global, so its
-    // constructor runs during static initialisation on every boot. Allocating the
-    // decoder eagerly would permanently consume internal DRAM (and, without PSRAM,
-    // a 16 KB stream buffer) even when the radio is never used. begin() performs
-    // the allocation on first actual use instead.
 }
 
 bool WebRadioService::ensureDecoderStorage() {
@@ -614,3 +619,5 @@ void WebRadioService::audioTaskStatic(void* pvParameters) {
     LOGI("WebRadio", "WebRadio worker task stopped; decoder memory released.");
     vTaskDelete(NULL);
 }
+
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)

@@ -67,6 +67,7 @@ REQUIRED_SOURCE_FILES = [
     "recalbox_daemon/install.ps1",
     "recalbox_daemon/arcadematrix_daemon.py",
     "recalbox_daemon/arcadematrix_companion_sync.py",
+    "recalbox_daemon/simulate_recalbox_sync.py",
     "pixelcade_sync/pixelcade_sync.sh",
     "pixelcade_sync/pixelcade_sync.ps1",
     "gif_indexation/generate_index.sh",
@@ -89,7 +90,7 @@ This standalone package bundles all PC, Mac, Linux, and retro-console companion 
 
 | Folder / Script | Purpose | Target Machine |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README.md) | Real-time EmulationStation sync (`install.sh` / `install.ps1`), universal high-score extractor (~3,100 MAME/FBNeo `.hi` + Neo-Geo/CPS NVRAM), and Showcase triggers for Recalbox, Batocera, and RetroPie. | PC / Mac / Console SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README.md) | Real-time EmulationStation sync (`install.sh` / `install.ps1`), standalone 100 ms MQTT wheel simulator (`simulate_recalbox_sync.py`), universal high-score extractor (~3,100 MAME/FBNeo `.hi` + Neo-Geo/CPS NVRAM), and Showcase triggers for Recalbox, Batocera, and RetroPie. | PC / Mac / Console SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README.md) | Downloads and organizes official Pixelcade arcade/console marquees onto your SD card (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README.md) | Converts MUGEN characters (`chars/`) into optimized `.fgt` RGB565 sprites + `index.txt` manifests for the `fighter` overlay. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README.md) | Batch SD folder converter (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) turning every `.bdf` in `SD:/fonts/` into `.amf` in-place. | PC / Mac / Linux (Python 3) |
@@ -114,7 +115,7 @@ Cette archive autonome regroupe tous les outils compagnons PC, Mac, Linux et con
 
 | Dossier / Script | Rôle | Machine Cible |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README_FR.md) | Synchronisation temps réel EmulationStation (`install.sh` / `install.ps1`), extracteur universel de High-Scores (~3 100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) et déclenchement Showcase pour Recalbox, Batocera et RetroPie. | PC / Mac / Console SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README_FR.md) | Synchronisation temps réel EmulationStation (`install.sh` / `install.ps1`), simulateur MQTT autonome à 100 ms (`simulate_recalbox_sync.py`), extracteur universel de High-Scores (~3 100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) et déclenchement Showcase pour Recalbox, Batocera et RetroPie. | PC / Mac / Console SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README_FR.md) | Télécharge et organise les marquees officiels Pixelcade sur votre carte SD (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README_FR.md) | Convertit vos personnages MUGEN (`chars/`) en sprites `.fgt` RGB565 optimisés + manifeste `index.txt` pour l'overlay `fighter`. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README_FR.md) | Convertisseur en lot de dossier SD (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) transformant toutes les polices `.bdf` de `SD:/fonts/` en `.amf`. | PC / Mac / Linux (Python 3) |
@@ -139,7 +140,7 @@ Este paquete independiente reúne todas las herramientas para PC, Mac, Linux y c
 
 | Carpeta / Script | Propósito | Equipo Destino |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README_ES.md) | Sincronización en tiempo real con EmulationStation (`install.sh` / `install.ps1`), extractor universal de récords (~3.100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) y eventos Showcase para Recalbox, Batocera y RetroPie. | PC / Mac / Consola SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README_ES.md) | Sincronización en tiempo real con EmulationStation (`install.sh` / `install.ps1`), simulador MQTT autónomo a 100 ms (`simulate_recalbox_sync.py`), extractor universal de récords (~3.100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) y eventos Showcase para Recalbox, Batocera y RetroPie. | PC / Mac / Consola SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README_ES.md) | Descarga y organiza marquesinas oficiales de Pixelcade en tu tarjeta SD (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README_ES.md) | Convierte personajes MUGEN (`chars/`) en sprites `.fgt` RGB565 + manifiesto `index.txt` para el overlay `fighter`. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README_ES.md) | Convertidor por lotes de carpeta SD (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) que transforma cada `.bdf` de `SD:/fonts/` en `.amf`. | PC / Mac / Linux (Python 3) |

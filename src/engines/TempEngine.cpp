@@ -1,6 +1,9 @@
 #include "TempEngine.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/BuildInfo.h"
+
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
 
 extern ConfigLoader config;
 
@@ -174,6 +177,8 @@ void TempEngine::render(EngineContext* context) {
     }
 }
 
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+
 EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_temp;
     desc_temp.metadata = {"temp", "Environment Sensor", "sensor", FIRMWARE_VERSION};
@@ -188,7 +193,11 @@ EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
         ConfigField("temp_offset_x", ConfigType::INTEGER, "Offset X", "Horizontal pixel shift", "0", false, "-64", "64", "1", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("temp_offset_y", ConfigType::INTEGER, "Offset Y", "Vertical pixel shift", "0", false, "-32", "32", "1", "", "", false, "", ValidationPolicy::Clamp)
     };
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+    desc_temp.factory = nullptr;
+#else
     desc_temp.factory = []() { return std::unique_ptr<IEngine>(new TempEngine()); };
+#endif
     return desc_temp;
 }
 

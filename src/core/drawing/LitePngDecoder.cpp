@@ -7,6 +7,10 @@
 #include <esp_heap_caps.h>
 #endif
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
+
 namespace core {
 namespace drawing {
 

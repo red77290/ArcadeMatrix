@@ -12,6 +12,9 @@
 #include <WiFiClient.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#include "../core/drawing/LitePngDecoder.h"
+#else
 #include <PNGdec.h>
 #ifdef INTELSHORT
 #undef INTELSHORT
@@ -24,6 +27,7 @@
 #endif
 #ifdef MOTOLONG
 #undef MOTOLONG
+#endif
 #endif
 #include <JPEGDEC.h>
 #ifdef INTELSHORT
@@ -43,12 +47,30 @@
 IconService iconService;
 
 #if defined(ARDUINO)
-static PNG* s_png = nullptr;
 static uint16_t* s_targetBuf = nullptr;
 static int s_targetW = 16;
 static int s_targetH = 16;
 static int s_srcW = 16;
 static int s_srcH = 16;
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+static bool iconLitePngRowCallback(int y, int width, const uint16_t* rgb565Row, void* /*userCtx*/) {
+    if (!s_targetBuf || !rgb565Row || width <= 0 || s_targetW <= 0 || s_targetH <= 0) return false;
+    const int srcH = (s_srcH > 0) ? s_srcH : s_targetH;
+    const int targetY = (y * s_targetH) / srcH;
+    if (targetY < 0 || targetY >= s_targetH) return true;
+    const int rowBucketStart = (targetY * srcH) / s_targetH;
+    if (y != rowBucketStart) return true;
+    for (int tx = 0; tx < s_targetW; ++tx) {
+        const int srcX = (tx * width) / s_targetW;
+        if (srcX >= 0 && srcX < width) {
+            s_targetBuf[targetY * s_targetW + tx] = rgb565Row[srcX];
+        }
+    }
+    return true;
+}
+#else
+static PNG* s_png = nullptr;
 static uint16_t s_lineBuf[256];
 
 static int iconPngDrawCallback(PNGDRAW* pDraw) {
@@ -74,6 +96,7 @@ static int iconPngDrawCallback(PNGDRAW* pDraw) {
     }
     return 1;
 }
+#endif
 
 static int iconJpegDrawCallback(JPEGDRAW* pDraw) {
     if (!s_targetBuf || s_targetW <= 0 || s_targetH <= 0) return 0;
@@ -288,6 +311,31 @@ bool IconService::decodeIconFromSd(const char* category, const String& symbol, u
 
     // 2. Decode as PNG
     std::lock_guard<std::mutex> decodeLock(m_mutex);
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    memset(outPixels, 0, width * height * sizeof(uint16_t));
+    s_targetBuf = outPixels;
+    s_targetW = width;
+    s_targetH = height;
+    {
+        core::drawing::LitePngMemoryCursor cursor;
+        core::drawing::LitePngStreamIo io;
+        core::drawing::initLitePngMemoryStream(buf, size, cursor, io);
+        core::drawing::LitePngDecoder decoder;
+        if (decoder.open(io, 256U, 256U)) {
+            s_srcW = static_cast<int>(decoder.width());
+            s_srcH = static_cast<int>(decoder.height());
+            success = decoder.decode(&iconLitePngRowCallback, nullptr);
+            if (success) {
+                LOGI("IconService", "Successfully decoded %dx%d PNG icon via LitePngDecoder for %s (%s, src=%dx%d)",
+                     width, height, symbol.c_str(), category, s_srcW, s_srcH);
+            }
+        }
+        decoder.close();
+    }
+    s_targetBuf = nullptr;
+    free(buf);
+    return success;
+#else
     PNG* png = nullptr;
     bool allocatedInPsram = false;
 #if defined(ESP32)
@@ -354,6 +402,7 @@ bool IconService::decodeIconFromSd(const char* category, const String& symbol, u
     free(buf);
 
     return success;
+#endif
 #endif
 }
 

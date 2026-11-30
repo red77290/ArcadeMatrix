@@ -78,6 +78,16 @@ Si vous préférez ne pas exécuter un script tiers contre votre appareil, voici
 3. `scp arcadematrix_mqtt_batocera.sh root@<batocera-ip>:/userdata/system/scripts/arcadematrix_mqtt.sh`
 4. `ssh root@<batocera-ip> "chmod +x /userdata/system/scripts/arcadematrix_mqtt.sh && reboot"`
 
+## Simulateur Autonome de Navigation Recalbox (Sans Console)
+
+Pour tester la connectivité MQTT, la découverte automatique du broker (`/api/mqtt/broker-target`) et l'enchaînement rapide de marquees à `100 ms` (`cps3` → `cps2` → `cps1` → 10 classiques CPS1) depuis n'importe quel PC/Mac/Linux avec Python 3 standard (aucun `pip install` requis) :
+
+```bash
+python3 simulate_recalbox_sync.py
+```
+
+Entrez l'IP de votre panneau ArcadeMatrix (ou du broker MQTT) à l'invite — ou passez `--broker <ip> [--delay-ms 100] [--loops 1]` en ligne de commande. Une unique socket persistante MQTT v3.1.1 avec `TCP_NODELAY = 1` expédie distinctement les 13 paquets `PUBLISH` sans fusion Nagle et laisse le dernier marquee (`1941`) affiché à l'écran.
+
 ## Fichiers de ce dossier
 
 | Fichier | Rôle |
@@ -86,6 +96,7 @@ Si vous préférez ne pas exécuter un script tiers contre votre appareil, voici
 | `arcadematrix_companion_sync.py` | Compagnon de synchro (Recalbox / Batocera / RetroPie) : extrait les high scores locaux MAME/FBNeo `.hi` (`hi/` et MAME Lua `hiscore/`, triés par core actif + `st_mtime`) et NVRAM via un catalogue `hi2txt-xml` embarqué (~3 020 ROMs, passes exacte et tolérante inter-cores `±1..8 o`), specs par ROM, heuristiques BCD/tuiles et scan NVRAM M68000 16-bit byte-swapped, ainsi que la progression et les trophées RetroAchievements `[RCHEEVOS]` en direct. |
 | `arcadematrix_launcher(permanent).sh` | Recalbox : hook de démarrage EmulationStation qui lance le daemon ci-dessus. |
 | `arcadematrix_mqtt_batocera.sh` | Batocera : hook one-shot appelé directement par le lanceur système (`gameStart`/`gameStop`, incluant le titre `$5`) et EmulationStation (`game-selected`, `system-selected`, `game-start`, `game-end`, incluant le titre `$3`). |
+| `simulate_recalbox_sync.py` | Simulateur Python 3 autonome sans dépendance rejouant `cps3` → `cps2` → `cps1` + 10 jeux CPS1 toutes les `100 ms` sur une socket MQTT persistante `TCP_NODELAY`. |
 | `install.sh` | Installateur automatisé macOS/Linux. |
 | `install.ps1` | Installateur automatisé Windows. |
 

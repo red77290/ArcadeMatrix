@@ -68,23 +68,8 @@ jobs:
       - name: Build firmware (${{ matrix.env }})
         run: pio run -e ${{ matrix.env }}
 
-      - name: Verify application firmware integrity (${{ matrix.env }})
-        run: |
-          python3 -c "
-          import os, sys
-          fw = '.pio/build/${{ matrix.env }}/firmware.bin'
-          size = os.path.getsize(fw)
-          print(f'Built firmware size: {size} bytes')
-          if size < 1000000:
-              print(f'ERROR: {fw} is too small ({size} bytes), expected full app binary (>1MB)!')
-              sys.exit(1)
-          with open(fw, 'rb') as f:
-              content = f.read()
-          if b'test_hardware' in content:
-              print('ERROR: {fw} contains unit test symbols! pio test output contaminated firmware.bin!')
-              sys.exit(1)
-          print('✅ Application firmware verified successfully.')
-          "
+      - name: Verify application firmware integrity & Dual-OTA ceiling (${{ matrix.env }})
+        run: python3 scripts/validate_ota_partitions.py --check-binary --env ${{ matrix.env }}
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
@@ -153,6 +138,9 @@ jobs:
               print(f'Installer {path}: {size} bytes')
               if size < 1000000:
                   print(f'ERROR: {path} is too small ({size} bytes)!')
+                  sys.exit(1)
+              if env == 'esp32dev' and size > 1998848:
+                  print(f'ERROR: {path} ({size} bytes) exceeds esp32dev Dual-OTA ceiling (1998848 bytes)!')
                   sys.exit(1)
               with open(path, 'rb') as f:
                   if b'test_hardware' in f.read():

@@ -1,12 +1,22 @@
 #include "DLNAService.h"
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+DLNAService dlnaService;
+
+DLNAService::DLNAService() : _running(false) {}
+DLNAService::~DLNAService() {}
+bool DLNAService::begin(const String&) { return false; }
+void DLNAService::registerRoutes(AsyncWebServer*) {}
+void DLNAService::loop() {}
+void DLNAService::stop() { _running = false; }
+
+#else
+
 #include "../core/Logger.h"
 #include "../core/AudioHub.h"
 #include "WebRadioService.h"
 #include <esp_mac.h>
-
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
-#pragma GCC optimize("Os")
-#endif
 
 DLNAService dlnaService;
 
@@ -479,3 +489,5 @@ void DLNAService::handleConnectionManagerSOAP(AsyncWebServerRequest *request, co
 
     request->send(200, "text/xml", responseXml);
 }
+
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)

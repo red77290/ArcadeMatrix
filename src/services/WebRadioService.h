@@ -1,13 +1,15 @@
 #pragma once
 #include <Arduino.h>
+#include "../core/AudioHub.h"
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <mutex>
-#include "../core/AudioHub.h"
 #include <minimp3.h>
+#endif
 
 /**
  * @class WebRadioService
@@ -49,6 +51,8 @@ public:
     String getStreamUrl();
 
 private:
+    volatile bool _isPlaying;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     std::mutex _mutex;
     WiFiClient _client;
     WiFiClientSecure _secureClient;
@@ -60,7 +64,6 @@ private:
     String _nextStation;
     volatile bool _requestPlay;
     volatile bool _requestStop;
-    volatile bool _isPlaying;
     volatile bool _taskRunning;
     bool _isHttps;
     bool _isWavStream;
@@ -70,14 +73,6 @@ private:
     TaskHandle_t _audioTaskHandle;
     uint32_t _idleSinceMs;
 
-    // Decoder state is allocated on demand rather than embedded in the object.
-    // Embedding mp3dec_t (~6 KB) and the PCM scratch buffer (~4.6 KB) reserved
-    // roughly 11 KB of internal DRAM in .bss for the whole lifetime of the
-    // firmware, even on devices that never stream a radio station. Internal DRAM
-    // is the scarce resource on this platform (allocations <= 4 KB are forced
-    // internal by CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), and mbedTLS needs a large
-    // internal budget for every TLS handshake. Keeping this storage lazy leaves
-    // that budget available to the rest of the system.
     mp3dec_t* _mp3d;
     mp3dec_frame_info_t _frameInfo;
     int16_t* _pcmDecBuf;
@@ -91,30 +86,11 @@ private:
     void extractIcyMetadata();
     void decodeAndPlayFrames();
     void closeActiveClient();
-
-    /**
-     * @brief Allocates the MP3 decoder state, PCM scratch buffer and stream buffer.
-     * Called from startWorker() only, i.e. when playback actually begins.
-     * @return true when every buffer is available, false when allocation failed.
-     */
     bool ensureDecoderStorage();
-
-    /**
-     * @brief Releases every buffer acquired by ensureDecoderStorage().
-     */
     void releaseDecoderStorage();
-
-    /**
-     * @brief Spawns the Core 0 worker task and its buffers if not already running.
-     *
-     * Nothing is allocated while the service is idle: an inactive WebRadioService
-     * owns neither the 24 KB task stack nor any decoder buffer.
-     *
-     * @return true when a worker task is running and ready to consume requests.
-     */
     bool startWorker();
-
     static void audioTaskStatic(void* pvParameters);
+#endif
 };
 
 extern WebRadioService webRadioService;

@@ -42,9 +42,10 @@ public:
     String getFriendlyName() const { return _friendlyName; }
 
 private:
-    WiFiUDP _udp;
     bool _running;
     String _friendlyName;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+    WiFiUDP _udp;
     String _uuid;
     String _currentUri;
     String _currentTitle;
@@ -63,6 +64,7 @@ private:
     void handleAVTransportSOAP(AsyncWebServerRequest *request, const String& body);
     void handleRenderingControlSOAP(AsyncWebServerRequest *request, const String& body);
     void handleConnectionManagerSOAP(AsyncWebServerRequest *request, const String& body);
+#endif
 };
 
 extern DLNAService dlnaService;

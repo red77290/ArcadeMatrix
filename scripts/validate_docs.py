@@ -199,6 +199,13 @@ def main():
         if ret != 0:
             all_ok = False
 
+    # Validate Dual-OTA Partition Tables & esp32dev Flash/Bluetooth Guardrails
+    ota_guard_script = os.path.join(ROOT_DIR, "scripts", "validate_ota_partitions.py")
+    if os.path.exists(ota_guard_script):
+        ret = subprocess.call([sys.executable, ota_guard_script], cwd=ROOT_DIR)
+        if ret != 0:
+            all_ok = False
+
     if all_ok:
         print("🎉 Documentation & SD Config validation PASSED.")
         sys.exit(0)

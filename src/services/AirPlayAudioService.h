@@ -43,15 +43,16 @@ public:
     String getServiceName() const { return _serviceName; }
 
 private:
+    bool _running;
+    bool _isStreaming;
+    String _serviceName;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     WiFiServer _rtspServer;
     WiFiClient _rtspClient;
     WiFiUDP _audioUdp;
     WiFiUDP _controlUdp;
     WiFiUDP _timingUdp;
 
-    bool _running;
-    bool _isStreaming;
-    String _serviceName;
     String _macAddressStr;
     String _raopMdnsName;
 
@@ -71,6 +72,7 @@ private:
     void processTimingPacket();
     void handleSetVolume(const String& line);
     void handleMetadata(const String& body);
+#endif
 };
 
 extern AirPlayAudioService airPlayAudioService;

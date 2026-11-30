@@ -2,6 +2,8 @@
 #include "../core/Logger.h"
 #include "../core/BuildInfo.h"
 
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+
 MusicEngine::MusicEngine()
     : _matrix(nullptr), _hasPsram(false),
       _showSource(true), _showTitle(true), _showArtist(true),
@@ -364,14 +366,16 @@ void MusicEngine::render(EngineContext* context) {
     }
 }
 
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+
 EngineDescriptor MusicEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc;
     desc.metadata = { "music_player", "Universal Music Player", "media", FIRMWARE_VERSION };
     desc.capabilities.supports_128x32 = true;
     desc.capabilities.supports_256x64 = true;
     desc.capabilities.realtime = true;
-    desc.requirements.needsPsram = false;
-    desc.requirements.needsAudio = false;
+    desc.requirements.needsPsram = true;
+    desc.requirements.needsAudioOutput = true;
     desc.requirements.targetFps = 30;
     desc.requirements.supportsSingleBuffer = true;
     desc.requirements.internalPersistentBytes = 5000;
@@ -383,6 +387,10 @@ EngineDescriptor MusicEngineDescriptorHandler::getDescriptor() const {
         ConfigField("show_visualizer", ConfigType::BOOLEAN, "Show Visualizer", "Display animated audio equalizer bars", "true"),
         ConfigField("marquee_speed", ConfigType::INTEGER, "Marquee Speed", "Scrolling text speed", "2", false, "1", "5", "1", "", "", false, "", ValidationPolicy::Clamp)
     };
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+    desc.factory = nullptr;
+#else
     desc.factory = []() { return std::unique_ptr<IEngine>(new MusicEngine()); };
+#endif
     return desc;
 }

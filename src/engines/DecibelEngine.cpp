@@ -1,9 +1,10 @@
 #include "DecibelEngine.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/BuildInfo.h"
 #include "core/I18n.h"
 
-
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
 
 DecibelEngine::DecibelEngine() 
     : active(false), currentDb(40.0f), currentLevel(NOISE_CALM) {}
@@ -315,6 +316,8 @@ void DecibelEngine::render(EngineContext* context) {
     }
 }
 
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+
 EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_decibel;
     desc_decibel.metadata = {"decibelMeter", "Noise Level", "audio", FIRMWARE_VERSION};
@@ -330,7 +333,11 @@ EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
         ConfigField("db_calibration", ConfigType::FLOAT, "Calibration Offset (dB)", "Calibration offset in dB (+/- dB)", "0.0", false, "-30.0", "30.0", "1.0", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("threshold", ConfigType::INTEGER, "Alert Threshold (dB)", "Warning threshold level", "80", false, "40", "120", "5", "", "", false, "", ValidationPolicy::Clamp)
     };
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+    desc_decibel.factory = nullptr;
+#else
     desc_decibel.factory = []() { return std::unique_ptr<IEngine>(new DecibelEngine()); };
+#endif
     return desc_decibel;
 }
 

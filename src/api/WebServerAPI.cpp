@@ -1137,7 +1137,7 @@ void WebServerAPI::setupRoutes() {
         }
         
         if (targetEngineId == "audiovisualizer" && visualizer) {
-            visualizer->onConfigChanged(&activeConfig);
+            static_cast<IEngine*>(visualizer)->onConfigChanged(&activeConfig);
         }
         
         if (!saved) { sendConfigSaveFailed(request); return; }
@@ -2102,14 +2102,14 @@ void WebServerAPI::setupRoutes() {
                     visInst->config.setBool("enabled", doc["visualizer_enabled"].as<bool>());
                     extern VisualizerEngine* visualizerEngine;
                     if (visualizerEngine) {
-                        if (visInst->config.getBool("enabled")) visualizerEngine->activate();
-                        else visualizerEngine->deactivate();
+                        if (visInst->config.getBool("enabled")) static_cast<IEngine*>(visualizerEngine)->activate();
+                        else static_cast<IEngine*>(visualizerEngine)->deactivate();
                     }
                 }
                 if (!doc["visualizer_mode"].isNull()) {
                     visInst->config.setString("mode", doc["visualizer_mode"].as<String>());
                     extern VisualizerEngine* visualizerEngine;
-                    if (visualizerEngine) visualizerEngine->onConfigChanged(&visInst->config);
+                    if (visualizerEngine) static_cast<IEngine*>(visualizerEngine)->onConfigChanged(&visInst->config);
                 }
                 if (!doc["mic_gain"].isNull()) {
                     visInst->config.setString("gain", String(doc["mic_gain"].as<float>()));
@@ -3330,6 +3330,34 @@ void WebServerAPI::setupRoutes() {
     static std::atomic<int> s_otaProgressPercent{0};
     static std::atomic<bool> s_otaUploadSuccess{false};
 
+    // On constrained non-PSRAM esp32dev (~320 KB internal SRAM), streaming a ~1.8 MB OTA image
+    // over AsyncTCP or HTTPS requires uncontested internal DRAM for LwIP/mbedTLS buffers.
+    // Requesting a WEBUI_SYNC window + bulk-transfer lease immediately pauses FrontendSync/Showcase
+    // sockets and instructs Core 1 (via the lock-free DisplayArbiter SPSC queue) to call
+    // rotationManager->evictAllActiveEnginesForMemory() and downshift HUB75 DMA depth to 2-bit.
+    static auto enterOtaMemoryMode = [](uint32_t durationMs) {
+        extern GifEngine* gifEngine;
+        extern RotationManager* rotationManager;
+        if (gifEngine) gifEngine->stop();
+        if (rotationManager) rotationManager->setSuspended(true);
+#if defined(ESP32)
+        if (!hardwareHAL.capabilities().hasPsram) {
+            app.requestWebUiSyncWindow(durationMs);
+            NetworkBudget::markBulkTransferActive(durationMs);
+        }
+#endif
+    };
+    static auto leaveOtaMemoryMode = []() {
+        extern RotationManager* rotationManager;
+#if defined(ESP32)
+        if (!hardwareHAL.capabilities().hasPsram) {
+            NetworkBudget::clearBulkTransfer();
+            WebUiSyncEngine::resetState();
+        }
+#endif
+        if (rotationManager) rotationManager->setSuspended(false);
+    };
+
     // API: GET /api/ota/check (Parity with RPi & OpenAPI specification)
     server.on("/api/ota/check", HTTP_GET, [](AsyncWebServerRequest *request){
         SpiRamJsonDocument doc(512);
@@ -3351,7 +3379,7 @@ void WebServerAPI::setupRoutes() {
 
     // API: POST /api/ota/auto-update (Autonomous ESP32 background download & flash)
     // Registered BEFORE generic /api/ota to prevent ESPAsyncWebServer prefix matching collision
-    AsyncCallbackJsonWebHandler* autoOtaHandler = new AsyncCallbackJsonWebHandler("/api/ota/auto-update", [](AsyncWebServerRequest *request, JsonVariant &json) {
+    AsyncCallbackJsonWebHandler* autoOtaHandler = new AsyncCallbackJsonWebHandler("/api/ota/auto-update", [enterOtaMemoryMode](AsyncWebServerRequest *request, JsonVariant &json) {
         if (!checkAuth(request)) return;
         if (!json.is<JsonObject>()) {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid JSON payload\"}");
@@ -3373,23 +3401,35 @@ void WebServerAPI::setupRoutes() {
             return;
         }
 
+        enterOtaMemoryMode(180000U);
         s_otaProgressPercent.store(0, std::memory_order_relaxed);
         request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"OTA download initiated\"}");
 
         struct AutoOtaParams {
             String url;
+            void (*onAbort)();
         };
-        AutoOtaParams* params = new AutoOtaParams{ downloadUrl };
+        AutoOtaParams* params = new AutoOtaParams{ downloadUrl, +[]() {
+            extern RotationManager* rotationManager;
+#if defined(ESP32)
+            if (!hardwareHAL.capabilities().hasPsram) {
+                NetworkBudget::clearBulkTransfer();
+                WebUiSyncEngine::resetState();
+            }
+#endif
+            if (rotationManager) rotationManager->setSuspended(false);
+        }};
 
         xTaskCreatePinnedToCore([](void *param) {
             AutoOtaParams* p = static_cast<AutoOtaParams*>(param);
             String url = p->url;
+            void (*onAbort)() = p->onAbort;
             delete p;
 
             const esp_partition_t* targetPart = esp_ota_get_next_update_partition(NULL);
             LOGI("OTA", "Auto-OTA starting download from %s -> target partition %s (0x%08X)",
                  url.c_str(), targetPart ? targetPart->label : "unknown", targetPart ? (unsigned)targetPart->address : 0);
-            vTaskDelay(pdMS_TO_TICKS(600)); // allow HTTP 200 response to flush over network
+            vTaskDelay(pdMS_TO_TICKS(600)); // allow HTTP 200 response to flush and Core 1 engine eviction to complete
 
             extern MatrixEngine matrixEngine;
             if (matrixEngine.getDisplay()) {
@@ -3411,6 +3451,12 @@ void WebServerAPI::setupRoutes() {
                     static int lastLoggedPct = -1;
                     if (pct / 10 != lastLoggedPct / 10) {
                         lastLoggedPct = pct;
+#if defined(ESP32)
+                        if (!hardwareHAL.capabilities().hasPsram) {
+                            app.requestWebUiSyncWindow(60000U);
+                            NetworkBudget::markBulkTransferActive(60000U);
+                        }
+#endif
                         LOGI("OTA", "Auto-OTA progress: %d%% (%d/%d bytes)", pct, cur, total);
                     }
                 }
@@ -3432,6 +3478,7 @@ void WebServerAPI::setupRoutes() {
                 esp_restart();
             } else {
                 LOGE("OTA", "Auto-OTA failed: (%d) %s", httpUpdate.getLastError(), httpUpdate.getLastErrorString().c_str());
+                if (onAbort) onAbort();
                 s_otaRunning.store(false, std::memory_order_relaxed);
                 s_otaProgressPercent.store(0, std::memory_order_relaxed);
             }
@@ -3442,7 +3489,7 @@ void WebServerAPI::setupRoutes() {
     server.addHandler(autoOtaHandler);
 
     // API: OTA Firmware Update (/api/update and /api/ota alias)
-    auto otaResponseHandler = [](AsyncWebServerRequest *request) {
+    auto otaResponseHandler = [leaveOtaMemoryMode](AsyncWebServerRequest *request) {
         if (!checkAuth(request)) return;
         bool shouldReboot = s_otaUploadSuccess.exchange(false) && !Update.hasError();
         AsyncWebServerResponse *response = request->beginResponse(
@@ -3470,22 +3517,31 @@ void WebServerAPI::setupRoutes() {
                 esp_restart();
             }, "ota_reboot", 4096, NULL, configMAX_PRIORITIES - 1, NULL);
         } else {
+            leaveOtaMemoryMode();
+            s_otaRunning.store(false, std::memory_order_relaxed);
             LOGW("OTA", "OTA request received without valid upload or with errors. Reboot cancelled.");
         }
     };
 
-    auto otaUploadHandler = [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+    auto otaUploadHandler = [enterOtaMemoryMode](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
         if (!WebServerAPI::isRequestAuthorized(request)) return;
         if (!index) {
+            s_otaRunning.store(true, std::memory_order_relaxed);
+            enterOtaMemoryMode(180000U);
             const esp_partition_t* nextPart = esp_ota_get_next_update_partition(NULL);
             LOGI("OTA", "Update Start: %s -> target partition %s (0x%08X)",
                  filename.c_str(), nextPart ? nextPart->label : "unknown", nextPart ? (unsigned)nextPart->address : 0);
-            extern GifEngine* gifEngine;
-            if (gifEngine) gifEngine->stop();
             s_otaUploadSuccess.store(false, std::memory_order_relaxed);
             if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
                 Update.printError(Serial);
             }
+        } else if ((index & 0xFFFFU) == 0U) {
+#if defined(ESP32)
+            if (!hardwareHAL.capabilities().hasPsram) {
+                app.requestWebUiSyncWindow(60000U);
+                NetworkBudget::markBulkTransferActive(60000U);
+            }
+#endif
         }
         if (!Update.hasError()) {
             if (Update.write(data, len) != len) {

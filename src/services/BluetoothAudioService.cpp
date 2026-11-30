@@ -2,7 +2,7 @@
 #include "../core/Logger.h"
 #include "AudioAnalysisService.h"
 
-#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(HARDWARE_PROFILE_ESP32_DEV)
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_bt_device.h"
@@ -54,6 +54,15 @@ BluetoothAudioService::~BluetoothAudioService() {
 }
 
 bool BluetoothAudioService::begin(const String& deviceName) {
+    const auto& caps = hardwareHAL.capabilities();
+    if (!caps.audio.bluetoothClassic) {
+        (void)deviceName;
+        _supported = false;
+        LOGD("BluetoothAudio", "Bluetooth Classic A2DP disabled on this SoC/board profile.");
+        return false;
+    }
+
+#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(HARDWARE_PROFILE_ESP32_DEV)
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char macSuffix[10];
@@ -65,14 +74,6 @@ bool BluetoothAudioService::begin(const String& deviceName) {
         _deviceName = String("ArcadeMatrix Audio") + macSuffix;
     }
 
-    const auto& caps = hardwareHAL.capabilities();
-    if (!caps.audio.bluetoothClassic) {
-        _supported = false;
-        LOGD("BluetoothAudio", "Bluetooth Classic A2DP not supported on this SoC profile (BLE-only).");
-        return false;
-    }
-
-#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
         esp_bt_controller_init(&bt_cfg);
@@ -110,7 +111,7 @@ void BluetoothAudioService::stop() {
         audioHub.releasePlayback(AudioSource::BLUETOOTH);
     }
     _connected = false;
-#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(HARDWARE_PROFILE_ESP32_DEV)
     if (_supported) {
         esp_a2d_sink_deinit();
     }
