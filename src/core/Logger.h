@@ -80,8 +80,8 @@ private:
     }
 };
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
-#define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(MEM_TRACE) && !defined(UNIT_TEST)
+#define LOGE(tag, fmt, ...) do { if (false) { Logger::error(tag, fmt, ##__VA_ARGS__); } } while (0)
 #define LOGW(tag, fmt, ...) do { if (false) { Logger::warn(tag, fmt, ##__VA_ARGS__); } } while (0)
 #define LOGI(tag, fmt, ...) do { if (false) { Logger::info(tag, fmt, ##__VA_ARGS__); } } while (0)
 #define LOGD(tag, fmt, ...) do { if (false) { Logger::debug(tag, fmt, ##__VA_ARGS__); } } while (0)

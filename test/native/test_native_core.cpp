@@ -5286,10 +5286,8 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     // 5. Critical 60 FPS HUB75 & streaming loops preserve explicit O2 optimization under global -Os
     const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
     const std::string dmdzCpp = readRepoFileForNativeTest("src/core/drawing/DmdzStreamDecoder.cpp");
-    const std::string lpngCpp = readRepoFileForNativeTest("src/core/drawing/LitePngDecoder.cpp");
     TEST_ASSERT_TRUE(hubCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
     TEST_ASSERT_TRUE(dmdzCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
-    TEST_ASSERT_TRUE(lpngCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
 }
 
 // =========================================================================

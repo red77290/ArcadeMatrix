@@ -4376,6 +4376,27 @@ void WebServerAPI::setupRoutes() {
     );
 
     // API: GET /api/audio/status — Returns current audio playback snapshot
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest *request){
+        request->send(200, "application/json", "{\"source\":\"None\",\"status\":0,\"title\":\"\",\"artist\":\"\",\"album\":\"\",\"duration_ms\":0,\"position_ms\":0,\"volume\":80,\"artwork_id\":\"\",\"generation\":0}");
+    });
+    server.on("/api/audio/volume", HTTP_POST, [](AsyncWebServerRequest *request){
+        if (!checkAuth(request)) return;
+        request->send(200, "application/json", "{\"success\":true}");
+    });
+    server.on("/api/audio/radio", HTTP_POST, [](AsyncWebServerRequest *request){
+        if (!checkAuth(request)) return;
+        request->send(501, "application/json", "{\"error\":\"Audio output unsupported on ESP32 Standard\"}");
+    });
+    server.on("/api/audio/stop", HTTP_POST, [](AsyncWebServerRequest *request){
+        if (!checkAuth(request)) return;
+        request->send(200, "application/json", "{\"success\":true}");
+    });
+    server.on("/api/audio/test", HTTP_POST, [](AsyncWebServerRequest *request){
+        if (!checkAuth(request)) return;
+        request->send(501, "application/json", "{\"error\":\"Audio output unsupported on ESP32 Standard\"}");
+    });
+#else
     server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest *request){
         auto st = audioHub.getPlaybackStateSnapshot();
         SpiRamJsonDocument doc(512);
@@ -4444,6 +4465,7 @@ void WebServerAPI::setupRoutes() {
         audioOutputHAL.playSine(880.0f, 500);
         request->send(200, "application/json", "{\"success\":true,\"message\":\"Test tone played\"}");
     });
+#endif
 
     // API: GET /api/gyro/status — Returns gravity vector and suggested orientation
     server.on("/api/gyro/status", HTTP_GET, [](AsyncWebServerRequest *request){
