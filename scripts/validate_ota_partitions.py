@@ -450,6 +450,11 @@ def main() -> int:
         description="Validate Dual-OTA partitions, Bluetooth exclusion, and firmware binary ceilings."
     )
     parser.add_argument(
+        "--static-only",
+        action="store_true",
+        help="Run static partition CSV, platformio.ini, and preprocessor checks only (ignore cached .pio binaries)",
+    )
+    parser.add_argument(
         "--check-binary",
         action="store_true",
         help="Require compiled .pio/build/<env>/firmware.bin to exist and fit within ota_0 - 32 KB",
@@ -474,12 +479,14 @@ def main() -> int:
     scanned_files = scan_esp32dev_source_guards(errors)
 
     target_envs = args.envs if args.envs else list(REQUIRED_PROD_ENVS)
-    checked_bins = validate_built_binaries(
-        slot_sizes=slot_sizes,
-        require_binary=args.check_binary,
-        target_envs=target_envs,
-        errors=errors,
-    )
+    checked_bins: List[str] = []
+    if not args.static_only or args.check_binary:
+        checked_bins = validate_built_binaries(
+            slot_sizes=slot_sizes,
+            require_binary=args.check_binary,
+            target_envs=target_envs,
+            errors=errors,
+        )
 
     if errors:
         for err in errors:

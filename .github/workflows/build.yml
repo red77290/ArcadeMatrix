@@ -26,7 +26,7 @@ jobs:
           path: |
             ~/.platformio
             .pio
-          key: pio-idf44-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
+          key: pio-idf44-${{ matrix.env }}-${{ hashFiles('platformio.ini', 'partitions/**') }}
           restore-keys: |
             pio-idf44-${{ matrix.env }}-
 
@@ -64,9 +64,10 @@ jobs:
           python3 scripts/package_tools.py --verify-only
           python3 scripts/test_tools_e2e.py
 
-
       - name: Build firmware (${{ matrix.env }})
-        run: pio run -e ${{ matrix.env }}
+        run: |
+          rm -f .pio/build/${{ matrix.env }}/firmware.bin .pio/build/${{ matrix.env }}/firmware.elf .pio/build/${{ matrix.env }}/partitions.bin
+          pio run -e ${{ matrix.env }}
 
       - name: Verify application firmware integrity & Dual-OTA ceiling (${{ matrix.env }})
         run: python3 scripts/validate_ota_partitions.py --check-binary --env ${{ matrix.env }}
