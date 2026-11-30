@@ -1,6 +1,10 @@
 #pragma once
 #include <Arduino.h>
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
 #include <driver/i2s.h>
+#elif defined(ESP32)
+#include <freertos/FreeRTOS.h>
+#endif
 #include <atomic>
 #include "HardwareHAL.h"
 
@@ -84,7 +88,9 @@ private:
     std::atomic<bool> _isPlaying{false};
     uint8_t _volume;
     float _volumeScale; // 0.0f to 1.0f (logarithmic scale)
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     int16_t _scaledBuffer[1024];
+#endif
 
     void updateVolumeScale();
 };

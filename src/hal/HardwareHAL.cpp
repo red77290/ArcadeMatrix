@@ -1,13 +1,65 @@
 #include "HardwareHAL.h"
-#include "AudioOutputHAL.h"
-#include "GyroHAL.h"
 #include "../core/Logger.h"
-#include "../services/FFT64.h"
-#include <driver/i2s.h>
-#include <math.h>
 
 HardwareHAL hardwareHAL;
 std::mutex g_i2cMutex;
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+HardwareHAL::HardwareHAL()
+    : audioSamplingEnabled(false), audioActive(false), micGain(1.0f),
+      _lastSpectrumBands(0), _lastDecibels(30.0f), _audioWarmupFrames(0),
+      lastTempReadTime(0) {
+    cachedEnvData = {false, 0.0f, 32.0f, 0.0f};
+}
+
+HardwareHAL::~HardwareHAL() {}
+
+void HardwareHAL::begin() {
+    _capabilities.hasTempSensor = false;
+    _capabilities.hasMicrophone = false;
+    _capabilities.hasGyroscope = false;
+    _capabilities.hasNetwork = true;
+    _capabilities.hasSd = true;
+    _capabilities.hasPsram = false;
+    _capabilities.psramBytes = 0;
+    _capabilities.audio.input = false;
+    _capabilities.audio.output = false;
+    _capabilities.audio.fullDuplex = false;
+    _capabilities.audio.maxSampleRate = 0;
+    _capabilities.audio.maxChannels = 0;
+    _capabilities.audio.bluetoothClassic = false;
+    _capabilities.audio.psram = false;
+    _capabilities.profile = HwProfile::ESP32_STD;
+}
+
+EnvironmentData HardwareHAL::readEnvironment(float /*tempOffset*/) {
+    cachedEnvData.available = false;
+    return cachedEnvData;
+}
+
+void HardwareHAL::startAudioSampling() {}
+void HardwareHAL::stopAudioSampling(bool clearIntent) {
+    if (clearIntent) _captureRequested = false;
+    audioActive = false;
+}
+float HardwareHAL::getDecibels(float dbCalibration) { return 30.0f + dbCalibration; }
+bool HardwareHAL::getAudioSpectrum(float* bands, size_t numBands) {
+    if (bands) {
+        for (size_t i = 0; i < numBands; ++i) bands[i] = 0.0f;
+    }
+    return false;
+}
+void HardwareHAL::evaluateES7210Signal(size_t, int16_t) {}
+bool HardwareHAL::checkAndPerformES7210Recovery() { return false; }
+
+#else
+
+#include "AudioOutputHAL.h"
+#include "GyroHAL.h"
+#include "../services/FFT64.h"
+#include <driver/i2s.h>
+#include <math.h>
 
 #define I2S_PORT I2S_NUM_0
 // The ES7210 register block below is the official 16 kHz coefficient set, and the codec requires a
@@ -1041,3 +1093,5 @@ bool HardwareHAL::getAudioSpectrum(float* bands, size_t numBands) {
 
     return true;
 }
+
+#endif

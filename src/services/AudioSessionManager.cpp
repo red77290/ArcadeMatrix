@@ -1,11 +1,24 @@
 #include "AudioSessionManager.h"
+
+AudioSessionManager audioSessionManager;
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+AudioSessionManager::AudioSessionManager() : m_hasActiveEngine(false), m_lastConfigVersion(0) {}
+void AudioSessionManager::begin() {}
+void AudioSessionManager::registerSource(IAudioSource*) {}
+void AudioSessionManager::evaluateRequiredServices(const ConfigSnapshot&) {}
+void AudioSessionManager::update(const ConfigSnapshot&) {}
+void AudioSessionManager::requestPlayback(AudioSourceType) {}
+void AudioSessionManager::releasePlayback(AudioSourceType) {}
+
+#else
+
 #include "../core/Logger.h"
 #include "BluetoothAudioService.h"
 #include "WebRadioService.h"
 #include "DLNAService.h"
 #include "AirPlayAudioService.h"
-
-AudioSessionManager audioSessionManager;
 
 AudioSessionManager::AudioSessionManager()
     : m_hasActiveEngine(false), m_lastConfigVersion(0) {
@@ -86,3 +99,5 @@ void AudioSessionManager::releasePlayback(AudioSourceType source) {
         m_activeSession.isOutputActive = false;
     }
 }
+
+#endif

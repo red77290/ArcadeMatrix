@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
 #include <Wire.h>
+#endif
 #include <mutex>
 #include <atomic>
 #include "../include/HardwareProfile.h"
@@ -211,7 +213,9 @@ private:
     // in a loop. The cached frame is replayed with a mild decay so a genuinely dead microphone
     // still fades out instead of freezing.
     static constexpr size_t MAX_SPECTRUM_BANDS = 128;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     float _lastSpectrum[MAX_SPECTRUM_BANDS];
+#endif
     size_t _lastSpectrumBands;
     float _lastDecibels;
     uint8_t _audioWarmupFrames;

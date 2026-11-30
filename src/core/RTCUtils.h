@@ -1,10 +1,10 @@
 #pragma once
 
 #include <Arduino.h>
-#include <Wire.h>
 #include <time.h>
 
 #if defined(USE_RTC) && USE_RTC
+#include <Wire.h>
 
 #define PCF85063_ADDRESS 0x51
 #define PCF85063_CTRL1_REG 0x00

@@ -1,10 +1,20 @@
 #include "AudioAnalysisService.h"
+
+AudioAnalysisService audioAnalysisService;
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+AudioAnalysisService::AudioAnalysisService() {}
+void AudioAnalysisService::reset() {}
+void AudioAnalysisService::processSamples(const int16_t*, size_t) {}
+AudioVisualizerState AudioAnalysisService::getVisualizerStateSnapshot() { return _state; }
+
+#else
+
 #include <math.h>
 #include "FFT64.h"
 
 using arcade_audio::computeFFT64;
-
-AudioAnalysisService audioAnalysisService;
 
 AudioAnalysisService::AudioAnalysisService() {
     reset();
@@ -80,3 +90,5 @@ AudioVisualizerState AudioAnalysisService::getVisualizerStateSnapshot() {
     }
     return _state;
 }
+
+#endif

@@ -3,6 +3,25 @@
 
 AudioHub audioHub;
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+AudioHub::AudioHub() : _activeSource(AudioSource::NONE) {}
+bool AudioHub::begin() { return true; }
+const char* AudioHub::getSourceName(AudioSource) { return "None"; }
+void AudioHub::syncPodState() {}
+void AudioHub::notifyStateChanged() {}
+AudioPlaybackState AudioHub::getPlaybackStateSnapshot() { return AudioPlaybackState{}; }
+AudioPlaybackStatePOD AudioHub::getPlaybackStatePOD() const { return AudioPlaybackStatePOD{}; }
+bool AudioHub::requestPlayback(AudioSource) { return false; }
+void AudioHub::releasePlayback(AudioSource) {}
+void AudioHub::updateMetadata(AudioSource, const String&, const String&, const String&, uint32_t, uint32_t, const String&) {}
+void AudioHub::updateStatus(AudioSource, PlaybackStatus) {}
+void AudioHub::updatePosition(AudioSource, uint32_t) {}
+void AudioHub::setVolume(uint8_t) {}
+size_t AudioHub::writePCM(AudioSource, const int16_t*, size_t) { return 0; }
+
+#else
+
 AudioHub::AudioHub()
     : _activeSource(AudioSource::NONE), _publishedPodIdx(0) {
     _state.source = AudioSource::NONE;
@@ -154,3 +173,5 @@ size_t AudioHub::writePCM(AudioSource source, const int16_t* samples, size_t num
     }
     return audioOutputHAL.writeSamples(samples, numSamples);
 }
+
+#endif

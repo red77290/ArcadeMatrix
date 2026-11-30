@@ -1,6 +1,10 @@
 #pragma once
 #include <Arduino.h>
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+class TwoWire;
+#else
 #include <Wire.h>
+#endif
 
 /**
  * @enum GyroType
@@ -44,7 +48,11 @@ public:
      * @param wire Pointer to TwoWire bus (default &Wire)
      * @return true if a compatible sensor was found and initialized.
      */
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+    bool begin(TwoWire* wire = nullptr);
+#else
     bool begin(TwoWire* wire = &Wire);
+#endif
 
     /**
      * @brief Polls sensor acceleration and returns updated orientation.

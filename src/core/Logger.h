@@ -80,10 +80,18 @@ private:
     }
 };
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
+#define LOGW(tag, fmt, ...) do { if (false) { Logger::warn(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGI(tag, fmt, ...) do { if (false) { Logger::info(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGD(tag, fmt, ...) do { if (false) { Logger::debug(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGV(tag, fmt, ...) do { if (false) { Logger::verbose(tag, fmt, ##__VA_ARGS__); } } while (0)
+#else
 #define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
 #define LOGW(tag, fmt, ...) Logger::warn(tag, fmt, ##__VA_ARGS__)
 #define LOGI(tag, fmt, ...) Logger::info(tag, fmt, ##__VA_ARGS__)
 #define LOGD(tag, fmt, ...) Logger::debug(tag, fmt, ##__VA_ARGS__)
 #define LOGV(tag, fmt, ...) Logger::verbose(tag, fmt, ##__VA_ARGS__)
+#endif
 
 #endif // LOGGER_H

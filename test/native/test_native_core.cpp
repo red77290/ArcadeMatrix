@@ -5255,7 +5255,7 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(pioIni.find("no_ota.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("board_build.partitions = partitions/esp32dev_ota_4MB.csv") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec") != std::string::npos);
-    TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=1") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-Os") != std::string::npos);
 
     // 2. partitions/esp32dev_ota_4MB.csv: exact 64 KB alignment, symmetric 0x1F0000 (2,031,616 B) ota_0/ota_1, total == 4 MB

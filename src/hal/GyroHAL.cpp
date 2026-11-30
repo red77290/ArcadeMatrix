@@ -4,6 +4,27 @@
 
 GyroHAL gyroHAL;
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+
+GyroHAL::GyroHAL()
+    : _wire(nullptr), _type(GyroType::NONE), _i2cAddr(0),
+      _stableRotation(0), _candidateRotation(0), _candidateStartTime(0) {
+    _lastOrientation.available = false;
+    _lastOrientation.suggestedRotation = 0;
+}
+
+bool GyroHAL::begin(TwoWire* /*wire*/) {
+    _type = GyroType::NONE;
+    _lastOrientation.available = false;
+    return false;
+}
+
+GyroOrientation GyroHAL::update() {
+    return _lastOrientation;
+}
+
+#else
+
 GyroHAL::GyroHAL() 
     : _wire(&Wire), _type(GyroType::NONE), _i2cAddr(0),
       _stableRotation(0), _candidateRotation(0), _candidateStartTime(0) {
@@ -282,3 +303,5 @@ GyroOrientation GyroHAL::update() {
     _lastOrientation.suggestedRotation = _stableRotation;
     return _lastOrientation;
 }
+
+#endif
