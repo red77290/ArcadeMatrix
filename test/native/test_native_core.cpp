@@ -5304,6 +5304,25 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(overlayHdr.find("HARDWARE_PROFILE_ESP32_DEV") == std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("composeStreamFrameOnCore0") != std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("currentFrameBuffer") == std::string::npos);
+
+    // 7. Online 1-Click Auto-OTA SRAM reclamation, scoped redirect TLS coalescing, & sequential WebUI reconnect guard
+    TEST_ASSERT_FALSE(NetworkBudget::isOtaUpdateActive());
+    NetworkBudget::setOtaUpdateActive(true);
+    TEST_ASSERT_TRUE(NetworkBudget::isOtaUpdateActive());
+    NetworkBudget::setOtaUpdateActive(false);
+    TEST_ASSERT_FALSE(NetworkBudget::isOtaUpdateActive());
+
+    const std::string webApiCpp = readRepoFileForNativeTest("src/api/WebServerAPI.cpp");
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const std::string webHtml = readRepoFileForNativeTest("data/index.html");
+    TEST_ASSERT_TRUE(webApiCpp.find("#include <HTTPUpdate.h>") == std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("HTTPC_DISABLE_FOLLOW_REDIRECTS") != std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("s_otaChunkBuf[0] != 0xE9") != std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("NetworkBudget::setOtaUpdateActive(true)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("Paused MQTT broker/client to reclaim internal SRAM for OTA.") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("NetworkBudget::isOtaUpdateActive()") != std::string::npos);
+    TEST_ASSERT_TRUE(webHtml.find("readyForRebootWait") != std::string::npos);
+    TEST_ASSERT_TRUE(webHtml.find("const progressInterval = setInterval(") == std::string::npos);
 }
 
 // =========================================================================

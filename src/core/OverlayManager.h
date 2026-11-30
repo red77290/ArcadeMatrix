@@ -6,6 +6,7 @@
 #include "../hal/BuildCapabilities.h"
 #include "ConfigLoader.h"
 #include "Core0Lifecycle.h"
+#include "NetworkBudget.h"
 #include "../engines/FighterEngine.h"
 #include "Logger.h"
 
@@ -94,6 +95,10 @@ public:
         if (_fighterActive && _fighterOverlay) {
             _fighterOverlay->deactivate();
             _fighterActive = false;
+        }
+        if (_fighterOverlay && (!_context || !_context->hasPsram()) && NetworkBudget::isOtaUpdateActive()) {
+            _fighterOverlay->setResourceState(EngineResourceState::CORE1_RELEASED);
+            Core0LifecycleDispatcher::instance().retire(std::move(_fighterOverlay));
         }
     }
 

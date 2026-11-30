@@ -115,6 +115,19 @@ private:
     DmdNetActivity m_act;
 };
 
+inline std::atomic<bool>& otaUpdateActiveStorage() {
+    static std::atomic<bool> s_otaActive{false};
+    return s_otaActive;
+}
+
+inline void setOtaUpdateActive(bool active) {
+    otaUpdateActiveStorage().store(active, std::memory_order_release);
+}
+
+inline bool isOtaUpdateActive() {
+    return otaUpdateActiveStorage().load(std::memory_order_acquire);
+}
+
 #ifdef ESP32
 /**
  * @brief Returns the total free internal DRAM in bytes.

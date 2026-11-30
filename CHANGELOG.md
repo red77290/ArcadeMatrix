@@ -4,6 +4,13 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **1-Click Online "Download & Install" Auto-OTA Fixed on `esp32dev` & WebUI**:
+  - **Eliminated Premature 8-Second WebUI Reconnect Race**: Sequenced `btnAutoInstall` (`data/index.html`) into two distinct phases — polling `/api/ota/check` every `2 s` until download and Flash verification complete (`in_progress == false` / `progress == 100` or reboot disconnect) *before* invoking `API.waitForReconnect()`, preventing `waitForReconnect`'s pre-offline grace timer from returning the still-downloading old firmware version after `8 s` (and avoiding concurrent `AsyncTCP` polling during TLS handshakes). Added automatic 1-click CORS browser-relay fallback via `/api/update` when an ESP32 sits on an isolated LAN without direct outbound HTTPS.
+  - **Eliminated Cross-Origin Double-TLS Heap Fragmentation on `esp32dev` (`/api/ota/auto-update`)**: Replaced `HTTPUpdate` (`HTTPC_FORCE_FOLLOW_REDIRECTS`) with a per-hop scoped `HTTPClient` + `Update` streamer (`WebServerAPI.cpp`) that completely destroys `WiFiClientSecure` (`~42 KB` mbedTLS buffers) between `github.com` (`302`) and `release-assets.githubusercontent.com` (`200 OK`) so internal SRAM coalesces into a single contiguous block before the second TLS handshake, while pausing the embedded `PicoMQTT` broker (`~25 KB`), retiring `FighterEngine` onto Core 0 (`~12 KB`), validating `0xE9` image magic + exact `Content-Length`, reporting errors on `/api/ota/check`, and saving extra Flash by unlinking `libHTTPUpdate`.
+
 ## [4.3.5] - 2026-11-30
 
 > **Dedicated `esp32dev` (Classic ESP32 — 4 MB Flash, non-PSRAM) release** — ESP32-S3 builds (`esp32s3_waveshare`, `esp32s3_n16r8`) retain 100% of their capabilities untouched, verified by automated CI ELF `.symtab` symbol audits.
