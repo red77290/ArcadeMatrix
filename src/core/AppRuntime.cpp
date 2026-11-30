@@ -154,7 +154,7 @@ AppRuntime::AppRuntime() {}
 AppRuntime::~AppRuntime() {
     delete rotationManager;
     delete m_appCtx;
-    delete visualizerEngine;
+    delete static_cast<IEngine*>(visualizerEngine);
     delete m_messageEngine;
     delete m_marqueeEngine;
     delete gifEngine;
@@ -419,6 +419,7 @@ void AppRuntime::initialize() {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
             LOGW("WiFi", "Wi-Fi disconnected (reason: %d)", info.wifi_sta_disconnected.reason);
         } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+            BoardProfile::current().configureWifiTxPower();
             WiFi.setSleep(false);
             LOGI("WiFi", "Wi-Fi Connected! IP Address: %s", WiFi.localIP().toString().c_str());
             const ip_addr_t* dhcpDns = dns_getserver(0);
@@ -735,7 +736,7 @@ void AppRuntime::initialize() {
     if (desc && desc->available && desc->factory) {
         auto visPtr = desc->factory();
         visualizerEngine = static_cast<VisualizerEngine*>(visPtr.release());
-        visualizerEngine->initialize(m_appCtx, nullptr);
+        static_cast<IEngine*>(visualizerEngine)->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::VISUALIZER, visualizerEngine, EngineHandle("audiovisualizer", "visualizer_main"));
     }
     MemTrace::mark("after visualizer engine");
@@ -985,7 +986,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
 
         EngineHandle handle = EngineHandle("audiovisualizer", activeInst ? activeInst->instance_id.c_str() : "visualizer_main");
         if (visRequested) {
-            if (activeInst) visualizerEngine->onConfigChanged(&activeInst->config);
+            if (activeInst) static_cast<IEngine*>(visualizerEngine)->onConfigChanged(&activeInst->config);
             if (!m_syncVis.active || m_syncVis.handle != handle) {
                 m_syncVis.active = true;
                 m_syncVis.handle = handle;
@@ -1033,6 +1034,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
                 DisplayRequest req{DisplaySourceId::MQTT, DisplayPriority::MQTT, RequestLifecycle::UNTIL_CANCELLED, true};
                 req.engineHandle = handle;
                 req.allowsOverlay = snapshot.mqtt.allow_overlay;
+                req.isRealtime = true;
                 m_displayArbiter.submitRequest(req);
             }
         } else {
@@ -1058,6 +1060,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
                 DisplayRequest req{DisplaySourceId::GIF, priority, RequestLifecycle::UNTIL_CANCELLED, true};
                 req.engineHandle = handle;
                 req.allowsOverlay = false;
+                req.isRealtime = true;
                 m_displayArbiter.submitRequest(req);
             }
         } else {
@@ -1126,7 +1129,7 @@ void AppRuntime::update() {
 
     if (m_matrixRecovery.headlessMode) {
         static unsigned long lastHeadlessWifiCheck = millis();
-        if (snapshot.wifi.ssid.length() > 0 && millis() - lastHeadlessWifiCheck > 60000) {
+        if (snapshot.wifi.ssid.length() > 0 && millis() - lastHeadlessWifiCheck > 10000) {
             lastHeadlessWifiCheck = millis();
             if (WiFi.status() != WL_CONNECTED) {
                 WiFi.reconnect();
@@ -1147,9 +1150,9 @@ void AppRuntime::update() {
 
     audioSessionManager.update(snapshot);
 
-    // Non-blocking Wi-Fi background health check
+    // Non-blocking Wi-Fi background health check (10 s cadence recovers rapidly from missed 1-shot auto-reconnect)
     static unsigned long lastWifiCheck = millis();
-    if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 60000) {
+    if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 10000) {
         lastWifiCheck = millis();
         if (WiFi.status() != WL_CONNECTED) {
             LOGW("WiFi", "Wi-Fi disconnected (status=%d), requesting background reconnect...", WiFi.status());

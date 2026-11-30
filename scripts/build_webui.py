@@ -75,6 +75,112 @@ try:
 except FileNotFoundError:
     pass # node not found in environment
 
+def _minify_js_tokens_safe(js):
+    tokens = []
+    i, n = 0, len(js)
+    code_start = 0
+    prev_non_ws = ''
+    regex_preceders = set('=(,[!&|:?;+-*%^~<>/{}\n')
+    while i < n:
+        c = js[i]
+        if c in ("'", '"'):
+            if i > code_start:
+                tokens.append(('code', js[code_start:i]))
+            q = c
+            j = i + 1
+            while j < n:
+                if js[j] == '\\':
+                    j += 2
+                    continue
+                if js[j] == q:
+                    j += 1
+                    break
+                j += 1
+            tokens.append(('lit', js[i:j]))
+            prev_non_ws = q
+            i = code_start = j
+            continue
+        if c == '`':
+            if i > code_start:
+                tokens.append(('code', js[code_start:i]))
+            j = i + 1
+            depth = 0
+            while j < n:
+                if js[j] == '\\':
+                    j += 2
+                    continue
+                if js[j] == '`' and depth == 0:
+                    j += 1
+                    break
+                if js[j:j + 2] == '${':
+                    depth += 1
+                    j += 2
+                    continue
+                if js[j] == '}' and depth > 0:
+                    depth -= 1
+                j += 1
+            tokens.append(('lit', js[i:j]))
+            prev_non_ws = '`'
+            i = code_start = j
+            continue
+        if c == '/':
+            if i + 1 < n and js[i + 1] == '/':
+                if i > code_start:
+                    tokens.append(('code', js[code_start:i]))
+                j = js.find('\n', i + 2)
+                i = code_start = (n if j < 0 else j)
+                continue
+            if i + 1 < n and js[i + 1] == '*':
+                if i > code_start:
+                    tokens.append(('code', js[code_start:i]))
+                j = js.find('*/', i + 2)
+                i = code_start = (n if j < 0 else j + 2)
+                tokens.append(('code', ' '))
+                continue
+            if prev_non_ws in regex_preceders:
+                if i > code_start:
+                    tokens.append(('code', js[code_start:i]))
+                j = i + 1
+                in_cc = False
+                while j < n:
+                    if js[j] == '\\':
+                        j += 2
+                        continue
+                    if js[j] == '[':
+                        in_cc = True
+                    elif js[j] == ']':
+                        in_cc = False
+                    elif js[j] == '/' and not in_cc:
+                        j += 1
+                        while j < n and js[j].isalpha():
+                            j += 1
+                        break
+                    elif js[j] == '\n':
+                        break
+                    j += 1
+                tokens.append(('lit', js[i:j]))
+                prev_non_ws = '/'
+                i = code_start = j
+                continue
+        if c not in ' \t\r\n':
+            prev_non_ws = c
+        i += 1
+    if code_start < n:
+        tokens.append(('code', js[code_start:n]))
+
+    out = []
+    for kind, txt in tokens:
+        if kind == 'lit':
+            out.append(txt)
+        else:
+            txt = re.sub(r'[ \t]+', ' ', txt)
+            txt = re.sub(r' *([{}();,:?=\[\]<>!&|*]) *', r'\1', txt)
+            txt = re.sub(r'([{};,])\n+', r'\1', txt)
+            txt = re.sub(r'\n+([}\]])', r'\1', txt)
+            txt = re.sub(r'\n{2,}', '\n', txt)
+            out.append(txt)
+    return ''.join(out).strip()
+
 def minify_webui(content):
     # Strip HTML comments (preserves potential conditional comments)
     content = re.sub(r'<!--(?!\s*#(?:[if|endif|else|elif]))[\s\S]*?-->', '', content)
@@ -91,6 +197,12 @@ def minify_webui(content):
     content = re.sub(r'(?m)^[ \t]*//[^\n]*\n', '', content)
     content = re.sub(r'(?m)^[ \t]+', '', content)
     content = re.sub(r'\n{2,}', '\n', content)
+    content = re.sub(
+        r'<script([^>]*)>([\s\S]*?)</script>',
+        lambda m: f'<script{m.group(1)}>{_minify_js_tokens_safe(m.group(2))}</script>',
+        content,
+    )
+    content = re.sub(r'(?<!</script>)\s*\n\s*(?=<(?!/script))', '', content)
     return content
 
 # Compile-Time Dynamic Engine Catalog & Theme Extraction

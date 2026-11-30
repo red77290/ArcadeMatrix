@@ -1,6 +1,11 @@
 #pragma once
 #include <Arduino.h>
+#include "BuildCapabilities.h"
+#if !AM_CAP_ENV_SENSORS
+class TwoWire;
+#else
 #include <Wire.h>
+#endif
 
 /**
  * @enum GyroType
@@ -44,7 +49,11 @@ public:
      * @param wire Pointer to TwoWire bus (default &Wire)
      * @return true if a compatible sensor was found and initialized.
      */
+#if !AM_CAP_ENV_SENSORS
+    bool begin(TwoWire* wire = nullptr);
+#else
     bool begin(TwoWire* wire = &Wire);
+#endif
 
     /**
      * @brief Polls sensor acceleration and returns updated orientation.

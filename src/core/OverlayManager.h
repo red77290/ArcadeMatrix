@@ -3,10 +3,28 @@
 #include <Arduino.h>
 #include <memory>
 #include "../../include/core/EngineContract.h"
+#include "../hal/BuildCapabilities.h"
 #include "ConfigLoader.h"
 #include "Core0Lifecycle.h"
 #include "../engines/FighterEngine.h"
 #include "Logger.h"
+
+#if AM_CAP_PSRAM_FEATURES
+using ActiveFighterOverlay = FighterEngine;
+#else
+class NoOpFighterOverlay final : public IEngine {
+public:
+    EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
+    void activate() override {}
+    void update(EngineContext*) override {}
+    void render(EngineContext*) override {}
+    void deactivate() override {}
+    void onConfigChanged(const EngineConfig*) override {}
+    void onDisplayGeometryChanged(const DisplayGeometry&) override {}
+    bool isActive() const { return false; }
+};
+using ActiveFighterOverlay = NoOpFighterOverlay;
+#endif
 
 /**
  * @class OverlayManager
@@ -38,7 +56,8 @@ public:
      * @param overlays Requested overlay switches from the current rotation slot (or empty when preempted).
      */
     void configure(const OverlayConfig& overlays) {
-        if (!_config) {
+        static constexpr bool kFighterBuildEnabled = (AM_CAP_PSRAM_FEATURES != 0);
+        if (!kFighterBuildEnabled || !_config) {
             _fighterActive = false;
             return;
         }
@@ -53,7 +72,7 @@ public:
         if (shouldBeActive) {
             if (!_fighterOverlay) {
                 LOGI("OverlayManager", "Lazy-instantiating FighterEngine overlay...");
-                _fighterOverlay = std::unique_ptr<FighterEngine>(new FighterEngine());
+                _fighterOverlay = std::unique_ptr<ActiveFighterOverlay>(new ActiveFighterOverlay());
                 if (_context) {
                     _fighterOverlay->initialize(_context, nullptr);
                 }
@@ -106,6 +125,6 @@ public:
 private:
     EngineContext* _context = nullptr;
     ConfigLoader* _config = nullptr;
-    std::unique_ptr<FighterEngine> _fighterOverlay;
+    std::unique_ptr<ActiveFighterOverlay> _fighterOverlay;
     bool _fighterActive = false;
 };

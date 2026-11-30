@@ -53,6 +53,7 @@ bool EngineRegistrar::registerHandler(const IEngineDescriptorHandler& handler) {
     desc.available = verdict.compatible();
     desc.unavailableReason = verdict.reasonText;
     if (!verdict.compatible()) {
+        desc.factory = nullptr;
         LOGW("Registrar", "Engine %s registered as unavailable: %s", desc.metadata.id ? desc.metadata.id : "", desc.unavailableReason);
     }
     return EngineRegistry::registerEngine(desc);

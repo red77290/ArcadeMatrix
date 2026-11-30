@@ -153,11 +153,13 @@ public:
     static const char* getSourceName(AudioSource src);
 
 private:
+#if AM_CAP_AUDIO_SUBSYSTEM
     std::mutex _mutex;
-    AudioSource _activeSource;
     AudioPlaybackState _state;
     AudioPlaybackStatePOD _podBuffers[2];
     std::atomic<uint8_t> _publishedPodIdx{0};
+#endif
+    AudioSource _activeSource;
 
     void notifyStateChanged();
     void syncPodState();

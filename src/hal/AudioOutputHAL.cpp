@@ -1,10 +1,28 @@
 #include "AudioOutputHAL.h"
 #include "../core/Logger.h"
+
+AudioOutputHAL audioOutputHAL;
+
+#if !AM_CAP_AUDIO_SUBSYSTEM
+
+AudioOutputHAL::AudioOutputHAL()
+    : _initialized(false), _volume(80), _volumeScale(0.8f) {}
+
+AudioOutputHAL::~AudioOutputHAL() {}
+void AudioOutputHAL::updateVolumeScale() {}
+bool AudioOutputHAL::begin() { return false; }
+void AudioOutputHAL::preparePlayback() {}
+void AudioOutputHAL::stop() { _isPlaying.store(false, std::memory_order_release); }
+void AudioOutputHAL::setVolume(uint8_t volume) { _volume = (volume > 100) ? 100 : volume; }
+size_t AudioOutputHAL::writeSamples(const int16_t*, size_t, TickType_t) { return 0; }
+void AudioOutputHAL::playSine(float, uint32_t) {}
+bool AudioOutputHAL::playWav(const char*) { return false; }
+
+#else
+
 #include "../core/SDUtils.h"
 #include "../core/SdLockGuard.h"
 #include <math.h>
-
-AudioOutputHAL audioOutputHAL;
 
 #define I2S_TX_PORT I2S_NUM_0
 #define DEFAULT_SAMPLE_RATE 44100
@@ -433,3 +451,5 @@ bool AudioOutputHAL::playWav(const char* filepath) {
     LOGI("AudioOutputHAL", "WAV playback finished.");
     return true;
 }
+
+#endif

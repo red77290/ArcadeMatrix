@@ -44,7 +44,9 @@ jobs:
           python3 scripts/test_tools_e2e.py
 
       - name: Build firmware (${{ matrix.env }})
-        run: pio run -e ${{ matrix.env }}
+        run: |
+          pio run -e ${{ matrix.env }}
+          python3 scripts/validate_ota_partitions.py --check-binary --env ${{ matrix.env }}
 
       - name: Build & validate unit test suites (${{ matrix.env }})
         run: pio test -e ${{ matrix.env }} --without-uploading --without-testing
@@ -73,7 +75,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: Build firmware (${{ matrix.env }})
-        run: pio run -e ${{ matrix.env }}
+        run: |
+          pio run -e ${{ matrix.env }}
+          python3 scripts/validate_ota_partitions.py --check-binary --env ${{ matrix.env }}
 
       - name: Package release assets (${{ matrix.env }})
         run: |

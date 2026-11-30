@@ -1,11 +1,25 @@
+#include "../hal/BuildCapabilities.h"
 #include "AudioSessionManager.h"
+
+AudioSessionManager audioSessionManager;
+
+#if !AM_CAP_AUDIO_SUBSYSTEM
+
+AudioSessionManager::AudioSessionManager() : m_hasActiveEngine(false), m_lastConfigVersion(0) {}
+void AudioSessionManager::begin() {}
+void AudioSessionManager::registerSource(IAudioSource*) {}
+void AudioSessionManager::evaluateRequiredServices(const ConfigSnapshot&) {}
+void AudioSessionManager::update(const ConfigSnapshot&) {}
+void AudioSessionManager::requestPlayback(AudioSourceType) {}
+void AudioSessionManager::releasePlayback(AudioSourceType) {}
+
+#else
+
 #include "../core/Logger.h"
 #include "BluetoothAudioService.h"
 #include "WebRadioService.h"
 #include "DLNAService.h"
 #include "AirPlayAudioService.h"
-
-AudioSessionManager audioSessionManager;
 
 AudioSessionManager::AudioSessionManager()
     : m_hasActiveEngine(false), m_lastConfigVersion(0) {
@@ -86,3 +100,5 @@ void AudioSessionManager::releasePlayback(AudioSourceType source) {
         m_activeSession.isOutputActive = false;
     }
 }
+
+#endif

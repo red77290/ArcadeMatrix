@@ -5247,6 +5247,60 @@ void test_lite_png_decoder_paged_8k_window_filters_alpha_and_esp32dev_gating(voi
     TEST_ASSERT_TRUE(gifCpp.find("core::drawing::LitePngDecoder decoder;") != std::string::npos);
 }
 
+void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
+    // 1. platformio.ini: Dual-OTA partition table, -Os + CORE_DEBUG_LEVEL=1, PNGdec ignored, zero huge_app/no_ota
+    const std::string pioIni = readRepoFileForNativeTest("platformio.ini");
+    TEST_ASSERT_FALSE(pioIni.empty());
+    TEST_ASSERT_TRUE(pioIni.find("huge_app.csv") == std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("no_ota.csv") == std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("board_build.partitions = partitions/esp32dev_ota_4MB.csv") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=0") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("-Os") != std::string::npos);
+
+    // 2. partitions/esp32dev_ota_4MB.csv: exact 64 KB alignment, symmetric 0x1F0000 (2,031,616 B) ota_0/ota_1, total == 4 MB
+    const std::string partCsv = readRepoFileForNativeTest("partitions/esp32dev_ota_4MB.csv");
+    TEST_ASSERT_FALSE(partCsv.empty());
+    TEST_ASSERT_TRUE(partCsv.find("nvs,      data, nvs,     0x9000,   0x5000,") != std::string::npos);
+    TEST_ASSERT_TRUE(partCsv.find("otadata,  data, ota,     0xE000,   0x2000,") != std::string::npos);
+    TEST_ASSERT_TRUE(partCsv.find("app0,     app,  ota_0,   0x10000,  0x1F0000,") != std::string::npos);
+    TEST_ASSERT_TRUE(partCsv.find("app1,     app,  ota_1,   0x200000, 0x1F0000,") != std::string::npos);
+    TEST_ASSERT_TRUE(partCsv.find("coredump, data, coredump,0x3F0000, 0x10000,") != std::string::npos);
+    TEST_ASSERT_EQUAL_UINT32(0x400000U, 0x3F0000U + 0x10000U);
+    TEST_ASSERT_EQUAL_UINT32(2031616U, 0x1F0000U);
+
+    // 3. Bluetooth Classic (Bluedroid + A2DP + BTDM) strictly excluded on HARDWARE_PROFILE_ESP32_DEV
+    const std::string btCpp = readRepoFileForNativeTest("src/services/BluetoothAudioService.cpp");
+    const std::string halCpp = readRepoFileForNativeTest("src/hal/HardwareHAL.cpp");
+    TEST_ASSERT_TRUE(
+        btCpp.find("#if defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(HARDWARE_PROFILE_ESP32_DEV)") != std::string::npos
+    );
+    TEST_ASSERT_TRUE(halCpp.find("_capabilities.audio.bluetoothClassic = false;") != std::string::npos);
+
+    // 4. IconService & ArtworkService use LitePngDecoder (zero <PNGdec.h>) on HARDWARE_PROFILE_ESP32_DEV
+    const std::string iconCpp = readRepoFileForNativeTest("src/services/IconService.cpp");
+    const std::string artCpp = readRepoFileForNativeTest("src/services/ArtworkService.cpp");
+    TEST_ASSERT_TRUE(iconCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(artCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+
+    // 5. Critical 60 FPS HUB75 & streaming loops preserve explicit O2 optimization under global -Os
+    const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
+    const std::string dmdzCpp = readRepoFileForNativeTest("src/core/drawing/DmdzStreamDecoder.cpp");
+    TEST_ASSERT_TRUE(hubCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
+    TEST_ASSERT_TRUE(dmdzCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
+
+    // 6. Kconfig-style BuildCapabilities.h contract, runtime LOG_LEVEL_INFO fix, and OverlayManager type policy
+    const std::string buildCaps = readRepoFileForNativeTest("src/hal/BuildCapabilities.h");
+    const std::string loggerHdr = readRepoFileForNativeTest("src/core/Logger.h");
+    const std::string loggerCpp = readRepoFileForNativeTest("src/core/Logger.cpp");
+    const std::string overlayHdr = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    TEST_ASSERT_TRUE(buildCaps.find("#define AM_ENGINE_FACTORY_IF(cap_flag, EngineType)") != std::string::npos);
+    TEST_ASSERT_TRUE(loggerHdr.find("isOperationalTag(const char* tag)") != std::string::npos);
+    TEST_ASSERT_TRUE(loggerCpp.find("#if AM_CAP_COMPACT_LOGGING\nLogLevel Logger::currentLevel = LOG_LEVEL_INFO;") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("NoOpFighterOverlay") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("HARDWARE_PROFILE_ESP32_DEV") == std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5360,6 +5414,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_console_sync_forced_rotation_eviction_zero_paused_and_multi_pass_retirement);
     RUN_TEST(test_pixelcade_sync_alias_parity_and_comfortable_sd_lock_timeouts);
     RUN_TEST(test_lite_png_decoder_paged_8k_window_filters_alpha_and_esp32dev_gating);
+    RUN_TEST(test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard);
 
     return UNITY_END();
 }

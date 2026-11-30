@@ -7,6 +7,14 @@
 #include <esp_heap_caps.h>
 #endif
 
+#if defined(__GNUC__) && !defined(__clang__)
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#pragma GCC optimize("Os")
+#else
+#pragma GCC optimize("O2")
+#endif
+#endif
+
 namespace core {
 namespace drawing {
 

@@ -1290,6 +1290,8 @@ void FrontendSyncEngine::begin() {
 
     hasReceivedAnyEvent = false;
     hasPendingEvent = false;
+    pendingEventTime = 0;
+    m_pendingBatchStartMs = 0;
     m_hasPendingNetArt = false;
     m_pendingNetArtDueMs = 0;
     m_pendingNetArtJob = ArtDownloadJobSlot{};
@@ -1390,6 +1392,8 @@ void FrontendSyncEngine::stop() {
     isGamePlaying = false;
     waitingDisplayed = false;
     hasPendingEvent = false;
+    pendingEventTime = 0;
+    m_pendingBatchStartMs = 0;
     m_hasPendingNetArt = false;
     m_pendingNetArtDueMs = 0;
     m_pendingNetArtJob = ArtDownloadJobSlot{};
@@ -1633,15 +1637,18 @@ bool FrontendSyncEngine::loop() {
     }
 
     if (hasPendingEvent) {
-        // Tier 1: Snappy 40 ms UI/SD debounce for rapid browsing (covers both "browsing" and Recalbox's "selected");
+        // Tier 1: Snappy 40 ms UI/SD debounce for rapid browsing with an 80 ms max-coalesce cap
+        // so continuous wheel scrolling (50-100 ms/hop) smoothly renders intermediate marquees;
         // immediate (0 ms) on first event or playing/stopped.
         const bool isPlayingOrStopped =
             (pendingPayload.indexOf("\"status\":\"playing\"") != -1 ||
              pendingPayload.indexOf("\"status\": \"playing\"") != -1 ||
              pendingPayload.indexOf("\"status\":\"stopped\"") != -1 ||
              pendingPayload.indexOf("\"status\": \"stopped\"") != -1);
+        const unsigned long nowMs = millis();
         const unsigned long debounceMs = (!hasReceivedAnyEvent || isPlayingOrStopped) ? 0UL : 40UL;
-        if ((millis() - pendingEventTime) >= debounceMs) {
+        if ((nowMs - pendingEventTime) >= debounceMs ||
+            (nowMs - m_pendingBatchStartMs) >= 80UL) {
             hasPendingEvent = false;
             uint32_t reqId = currentRequestId;
             handleGameEvent(pendingPayload, reqId);
@@ -1957,9 +1964,13 @@ void FrontendSyncEngine::handleMessage(String topic, String msg) {
                 return;
             }
         }
+        const unsigned long nowMs = millis();
+        if (!hasPendingEvent) {
+            m_pendingBatchStartMs = nowMs;
+        }
         pendingPayload = msg;
         hasPendingEvent = true;
-        pendingEventTime = millis();
+        pendingEventTime = nowMs;
         m_hasPendingNetArt = false;
         currentRequestId++;
         if (currentRequestId == 0U) {
@@ -3220,9 +3231,15 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard) {
+            // When `primaryFolder` is the 11,308-file `mame` directory and a dedicated sub-system folder
+            // exists (`capcom_play_system*`, `neogeo`, `cave`, `sega_naomi`, `sammy_atomiswave`, etc.,
+            // 20-230 files), probe the compact sub-system folder FIRST on local SD (~3 ms vs ~800 ms on SPI SD)
+            // before falling back to `mame`.
+            const bool preferCompactSecondaryOnSd =
+                !secondaryFolder.isEmpty() && primaryFolder.equalsIgnoreCase("mame");
             const char* candFolders[4] = {
-                primaryFolder.c_str(),
-                secondaryFolder.c_str(),
+                preferCompactSecondaryOnSd ? secondaryFolder.c_str() : primaryFolder.c_str(),
+                preferCompactSecondaryOnSd ? primaryFolder.c_str() : secondaryFolder.c_str(),
                 cleanSystem.c_str(),
                 nullptr
             };
@@ -3331,19 +3348,21 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
         snprintf(canonicalStem, sizeof(canonicalStem), "sys_%s", sysStem);
     }
 
-    // Ultra-fast Core 1 local SD check (<= 6 probes, < 2 ms on 128 GB exFAT): check canonical cached path
-    // and direct `<sysStem>` / `default-<sysStem>` so Core 1 NEVER stalls before rendering the cyan banner.
-    // Full `sysVariants` SD & `_catalog` resolution runs asynchronously on Core 0.
+    // Ultra-fast Core 1 local SD check (<= 6 probes): on non-PSRAM boards (`pixelcade_sync` SD layout),
+    // `sys_*` files never exist, so probe `<sysStem>` (`cps1.png`) and `default-<sysStem>` FIRST to avoid
+    // scanning all 1,233 entries of `/pixelcade/console` on guaranteed `sys_*` misses.
     char foundArtPath[128] = "";
     {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard && sysStem[0] != '\0') {
+            const bool hasPsram = hardwareHAL.capabilities().hasPsram;
             char defaultStem[104] = "";
             snprintf(defaultStem, sizeof(defaultStem), "default-%s", sysStem);
+            const char* canonPtr = canonicalStem[0] != '\0' ? canonicalStem : nullptr;
             const char* fastStems[3] = {
-                canonicalStem[0] != '\0' ? canonicalStem : nullptr,
+                hasPsram ? canonPtr : sysStem,
                 defaultStem,
-                sysStem
+                hasPsram ? sysStem : canonPtr
             };
             const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
             for (const char* cDir : consoleDirs) {
@@ -3703,6 +3722,12 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     }
 
     // Non-PSRAM boards (`esp32dev`) NEVER perform live HTTPS catalog downloads: SD-only!
+#if !AM_CAP_PSRAM_FEATURES
+    (void)reqId;
+    (void)session;
+    outDefinitive404 = sdChecked;
+    return false;
+#else
     if (!hardwareHAL.capabilities().hasPsram || WiFi.status() != WL_CONNECTED) {
         outDefinitive404 = sdChecked;
         return false;
@@ -3873,6 +3898,7 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
         copySafeCStr(outCatalogPath, outCatalogCap, finalPath);
     }
     return committed;
+#endif // !AM_CAP_PSRAM_FEATURES
 #else
     (void)folder;
     (void)reqId;
@@ -3941,10 +3967,11 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
         return (st->bestPngScore >= 2002 || (!job.isSystem && st->bestPngScore >= 1044));
     };
 
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
     bool cancelled = false;
     bool scannedFromPsram = false;
 
+#if AM_CAP_PSRAM_FEATURES
+    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
     if (hasPsram) {
         if (!m_cachedCatalogPsram || m_cachedCatalogLen < 4U ||
             strcmp(m_cachedCatalogPath, catalogPath) != 0) {
@@ -4043,6 +4070,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
             esp_task_wdt_reset();
         }
     }
+#endif // AM_CAP_PSRAM_FEATURES
 
     if (!cancelled && !scannedFromPsram) {
         static constexpr size_t kScanChunkBytes = 2048U;
@@ -4152,7 +4180,7 @@ bool FrontendSyncEngine::downloadExactPixelcadeFile(
     if (outSavedPath && outCap > 0U) outSavedPath[0] = '\0';
     if (outDefinitive404) *outDefinitive404 = false;
     if (outPermanentSkip) *outPermanentSkip = false;
-#if defined(ESP32) && !defined(UNIT_TEST)
+#if defined(ESP32) && !defined(UNIT_TEST) && AM_CAP_PSRAM_FEATURES
     if (!hardwareHAL.capabilities().hasPsram) {
         return false;
     }

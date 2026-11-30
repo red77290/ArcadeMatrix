@@ -19,10 +19,17 @@ SpriteFrameRef sonicClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
             ref.h = 24;
             break;
         case CameoSprite::SONIC_MD_RUN:
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
             ref.indexedPixels = SONIC_MD_RUN_PIXELS[frameIndex & 3U];
             ref.palette = SONIC_MD_IDLE_PAL;
             ref.w = 32;
             ref.h = 36;
+#else
+            ref.indexedPixels = SONIC_SMS_RUN_PIXELS[frameIndex & 3U];
+            ref.palette = SONIC_SMS_IDLE_PAL;
+            ref.w = 20;
+            ref.h = 24;
+#endif
             break;
         case CameoSprite::SONIC_MD_BALL:
             ref.indexedPixels = SONIC_MD_BALL_PIXELS[frameIndex & 3U];
@@ -522,16 +529,23 @@ void SonicClock::update() {
             // Symmetrically centered time at top (scale 2 = 44px wide, centered at 10)
             drawArcadeTime(10, 16, timeBuf, yellowTime, 2);
 
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
             // Monitor box sitting squarely on Platform 1 (y=70, monitor height 32 -> y=38)
             blitSprite(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 16, 70 - 32, false);
+#endif
 
             // Rotating golden rings floating above platforms
             blitSprite(ringPal, ringPix, 16, 16, 20, 110, false);
             blitSprite(ringPal, ringPix, 16, 16, 28, 170, false);
 
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
             // Motobug patrol on bottom ground
             int motoX = 12 + (int)motoOffset;
             blitSprite(SONIC_MOTOBUG_PAL, SONIC_MOTOBUG_PIXELS, SONIC_MOTOBUG_W, SONIC_MOTOBUG_H, motoX, h - 16 - 29, motoFlip);
+#else
+            (void)motoOffset;
+            (void)motoFlip;
+#endif
         } else {
             // --- 32-wide Tate (128x32 rotated: w=32, h=128) ---
             // Stacked hours and minutes at scale 2 (each 14px wide, centered at (32 - 14) / 2 = 9)
@@ -559,6 +573,7 @@ void SonicClock::update() {
             }
         }
     } else if (h >= 48) {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
         // --- 256x64 Layout ---
         // Item Monitor box (x=52, y=64-16-32=16)
         blitSprite(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 52, 16, false);
@@ -587,6 +602,18 @@ void SonicClock::update() {
                 blitSprite(SONIC_MD_IDLE_PAL, SONIC_MD_RUN_PIXELS[runFrame], SONIC_MD_RUN_0_W, SONIC_MD_RUN_0_H, (int)sonicX, (int)sonicY, false);
             }
         }
+#else
+        // 128x64 layout on esp32dev: centered scale-3 time + ring + SMS Sonic
+        blitSprite(ringPal, ringPix, 16, 16, 10, 16, false);
+        drawArcadeTime((w - 66) / 2, 16, timeBuf, yellowTime, 3);
+        if (phase != Phase::Idle) {
+            if (phase == Phase::JumpStrike || phase == Phase::Impact) {
+                blitSprite(SONIC_MD_IDLE_PAL, SONIC_MD_BALL_PIXELS[ballFrame], SONIC_MD_BALL_0_W, SONIC_MD_BALL_0_H, (int)sonicX, 24, false);
+            } else {
+                blitSprite(SONIC_SMS_IDLE_PAL, SONIC_SMS_RUN_PIXELS[runFrame], SONIC_SMS_RUN_0_W, SONIC_SMS_RUN_0_H, (int)sonicX, 24, false);
+            }
+        }
+#endif
     } else {
         // --- 128x32 Layout ---
         // Rotating golden ring on left (x=10, y=6)

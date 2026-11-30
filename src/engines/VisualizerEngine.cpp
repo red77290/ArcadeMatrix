@@ -1,7 +1,11 @@
 #include "VisualizerEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/BuildInfo.h"
 #include <math.h>
+
+#if AM_CAP_AUDIO_SUBSYSTEM
 
 extern ConfigLoader config;
 
@@ -237,6 +241,8 @@ void VisualizerEngine::render(EngineContext* context) {
     }
 }
 
+#endif // AM_CAP_AUDIO_SUBSYSTEM
+
 EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_visualizer;
     desc_visualizer.metadata = {"audiovisualizer", "Audio Visualizer", "audio", FIRMWARE_VERSION};
@@ -255,7 +261,7 @@ EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
         ConfigField("sensitivity", ConfigType::INTEGER, "Sensitivity", "Microphone sensitivity", "5", false, "1", "10", "1", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("gain", ConfigType::FLOAT, "Mic Gain", "Audio gain multiplier", "1.0", false, "0.1", "5.0", "0.1", "", "", false, "", ValidationPolicy::Clamp)
     };
-    desc_visualizer.factory = []() { return std::unique_ptr<IEngine>(new VisualizerEngine()); };
+    desc_visualizer.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, VisualizerEngine);
     return desc_visualizer;
 }
 

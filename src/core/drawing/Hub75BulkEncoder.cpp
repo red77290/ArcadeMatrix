@@ -4,6 +4,10 @@
  */
 #include "Hub75BulkEncoder.h"
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
+
 // Full 256-entry CIE 1931 perceptual lightness table for 8-bit output (0..255 -> 0..255)
 static const uint8_t s_cie1931_8bit[256] = {
       0,   0,   0,   0,   0,   1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,

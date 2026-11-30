@@ -58,6 +58,9 @@ String ArtworkService::normalizeArtworkUrl(const String& url) {
     return result;
 }
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#include "../core/drawing/LitePngDecoder.h"
+#else
 #include <PNGdec.h>
 #ifdef INTELSHORT
 #undef INTELSHORT
@@ -71,12 +74,25 @@ String ArtworkService::normalizeArtworkUrl(const String& url) {
 #ifdef MOTOLONG
 #undef MOTOLONG
 #endif
+#endif
 #include <JPEGDEC.h>
 
-static PNG* s_currentPng = nullptr;
 static uint16_t* s_targetBuf = nullptr;
 static int s_targetW = 0;
 static int s_targetH = 0;
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+static bool litePngArtworkRowToBuffer(int y, int width, const uint16_t* rgb565Row, void* /*userCtx*/) {
+    if (!s_targetBuf || !rgb565Row || width <= 0) return false;
+    if (y >= s_targetH) return false;
+    const int copyW = min(width, s_targetW);
+    for (int x = 0; x < copyW; ++x) {
+        s_targetBuf[y * s_targetW + x] = rgb565Row[x];
+    }
+    return true;
+}
+#else
+static PNG* s_currentPng = nullptr;
 
 static int pngDrawToBuffer(PNGDRAW *pDraw) {
     if (!s_targetBuf || !s_currentPng || pDraw->y >= s_targetH) return 0;
@@ -90,6 +106,7 @@ static int pngDrawToBuffer(PNGDRAW *pDraw) {
     }
     return 1;
 }
+#endif
 
 static int jpegDrawToBuffer(JPEGDRAW *pDraw) {
     if (!s_targetBuf || pDraw->y >= s_targetH) return 0;
@@ -133,6 +150,16 @@ static bool decodeImageData(uint8_t* imgData, size_t bytesRead, uint16_t* target
 
     // 2. Fallback to PNG decode
     if (!decoded) {
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+        core::drawing::LitePngMemoryCursor cursor;
+        core::drawing::LitePngStreamIo io;
+        core::drawing::initLitePngMemoryStream(imgData, bytesRead, cursor, io);
+        core::drawing::LitePngDecoder decoder;
+        if (decoder.open(io, 128U, 128U)) {
+            decoded = decoder.decode(&litePngArtworkRowToBuffer, nullptr);
+        }
+        decoder.close();
+#else
         auto* png = new (std::nothrow) PNG();
         if (png) {
             s_currentPng = png;
@@ -145,6 +172,7 @@ static bool decodeImageData(uint8_t* imgData, size_t bytesRead, uint16_t* target
             s_currentPng = nullptr;
             delete png;
         }
+#endif
     }
 
     free(imgData);

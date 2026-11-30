@@ -1,9 +1,11 @@
 #include "DecibelEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/BuildInfo.h"
 #include "core/I18n.h"
 
-
+#if AM_CAP_AUDIO_SUBSYSTEM
 
 DecibelEngine::DecibelEngine() 
     : active(false), currentDb(40.0f), currentLevel(NOISE_CALM) {}
@@ -315,6 +317,8 @@ void DecibelEngine::render(EngineContext* context) {
     }
 }
 
+#endif // AM_CAP_AUDIO_SUBSYSTEM
+
 EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_decibel;
     desc_decibel.metadata = {"decibelMeter", "Noise Level", "audio", FIRMWARE_VERSION};
@@ -330,7 +334,7 @@ EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
         ConfigField("db_calibration", ConfigType::FLOAT, "Calibration Offset (dB)", "Calibration offset in dB (+/- dB)", "0.0", false, "-30.0", "30.0", "1.0", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("threshold", ConfigType::INTEGER, "Alert Threshold (dB)", "Warning threshold level", "80", false, "40", "120", "5", "", "", false, "", ValidationPolicy::Clamp)
     };
-    desc_decibel.factory = []() { return std::unique_ptr<IEngine>(new DecibelEngine()); };
+    desc_decibel.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, DecibelEngine);
     return desc_decibel;
 }
 

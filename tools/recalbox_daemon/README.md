@@ -83,6 +83,16 @@ installers do, so you can do it by hand:
 3. `scp arcadematrix_mqtt_batocera.sh root@<batocera-ip>:/userdata/system/scripts/arcadematrix_mqtt.sh`
 4. `ssh root@<batocera-ip> "chmod +x /userdata/system/scripts/arcadematrix_mqtt.sh && reboot"`
 
+## Standalone Recalbox Wheel, Scoring & Achievement Simulator (No Console Required)
+
+To test MQTT QoS 1 (`PUBACK`) connectivity, broker auto-discovery (`/api/mqtt/broker-target`), `100 ms` rapid marquee switching (`cps3` → `cps2` → `cps1` → 10 CPS1 classics), and In-Game Hall of Fame / RetroAchievements cards + Trophy & High-Score Record celebrations from any computer with standard Python 3 (`0` pip packages required):
+
+```bash
+python3 simulate_recalbox_sync.py
+```
+
+Enter your ArcadeMatrix panel IP (or MQTT broker IP) when prompted — or pass `--broker <ip> [--delay-ms 100] [--loops 1] [--no-gameplay]` for automated runs. A single persistent `TCP_NODELAY` MQTT v3.1.1 QoS 1 socket verifies `PUBACK` on each step, displays the `1941` Hall of Fame & RetroAchievements cards, triggers a live achievement unlock celebration (`Super Ace Clear`, 50 pts Hardcore), and finishes with a `#1 RED - 1,890,500` New High-Score Record celebration.
+
 ## Files in this folder
 
 | File | Purpose |
@@ -91,6 +101,7 @@ installers do, so you can do it by hand:
 | `arcadematrix_companion_sync.py` | Companion sync helper (Recalbox / Batocera / RetroPie): extracts local MAME/FBNeo `.hi` (`hi/` & MAME Lua `hiscore/`, sorted by active core + `st_mtime`) and NVRAM high scores using an embedded `hi2txt-xml` catalog (~3,020 ROMs, exact + `±1..8 B` inter-core tolerant passes), per-ROM specs, BCD/tile heuristics, and M68000 16-bit byte-swapped NVRAM scanning, plus RetroAchievements progress & live `[RCHEEVOS]` trophy celebrations. |
 | `arcadematrix_launcher(permanent).sh` | Recalbox: EmulationStation startup hook that launches the daemon above. |
 | `arcadematrix_mqtt_batocera.sh` | Batocera: one-shot hook invoked directly by system runner (`gameStart`/`gameStop`, including `$5` game title) and EmulationStation (`game-selected`, `system-selected`, `game-start`, `game-end`, including `$3` game title). |
+| `simulate_recalbox_sync.py` | Standalone zero-dependency Python 3 QoS 1 simulator replaying `cps3` → `cps2` → `cps1` + 10 CPS1 games every `100 ms`, followed by `1941` Hall of Fame / RetroAchievements cards and Trophy + High-Score celebrations. |
 | `install.sh` | macOS/Linux automated installer. |
 | `install.ps1` | Windows automated installer. |
 

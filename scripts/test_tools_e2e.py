@@ -28,6 +28,9 @@ bundle (mirroring exact end-user usage without a Git repository checkout):
      `AMAN` RGB565 binary animation compilation (verifying standalone `requirements.txt`).
   9. `mugen_extractor/mugen_extractor.py` end-to-end SFFv1 + AIR + DEF character extraction
      into `.fgt` RGB565 sprites + `index.txt` / `index.json`.
+ 10. `recalbox_daemon/simulate_recalbox_sync.py` interactive stdin prompt, `/api/mqtt/broker-target`
+     auto-discovery + `<ip>:<port>` direct fallback, single persistent TCP session (`TCP_NODELAY=1`),
+     and 100 ms monotonic pacing across `cps3 -> cps2 -> cps1 -> 10 CPS1 games`.
 """
 
 import ast
@@ -125,16 +128,27 @@ class MiniMqttBroker:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self.messages: list[tuple[str, dict | str]] = []
+        self.message_times: list[float] = []
+        self.connect_count: int = 0
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
 
     def clear(self) -> None:
         with self._lock:
             self.messages.clear()
+            self.message_times.clear()
+            self.connect_count = 0
 
     def snapshot(self) -> list[tuple[str, dict | str]]:
         with self._lock:
             return list(self.messages)
+
+    def snapshot_with_times(self) -> list[tuple[str, dict | str, float]]:
+        with self._lock:
+            return [
+                (topic, payload, ts)
+                for (topic, payload), ts in zip(self.messages, self.message_times)
+            ]
 
     def wait_for(self, predicate, timeout: float = 5.0) -> dict | None:
         deadline = time.monotonic() + timeout
@@ -173,8 +187,11 @@ class MiniMqttBroker:
                     break
 
                 if pkt_type == 0x10:  # CONNECT -> CONNACK
+                    with self._lock:
+                        self.connect_count += 1
                     conn.sendall(b"\x20\x02\x00\x00")
                 elif pkt_type == 0x30:  # PUBLISH
+                    arrived_at = time.perf_counter()
                     if len(body) < 2:
                         continue
                     tlen = struct.unpack(">H", body[:2])[0]
@@ -194,6 +211,7 @@ class MiniMqttBroker:
                         parsed = raw_msg
                     with self._lock:
                         self.messages.append((topic, parsed))
+                        self.message_times.append(arrived_at)
                     if qos == 1 and pkt_id is not None:
                         conn.sendall(b"\x40\x02" + pkt_id)
                 elif pkt_type == 0xC0:  # PINGREQ -> PINGRESP
@@ -1009,13 +1027,15 @@ class CompanionToolsE2ETest(unittest.TestCase):
             zf.writestr("pixelcade-master/genesis/sonic.png", b"\x89PNG\r\n\x1a\nSONIC")
             zf.writestr("pixelcade-master/megadrive/jp_only.png", b"\x89PNG\r\n\x1a\nMDJP")
             zf.writestr("pixelcade-master/psx/sotn.png", b"\x89PNG\r\n\x1a\nSOTN")
+            zf.writestr("pixelcade-master/nintendo_switch/Pokemon Let’s Go Pikachu.png", b"\x89PNG\r\n\x1a\nPIKA")
             zf.writestr("pixelcade-master/console/mame.png", b"\x89PNG\r\n\x1a\nCONSOLE_MAME")
-            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\ngenesis\nmame\nmegadrive\npsx\nsnes\n")
+            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\ngenesis\nmame\nmegadrive\nnintendo_switch\npsx\nsnes\n")
             zf.writestr("pixelcade-master/_catalog/mame.txt", "pacman.png\nsf2.gif\n")
             zf.writestr("pixelcade-master/_catalog/snes.txt", "smw.png\n")
             zf.writestr("pixelcade-master/_catalog/genesis.txt", "sonic.png\n")
             zf.writestr("pixelcade-master/_catalog/megadrive.txt", "jp_only.png\n")
             zf.writestr("pixelcade-master/_catalog/psx.txt", "sotn.png\n")
+            zf.writestr("pixelcade-master/_catalog/nintendo_switch.txt", "Pokemon Let’s Go Pikachu.png\n")
             zf.writestr("pixelcade-master/scripts/generate_catalog.py", "# ignored\n")
 
         dest_sh = os.path.join(self.work_dir, "px_out_sh")
@@ -1024,7 +1044,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
         env["LOCAL_ZIP"] = mock_zip
         env["DEST"] = dest_sh
         r_sh = subprocess.run(
-            ["bash", px_sh, "megadrive,fbneo,ps1"],
+            ["bash", px_sh, "megadrive,fbneo,ps1,switch"],
             capture_output=True,
             text=True,
             env=env,
@@ -1046,14 +1066,31 @@ class CompanionToolsE2ETest(unittest.TestCase):
             "genesis/sonic.png",
             "megadrive/jp_only.png",
             "psx/sotn.png",
+            "nintendo_switch/Pokemon Let’s Go Pikachu.png",
             "console/mame.png",
             "_catalog/_folders.txt",
             "_catalog/mame.txt",
             "_catalog/genesis.txt",
             "_catalog/megadrive.txt",
             "_catalog/psx.txt",
+            "_catalog/nintendo_switch.txt",
         }
         self.assertEqual(collect_rel_files(dest_sh), expected_files)
+
+        # Also verify the non-Python shell fallback path (`ditto` on macOS / `unzip` on Linux)
+        dest_sh_fb = os.path.join(self.work_dir, "px_out_sh_fallback")
+        env_fb = env.copy()
+        env_fb["DEST"] = dest_sh_fb
+        env_fb["AM_FORCE_UNZIP_FALLBACK"] = "1"
+        r_fb = subprocess.run(
+            ["bash", px_sh, "megadrive,fbneo,ps1,switch"],
+            capture_output=True,
+            text=True,
+            env=env_fb,
+            timeout=15,
+        )
+        self.assertEqual(r_fb.returncode, 0, f"pixelcade_sync.sh fallback failed:\n{r_fb.stdout}\n{r_fb.stderr}")
+        self.assertEqual(collect_rel_files(dest_sh_fb), expected_files)
 
         if PWSH_BIN:
             dest_ps1 = os.path.join(self.work_dir, "px_out_ps1")
@@ -1071,7 +1108,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
                     "-Dest",
                     dest_ps1,
                     "-Systems",
-                    "megadrive,fbneo,ps1",
+                    "megadrive,fbneo,ps1,switch",
                 ],
                 cwd=ROOT_DIR,
                 capture_output=True,
@@ -1241,6 +1278,153 @@ class CompanionToolsE2ETest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(out_fgt_dir, "index.txt")))
         idx_txt = read_text(os.path.join(out_fgt_dir, "index.txt")).strip()
         self.assertTrue(idx_txt.startswith("ryu_e2e,"), f"Unexpected fighters index.txt: {idx_txt}")
+
+    # ------------------------------------------------------------------
+    # 9. Recalbox MQTT Wheel, Scoring & Achievement Simulator (`simulate_recalbox_sync.py`)
+    # ------------------------------------------------------------------
+    def test_09_simulate_recalbox_sync_interactive_100ms_cps_sequence(self) -> None:
+        sim_py = os.path.join(self.tools_dir, "recalbox_daemon", "simulate_recalbox_sync.py")
+        self.assertTrue(os.path.isfile(sim_py), f"Missing packaged simulator: {sim_py}")
+
+        # 9A. Interactive stdin prompt + `/api/mqtt/broker-target` HTTP discovery + 100 ms wheel + scoring/achievements
+        self.mqtt.clear()
+        http_reqs_before = self.http.requests
+        r_sim = subprocess.run(
+            [
+                sys.executable,
+                sim_py,
+                "--http-port",
+                str(self.http.port),
+                "--cards-wait-s",
+                "0.04",
+                "--celebration-wait-s",
+                "0.04",
+            ],
+            input="127.0.0.1\n",
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(r_sim.returncode, 0, f"simulate_recalbox_sync.py failed:\n{r_sim.stdout}\n{r_sim.stderr}")
+        self.assertIn("IP du broker MQTT ou du panneau ArcadeMatrix : ", r_sim.stdout)
+        self.assertIn("[01/18]", r_sim.stdout)
+        self.assertIn("[18/18]", r_sim.stdout)
+        self.assertIn("PUBACK", r_sim.stdout)
+        self.assertGreater(self.http.requests, http_reqs_before, "Expected /api/mqtt/broker-target HTTP probe")
+        self.assertEqual(self.mqtt.connect_count, 1, "Simulator must use a single persistent MQTT TCP session")
+
+        captured = self.mqtt.snapshot_with_times()
+        self.assertEqual(len(captured), 18, f"Expected 18 MQTT QoS 1 PUBLISH messages, got {len(captured)}")
+
+        expected_systems = ["cps3", "cps2", "cps1"]
+        for i, exp_sys in enumerate(expected_systems):
+            topic, payload, _ts = captured[i]
+            self.assertEqual(topic, "system/playing/recalbox")
+            self.assertEqual(
+                payload,
+                {"status": "browsing", "system": exp_sys, "type": "system"},
+                f"Step {i + 1} system payload mismatch",
+            )
+
+        expected_games = [
+            ("sf2", "Street Fighter II: The World Warrior"),
+            ("sf2ce", "Street Fighter II': Champion Edition"),
+            ("ffight", "Final Fight"),
+            ("ghouls", "Ghouls'n Ghosts"),
+            ("strider", "Strider"),
+            ("captcomm", "Captain Commando"),
+            ("knights", "Knights of the Round"),
+            ("dino", "Cadillacs and Dinosaurs"),
+            ("punisher", "The Punisher"),
+            ("1941", "1941: Counter Attack"),
+        ]
+        for offset, (exp_rom, exp_title) in enumerate(expected_games, start=3):
+            topic, payload, _ts = captured[offset]
+            self.assertEqual(topic, "system/playing/recalbox")
+            self.assertEqual(
+                payload,
+                {
+                    "status": "browsing",
+                    "system": "cps1",
+                    "game": exp_rom,
+                    "title": exp_title,
+                    "rom_path": f"/recalbox/share/roms/cps1/{exp_rom}.zip",
+                },
+                f"Step {offset + 1} game payload mismatch",
+            )
+
+        # Post-wheel gameplay, Hall of Fame / RetroAchievements cards & celebrations (steps 14..18)
+        self.assertEqual(captured[13][1]["status"], "playing")
+        self.assertEqual(captured[13][1]["game"], "1941")
+
+        self.assertEqual(captured[14][1]["status"], "sync_meta")
+        self.assertEqual(captured[14][1]["game"], "1941")
+        self.assertEqual(captured[14][1]["hiscores"][0], {"rank": 1, "tag": "RED", "score": "1,250,400"})
+        self.assertEqual(captured[14][1]["ra"]["unlocked"], 18)
+        self.assertEqual(captured[14][1]["ra"]["total"], 32)
+
+        self.assertEqual(
+            captured[15][1],
+            {
+                "status": "celebrate",
+                "kind": "achievement",
+                "system": "cps1",
+                "game": "1941",
+                "title": "Super Ace Clear",
+                "points": 50,
+                "hardcore": True,
+            },
+        )
+        self.assertEqual(captured[16][1], {"status": "stopped"})
+        self.assertEqual(
+            captured[17][1],
+            {
+                "status": "celebrate",
+                "kind": "highscore",
+                "system": "cps1",
+                "game": "1941",
+                "title": "1941: Counter Attack",
+                "rank": 1,
+                "tag": "RED",
+                "score": "1,890,500",
+            },
+        )
+
+        wheel_timestamps = [ts for _t, _p, ts in captured[:13]]
+        total_span = wheel_timestamps[-1] - wheel_timestamps[0]
+        self.assertGreaterEqual(
+            total_span,
+            1.05,
+            f"12 wheel intervals at 100 ms must span >= 1.05 s (~1.20 s nominal), got {total_span:.3f} s",
+        )
+        for idx in range(1, len(wheel_timestamps)):
+            dt = wheel_timestamps[idx] - wheel_timestamps[idx - 1]
+            self.assertGreaterEqual(
+                dt,
+                0.035,
+                f"Packet coalescing detected between hop {idx} and {idx + 1} (dt={dt * 1000:.1f} ms)",
+            )
+
+        # 9B. Direct `<ip>:<port>` fallback + `--no-gameplay` wheel-only mode
+        self.mqtt.clear()
+        http_reqs_before_direct = self.http.requests
+        r_direct = subprocess.run(
+            [sys.executable, sim_py, "--delay-ms", "5", "--no-gameplay"],
+            input=f"127.0.0.1:{self.mqtt.port}\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(
+            r_direct.returncode, 0, f"Direct fallback run failed:\n{r_direct.stdout}\n{r_direct.stderr}"
+        )
+        self.assertEqual(
+            self.http.requests,
+            http_reqs_before_direct,
+            "Explicit <ip>:<port> target must connect directly without HTTP probe",
+        )
+        self.assertEqual(self.mqtt.connect_count, 1)
+        self.assertEqual(len(self.mqtt.snapshot()), 13)
 
 
 if __name__ == "__main__":

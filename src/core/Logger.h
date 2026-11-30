@@ -2,6 +2,7 @@
 #define LOGGER_H
 
 #include <Arduino.h>
+#include "../hal/BuildCapabilities.h"
 
 /**
  * @brief Structured Logger for ArcadeMatrix
@@ -21,6 +22,22 @@ class Logger {
 public:
     static void setLevel(LogLevel level) { currentLevel = level; }
     static LogLevel getLevel() { return currentLevel; }
+
+    static constexpr bool strEqConst(const char* a, const char* b) {
+        return (a && b) ? ((*a == *b) && (*a == '\0' || strEqConst(a + 1, b + 1))) : false;
+    }
+
+    static constexpr bool isOperationalTag(const char* tag) {
+        return strEqConst(tag, "System") ||
+               strEqConst(tag, "WiFi") ||
+               strEqConst(tag, "SD") ||
+               strEqConst(tag, "RetroFrontend") ||
+               strEqConst(tag, "GifEngine") ||
+               strEqConst(tag, "OTA") ||
+               strEqConst(tag, "Matrix") ||
+               strEqConst(tag, "RenderStats") ||
+               strEqConst(tag, "AppRuntime");
+    }
 
     static void error(const char* tag, const char* format, ...) {
         if (currentLevel < LOG_LEVEL_ERROR) return;
@@ -80,10 +97,18 @@ private:
     }
 };
 
+#if AM_CAP_COMPACT_LOGGING
+#define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
+#define LOGW(tag, fmt, ...) do { if (Logger::isOperationalTag(tag)) { Logger::warn(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGI(tag, fmt, ...) do { if (Logger::isOperationalTag(tag)) { Logger::info(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGD(tag, fmt, ...) do { if (false) { Logger::debug(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGV(tag, fmt, ...) do { if (false) { Logger::verbose(tag, fmt, ##__VA_ARGS__); } } while (0)
+#else
 #define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
 #define LOGW(tag, fmt, ...) Logger::warn(tag, fmt, ##__VA_ARGS__)
 #define LOGI(tag, fmt, ...) Logger::info(tag, fmt, ##__VA_ARGS__)
 #define LOGD(tag, fmt, ...) Logger::debug(tag, fmt, ##__VA_ARGS__)
 #define LOGV(tag, fmt, ...) Logger::verbose(tag, fmt, ##__VA_ARGS__)
+#endif
 
 #endif // LOGGER_H

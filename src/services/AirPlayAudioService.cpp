@@ -1,4 +1,17 @@
 #include "AirPlayAudioService.h"
+
+#if !AM_CAP_AUDIO_SUBSYSTEM
+
+AirPlayAudioService airPlayAudioService;
+
+AirPlayAudioService::AirPlayAudioService() : _running(false), _isStreaming(false) {}
+AirPlayAudioService::~AirPlayAudioService() {}
+bool AirPlayAudioService::begin(const String&) { return false; }
+void AirPlayAudioService::loop() {}
+void AirPlayAudioService::stop() { _running = false; _isStreaming = false; }
+
+#else
+
 #include "../core/Logger.h"
 #include "AudioAnalysisService.h"
 #include <ESPmDNS.h>
@@ -12,9 +25,9 @@ AirPlayAudioService airPlayAudioService;
 #define AIRPLAY_TIMING_PORT 6002
 
 AirPlayAudioService::AirPlayAudioService()
-    : _rtspServer(AIRPLAY_RTSP_PORT),
-      _running(false),
+    : _running(false),
       _isStreaming(false),
+      _rtspServer(AIRPLAY_RTSP_PORT),
       _serverAudioPort(AIRPLAY_AUDIO_PORT),
       _serverControlPort(AIRPLAY_CONTROL_PORT),
       _serverTimingPort(AIRPLAY_TIMING_PORT),
@@ -305,3 +318,5 @@ void AirPlayAudioService::processTimingPacket() {
         // Respond to timing synchronization packet if needed
     }
 }
+
+#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)

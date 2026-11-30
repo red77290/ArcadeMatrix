@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "../hal/BuildCapabilities.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ESPAsyncWebServer.h>
@@ -42,9 +43,10 @@ public:
     String getFriendlyName() const { return _friendlyName; }
 
 private:
-    WiFiUDP _udp;
     bool _running;
     String _friendlyName;
+#if AM_CAP_AUDIO_SUBSYSTEM
+    WiFiUDP _udp;
     String _uuid;
     String _currentUri;
     String _currentTitle;
@@ -63,6 +65,7 @@ private:
     void handleAVTransportSOAP(AsyncWebServerRequest *request, const String& body);
     void handleRenderingControlSOAP(AsyncWebServerRequest *request, const String& body);
     void handleConnectionManagerSOAP(AsyncWebServerRequest *request, const String& body);
+#endif
 };
 
 extern DLNAService dlnaService;

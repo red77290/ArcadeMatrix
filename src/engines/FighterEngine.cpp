@@ -1,5 +1,8 @@
 #include "../core/SDUtils.h"
+#include "../hal/BuildCapabilities.h"
 #include "FighterEngine.h"
+
+#if AM_CAP_PSRAM_FEATURES
 #include <ArduinoJson.h>
 #include "../core/Logger.h"
 #include "../core/ConfigLoader.h"
@@ -1447,3 +1450,9 @@ String FighterEngine::debugStatusJson() {
     j += "\"}";
     return j;
 }
+#else
+FighterEngine* FighterEngine::s_lastInstance = nullptr;
+String FighterEngine::debugStatusJson() {
+    return "{\"instantiated\":false}";
+}
+#endif // AM_CAP_PSRAM_FEATURES

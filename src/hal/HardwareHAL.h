@@ -1,6 +1,9 @@
 #pragma once
 #include <Arduino.h>
+#include "BuildCapabilities.h"
+#if AM_CAP_ENV_SENSORS
 #include <Wire.h>
+#endif
 #include <mutex>
 #include <atomic>
 #include "../include/HardwareProfile.h"
@@ -211,7 +214,9 @@ private:
     // in a loop. The cached frame is replayed with a mild decay so a genuinely dead microphone
     // still fades out instead of freezing.
     static constexpr size_t MAX_SPECTRUM_BANDS = 128;
+#if AM_CAP_AUDIO_SUBSYSTEM
     float _lastSpectrum[MAX_SPECTRUM_BANDS];
+#endif
     size_t _lastSpectrumBands;
     float _lastDecibels;
     uint8_t _audioWarmupFrames;

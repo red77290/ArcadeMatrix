@@ -1,6 +1,10 @@
 #include "TempEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/BuildInfo.h"
+
+#if AM_CAP_ENV_SENSORS
 
 extern ConfigLoader config;
 
@@ -174,6 +178,8 @@ void TempEngine::render(EngineContext* context) {
     }
 }
 
+#endif // AM_CAP_ENV_SENSORS
+
 EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_temp;
     desc_temp.metadata = {"temp", "Environment Sensor", "sensor", FIRMWARE_VERSION};
@@ -188,7 +194,7 @@ EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
         ConfigField("temp_offset_x", ConfigType::INTEGER, "Offset X", "Horizontal pixel shift", "0", false, "-64", "64", "1", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("temp_offset_y", ConfigType::INTEGER, "Offset Y", "Vertical pixel shift", "0", false, "-32", "32", "1", "", "", false, "", ValidationPolicy::Clamp)
     };
-    desc_temp.factory = []() { return std::unique_ptr<IEngine>(new TempEngine()); };
+    desc_temp.factory = AM_ENGINE_FACTORY_IF(AM_CAP_ENV_SENSORS, TempEngine);
     return desc_temp;
 }
 

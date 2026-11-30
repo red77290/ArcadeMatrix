@@ -1,6 +1,11 @@
 #pragma once
 #include <Arduino.h>
+#include "BuildCapabilities.h"
+#if AM_CAP_AUDIO_SUBSYSTEM
 #include <driver/i2s.h>
+#elif defined(ESP32)
+#include <freertos/FreeRTOS.h>
+#endif
 #include <atomic>
 #include "HardwareHAL.h"
 
@@ -84,7 +89,9 @@ private:
     std::atomic<bool> _isPlaying{false};
     uint8_t _volume;
     float _volumeScale; // 0.0f to 1.0f (logarithmic scale)
+#if AM_CAP_AUDIO_SUBSYSTEM
     int16_t _scaledBuffer[1024];
+#endif
 
     void updateVolumeScale();
 };
