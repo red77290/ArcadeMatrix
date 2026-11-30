@@ -78,15 +78,15 @@ Si prefieres no ejecutar un script de terceros contra tu dispositivo, aquí tien
 3. `scp arcadematrix_mqtt_batocera.sh root@<batocera-ip>:/userdata/system/scripts/arcadematrix_mqtt.sh`
 4. `ssh root@<batocera-ip> "chmod +x /userdata/system/scripts/arcadematrix_mqtt.sh && reboot"`
 
-## Simulador Autónomo de Navegación Recalbox (Sin Consola)
+## Simulador Autónomo de Navegación, Récords y Logros Recalbox (Sin Consola)
 
-Para probar la conectividad MQTT, el descubrimiento automático del broker (`/api/mqtt/broker-target`) y el cambio rápido de marquesinas a `100 ms` (`cps3` → `cps2` → `cps1` → 10 clásicos CPS1) desde cualquier PC/Mac/Linux con Python 3 estándar (sin `pip install`):
+Para probar la conectividad MQTT QoS 1 (`PUBACK`), el descubrimiento automático del broker (`/api/mqtt/broker-target`), el cambio rápido de marquesinas a `100 ms` (`cps3` → `cps2` → `cps1` → 10 clásicos CPS1) y las tarjetas In-Game Hall of Fame / RetroAchievements junto con las celebraciones de trofeo y nuevo récord desde cualquier PC/Mac/Linux con Python 3 estándar (sin `pip install`):
 
 ```bash
 python3 simulate_recalbox_sync.py
 ```
 
-Introduce la IP de tu panel ArcadeMatrix (o del broker MQTT) cuando se solicite, o pasa `--broker <ip> [--delay-ms 100] [--loops 1]` por línea de comandos. Un único socket persistente MQTT v3.1.1 con `TCP_NODELAY = 1` envía los 13 paquetes `PUBLISH` sin fusión Nagle y mantiene la última marquesina (`1941`) en pantalla.
+Introduce la IP de tu panel ArcadeMatrix (o del broker MQTT) cuando se solicite, o pasa `--broker <ip> [--delay-ms 100] [--loops 1] [--no-gameplay]` por línea de comandos. Un único socket persistente MQTT v3.1.1 QoS 1 con `TCP_NODELAY = 1` verifica cada `PUBACK`, muestra las tarjetas Hall of Fame y RetroAchievements de `1941`, lanza un logro en directo (`Super Ace Clear`, 50 pts Hardcore) y concluye con una celebración de Nuevo Récord `#1 RED - 1,890,500`.
 
 ## Archivos de esta carpeta
 
@@ -96,7 +96,7 @@ Introduce la IP de tu panel ArcadeMatrix (o del broker MQTT) cuando se solicite,
 | `arcadematrix_companion_sync.py` | Compañero de sincronización (Recalbox / Batocera / RetroPie): extrae récords locales MAME/FBNeo `.hi` (`hi/` y MAME Lua `hiscore/`, ordenados por core activo + `st_mtime`) y NVRAM mediante un catálogo `hi2txt-xml` integrado (~3.020 ROMs, pasadas exacta y tolerante entre cores `±1..8 B`), especificaciones por ROM, heurísticas BCD/tiles y escaneo NVRAM M68000 de 16 bits byte-swapped, además del progreso y trofeos en vivo de RetroAchievements `[RCHEEVOS]`. |
 | `arcadematrix_launcher(permanent).sh` | Recalbox: hook de arranque de EmulationStation que lanza el daemon anterior. |
 | `arcadematrix_mqtt_batocera.sh` | Batocera: hook one-shot invocado directamente por el ejecutor del sistema (`gameStart`/`gameStop`, incluyendo el título `$5`) y EmulationStation (`game-selected`, `system-selected`, `game-start`, `game-end`, incluyendo el título `$3`). |
-| `simulate_recalbox_sync.py` | Simulador Python 3 autónomo sin dependencias que reproduce `cps3` → `cps2` → `cps1` + 10 juegos CPS1 cada `100 ms` sobre un socket MQTT persistente `TCP_NODELAY`. |
+| `simulate_recalbox_sync.py` | Simulador Python 3 autónomo QoS 1 sin dependencias que reproduce `cps3` → `cps2` → `cps1` + 10 juegos CPS1 cada `100 ms`, seguido de las tarjetas Hall of Fame / RetroAchievements de `1941` y celebraciones de Trofeo + Récord. |
 | `install.sh` | Instalador automatizado para macOS/Linux. |
 | `install.ps1` | Instalador automatizado para Windows. |
 

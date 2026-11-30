@@ -1280,17 +1280,26 @@ class CompanionToolsE2ETest(unittest.TestCase):
         self.assertTrue(idx_txt.startswith("ryu_e2e,"), f"Unexpected fighters index.txt: {idx_txt}")
 
     # ------------------------------------------------------------------
-    # 9. Recalbox MQTT Wheel Simulator (`simulate_recalbox_sync.py`)
+    # 9. Recalbox MQTT Wheel, Scoring & Achievement Simulator (`simulate_recalbox_sync.py`)
     # ------------------------------------------------------------------
     def test_09_simulate_recalbox_sync_interactive_100ms_cps_sequence(self) -> None:
         sim_py = os.path.join(self.tools_dir, "recalbox_daemon", "simulate_recalbox_sync.py")
         self.assertTrue(os.path.isfile(sim_py), f"Missing packaged simulator: {sim_py}")
 
-        # 9A. Interactive stdin prompt + `/api/mqtt/broker-target` HTTP discovery + 100 ms pacing
+        # 9A. Interactive stdin prompt + `/api/mqtt/broker-target` HTTP discovery + 100 ms wheel + scoring/achievements
         self.mqtt.clear()
         http_reqs_before = self.http.requests
         r_sim = subprocess.run(
-            [sys.executable, sim_py, "--http-port", str(self.http.port)],
+            [
+                sys.executable,
+                sim_py,
+                "--http-port",
+                str(self.http.port),
+                "--cards-wait-s",
+                "0.04",
+                "--celebration-wait-s",
+                "0.04",
+            ],
             input="127.0.0.1\n",
             capture_output=True,
             text=True,
@@ -1298,13 +1307,14 @@ class CompanionToolsE2ETest(unittest.TestCase):
         )
         self.assertEqual(r_sim.returncode, 0, f"simulate_recalbox_sync.py failed:\n{r_sim.stdout}\n{r_sim.stderr}")
         self.assertIn("IP du broker MQTT ou du panneau ArcadeMatrix : ", r_sim.stdout)
-        self.assertIn("[01/13]", r_sim.stdout)
-        self.assertIn("[13/13]", r_sim.stdout)
+        self.assertIn("[01/18]", r_sim.stdout)
+        self.assertIn("[18/18]", r_sim.stdout)
+        self.assertIn("PUBACK", r_sim.stdout)
         self.assertGreater(self.http.requests, http_reqs_before, "Expected /api/mqtt/broker-target HTTP probe")
         self.assertEqual(self.mqtt.connect_count, 1, "Simulator must use a single persistent MQTT TCP session")
 
         captured = self.mqtt.snapshot_with_times()
-        self.assertEqual(len(captured), 13, f"Expected 13 MQTT PUBLISH messages, got {len(captured)}")
+        self.assertEqual(len(captured), 18, f"Expected 18 MQTT QoS 1 PUBLISH messages, got {len(captured)}")
 
         expected_systems = ["cps3", "cps2", "cps1"]
         for i, exp_sys in enumerate(expected_systems):
@@ -1343,26 +1353,63 @@ class CompanionToolsE2ETest(unittest.TestCase):
                 f"Step {offset + 1} game payload mismatch",
             )
 
-        timestamps = [ts for _t, _p, ts in captured]
-        total_span = timestamps[-1] - timestamps[0]
+        # Post-wheel gameplay, Hall of Fame / RetroAchievements cards & celebrations (steps 14..18)
+        self.assertEqual(captured[13][1]["status"], "playing")
+        self.assertEqual(captured[13][1]["game"], "1941")
+
+        self.assertEqual(captured[14][1]["status"], "sync_meta")
+        self.assertEqual(captured[14][1]["game"], "1941")
+        self.assertEqual(captured[14][1]["hiscores"][0], {"rank": 1, "tag": "RED", "score": "1,250,400"})
+        self.assertEqual(captured[14][1]["ra"]["unlocked"], 18)
+        self.assertEqual(captured[14][1]["ra"]["total"], 32)
+
+        self.assertEqual(
+            captured[15][1],
+            {
+                "status": "celebrate",
+                "kind": "achievement",
+                "system": "cps1",
+                "game": "1941",
+                "title": "Super Ace Clear",
+                "points": 50,
+                "hardcore": True,
+            },
+        )
+        self.assertEqual(captured[16][1], {"status": "stopped"})
+        self.assertEqual(
+            captured[17][1],
+            {
+                "status": "celebrate",
+                "kind": "highscore",
+                "system": "cps1",
+                "game": "1941",
+                "title": "1941: Counter Attack",
+                "rank": 1,
+                "tag": "RED",
+                "score": "1,890,500",
+            },
+        )
+
+        wheel_timestamps = [ts for _t, _p, ts in captured[:13]]
+        total_span = wheel_timestamps[-1] - wheel_timestamps[0]
         self.assertGreaterEqual(
             total_span,
             1.05,
-            f"12 intervals at 100 ms must span >= 1.05 s (~1.20 s nominal), got {total_span:.3f} s",
+            f"12 wheel intervals at 100 ms must span >= 1.05 s (~1.20 s nominal), got {total_span:.3f} s",
         )
-        for idx in range(1, len(timestamps)):
-            dt = timestamps[idx] - timestamps[idx - 1]
+        for idx in range(1, len(wheel_timestamps)):
+            dt = wheel_timestamps[idx] - wheel_timestamps[idx - 1]
             self.assertGreaterEqual(
                 dt,
                 0.035,
                 f"Packet coalescing detected between hop {idx} and {idx + 1} (dt={dt * 1000:.1f} ms)",
             )
 
-        # 9B. Direct `<ip>:<port>` fallback via interactive prompt (bypasses HTTP probe)
+        # 9B. Direct `<ip>:<port>` fallback + `--no-gameplay` wheel-only mode
         self.mqtt.clear()
         http_reqs_before_direct = self.http.requests
         r_direct = subprocess.run(
-            [sys.executable, sim_py, "--delay-ms", "5"],
+            [sys.executable, sim_py, "--delay-ms", "5", "--no-gameplay"],
             input=f"127.0.0.1:{self.mqtt.port}\n",
             capture_output=True,
             text=True,

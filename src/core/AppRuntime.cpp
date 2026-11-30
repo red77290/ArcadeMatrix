@@ -1033,6 +1033,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
                 DisplayRequest req{DisplaySourceId::MQTT, DisplayPriority::MQTT, RequestLifecycle::UNTIL_CANCELLED, true};
                 req.engineHandle = handle;
                 req.allowsOverlay = snapshot.mqtt.allow_overlay;
+                req.isRealtime = true;
                 m_displayArbiter.submitRequest(req);
             }
         } else {
@@ -1058,6 +1059,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
                 DisplayRequest req{DisplaySourceId::GIF, priority, RequestLifecycle::UNTIL_CANCELLED, true};
                 req.engineHandle = handle;
                 req.allowsOverlay = false;
+                req.isRealtime = true;
                 m_displayArbiter.submitRequest(req);
             }
         } else {

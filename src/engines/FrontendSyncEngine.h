@@ -579,6 +579,7 @@ private:
 
     bool hasPendingEvent = false;
     unsigned long pendingEventTime = 0;
+    unsigned long m_pendingBatchStartMs = 0;
     String pendingPayload = "";
 
     bool m_hasPendingNetArt = false;

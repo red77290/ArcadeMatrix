@@ -25,11 +25,13 @@ import socket
 import struct
 import sys
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_TOPIC = "system/playing/recalbox"
 DEFAULT_MQTT_PORT = 1883
 DEFAULT_DELAY_MS = 100
+DEFAULT_CARDS_WAIT_S = 16.0
+DEFAULT_CELEBRATION_WAIT_S = 8.0
 HTTP_DISCOVERY_TIMEOUT_S = 0.4
 
 SYSTEM_STEPS: List[str] = ["cps3", "cps2", "cps1"]
@@ -48,9 +50,9 @@ CPS1_GAME_STEPS: List[Tuple[str, str]] = [
 ]
 
 
-def build_simulation_sequence() -> List[Tuple[str, Dict[str, str]]]:
-    """Return `(human_label, payload_dict)` for all 13 Recalbox navigation steps."""
-    sequence: List[Tuple[str, Dict[str, str]]] = []
+def build_simulation_sequence() -> List[Tuple[str, Dict[str, Any]]]:
+    """Return `(human_label, payload_dict)` for all 13 Recalbox wheel navigation steps."""
+    sequence: List[Tuple[str, Dict[str, Any]]] = []
     for sys_id in SYSTEM_STEPS:
         sequence.append(
             (
@@ -76,6 +78,99 @@ def build_simulation_sequence() -> List[Tuple[str, Dict[str, str]]]:
             )
         )
     return sequence
+
+
+def build_gameplay_sequence(
+    cards_wait_s: float = DEFAULT_CARDS_WAIT_S,
+    celebration_wait_s: float = DEFAULT_CELEBRATION_WAIT_S,
+) -> List[Tuple[str, Dict[str, Any], float, str]]:
+    """Return `(label, payload_dict, pre_delay_s, post_note)` for post-wheel launch, scoring & achievements."""
+    launch_delay = min(0.35, max(0.01, cards_wait_s))
+    meta_delay = min(0.15, max(0.01, cards_wait_s))
+    stop_meta_delay = min(0.15, max(0.01, celebration_wait_s))
+    return [
+        (
+            "launch:cps1/1941 (Playing)",
+            {
+                "status": "playing",
+                "system": "cps1",
+                "game": "1941",
+                "title": "1941: Counter Attack",
+                "rom_path": "/recalbox/share/roms/cps1/1941.zip",
+            },
+            launch_delay,
+            "",
+        ),
+        (
+            "sync_meta:cps1/1941 (Hall of Fame + RetroAchievements)",
+            {
+                "status": "sync_meta",
+                "system": "cps1",
+                "game": "1941",
+                "title": "1941: Counter Attack",
+                "hiscores": [
+                    {"rank": 1, "tag": "RED", "score": "1,250,400"},
+                    {"rank": 2, "tag": "ACE", "score": "980,200"},
+                    {"rank": 3, "tag": "CAP", "score": "745,000"},
+                ],
+                "ra": {
+                    "unlocked": 18,
+                    "total": 32,
+                    "points": 245,
+                    "hardcore": True,
+                    "recent_title": "Counter Attack Ace",
+                },
+            },
+            meta_delay,
+            (
+                f"   -> Affichage DMD des cartes In-Game (Marquee 3.5s -> Hall of Fame -> RetroAchievements, "
+                f"attente {cards_wait_s:.1f}s)..."
+                if cards_wait_s >= 1.0
+                else ""
+            ),
+        ),
+        (
+            "celebrate:achievement (Super Ace Clear - 50 pts HARDCORE)",
+            {
+                "status": "celebrate",
+                "kind": "achievement",
+                "system": "cps1",
+                "game": "1941",
+                "title": "Super Ace Clear",
+                "points": 50,
+                "hardcore": True,
+            },
+            max(0.0, cards_wait_s),
+            (
+                f"   -> Animation DMD Trophée RetroAchievements en cours (attente {celebration_wait_s:.1f}s)..."
+                if celebration_wait_s >= 1.0
+                else ""
+            ),
+        ),
+        (
+            "stopped:cps1/1941 (Retour EmulationStation)",
+            {
+                "status": "stopped",
+            },
+            max(0.0, celebration_wait_s),
+            "",
+        ),
+        (
+            "celebrate:highscore (#1 RED - 1,890,500 NEW RECORD!)",
+            {
+                "status": "celebrate",
+                "kind": "highscore",
+                "system": "cps1",
+                "game": "1941",
+                "title": "1941: Counter Attack",
+                "rank": 1,
+                "tag": "RED",
+                "score": "1,890,500",
+            },
+            stop_meta_delay,
+            "   -> Animation DMD Nouveau Record High-Score lancée sur le panneau !",
+        ),
+    ]
 
 
 def parse_host_and_optional_port(raw_target: str, default_port: int) -> Tuple[str, int, bool]:
@@ -228,11 +323,13 @@ def build_mqtt_connect_packet(
     return b"\x10" + _encode_mqtt_remaining_length(len(body)) + body
 
 
-def build_mqtt_publish_packet(topic: str, payload_json: str) -> bytes:
+def build_mqtt_publish_packet(topic: str, payload_json: str, packet_id: int = 1) -> bytes:
+    """Build an MQTT v3.1.1 QoS 1 PUBLISH packet (`0x32`), matching `arcadematrix_daemon.py`."""
     topic_bytes = _encode_mqtt_utf8(topic)
+    pkt_id_bytes = struct.pack(">H", packet_id & 0xFFFF)
     msg_bytes = payload_json.encode("utf-8")
-    body = topic_bytes + msg_bytes
-    return b"\x30" + _encode_mqtt_remaining_length(len(body)) + body
+    body = topic_bytes + pkt_id_bytes + msg_bytes
+    return b"\x32" + _encode_mqtt_remaining_length(len(body)) + body
 
 
 def _recv_exact(sock: socket.socket, count: int) -> bytes:
@@ -243,6 +340,52 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
             raise ConnectionError("Broker closed TCP connection unexpectedly")
         buf.extend(chunk)
     return bytes(buf)
+
+
+def _recv_mqtt_packet(sock: socket.socket, deadline: float) -> Tuple[int, int, bytes]:
+    rem_time = deadline - time.perf_counter()
+    if rem_time <= 0:
+        raise TimeoutError("Timed out waiting for MQTT packet from broker")
+    sock.settimeout(rem_time)
+    hdr = _recv_exact(sock, 1)[0]
+
+    mult = 1
+    rem_len = 0
+    for _ in range(4):
+        rem_time = deadline - time.perf_counter()
+        if rem_time <= 0:
+            raise TimeoutError("Timed out reading MQTT remaining length")
+        sock.settimeout(rem_time)
+        enc = _recv_exact(sock, 1)[0]
+        rem_len += (enc & 0x7F) * mult
+        if (enc & 0x80) == 0:
+            break
+        mult *= 128
+    else:
+        raise ConnectionError("Malformed MQTT variable-length header")
+
+    body = b""
+    if rem_len > 0:
+        rem_time = deadline - time.perf_counter()
+        if rem_time <= 0:
+            raise TimeoutError("Timed out reading MQTT packet body")
+        sock.settimeout(rem_time)
+        body = _recv_exact(sock, rem_len)
+    return (hdr & 0xF0), (hdr & 0x0F), body
+
+
+def await_mqtt_puback(sock: socket.socket, expected_packet_id: int, timeout_s: float = 3.0) -> None:
+    """Wait for `PUBACK` (`0x40`) matching `expected_packet_id`, mirroring `arcadematrix_daemon.py`."""
+    deadline = time.perf_counter() + timeout_s
+    while True:
+        pkt_type, _flags, body = _recv_mqtt_packet(sock, deadline)
+        if pkt_type == 0xD0:  # Interleaved PINGRESP
+            continue
+        if pkt_type == 0x40 and len(body) == 2:
+            ack_id = struct.unpack(">H", body)[0]
+            if ack_id == (expected_packet_id & 0xFFFF):
+                return
+            raise ConnectionError(f"Unexpected MQTT PUBACK id {ack_id} (expected {expected_packet_id})")
 
 
 def open_mqtt_session(
@@ -274,6 +417,27 @@ def open_mqtt_session(
         raise
 
 
+def _sleep_with_mqtt_keepalive(sock: socket.socket, duration_s: float) -> None:
+    """Sleep `duration_s` while exchanging MQTT `PINGREQ`/`PINGRESP` every 5 s on long dwells."""
+    if duration_s <= 0.0:
+        return
+    end_t = time.perf_counter() + duration_s
+    next_ping_t = time.perf_counter() + 5.0
+    while True:
+        now_t = time.perf_counter()
+        rem = end_t - now_t
+        if rem <= 0.0:
+            break
+        if now_t >= next_ping_t and rem > 0.25:
+            sock.sendall(b"\xc0\x00")
+            pkt_type, _f, _b = _recv_mqtt_packet(sock, time.perf_counter() + 2.5)
+            if pkt_type != 0xD0:
+                raise ConnectionError(f"Expected MQTT PINGRESP (0xD0), got 0x{pkt_type:02X}")
+            next_ping_t = time.perf_counter() + 5.0
+            continue
+        time.sleep(min(rem, 0.02 if rem < 0.2 else 0.1))
+
+
 def run_simulation(
     mqtt_host: str,
     mqtt_port: int,
@@ -282,39 +446,70 @@ def run_simulation(
     loops: int = 1,
     username: str = "",
     password: str = "",
+    include_gameplay: bool = True,
+    cards_wait_s: float = DEFAULT_CARDS_WAIT_S,
+    celebration_wait_s: float = DEFAULT_CELEBRATION_WAIT_S,
 ) -> int:
-    sequence = build_simulation_sequence()
-    total_per_loop = len(sequence)
+    wheel_seq = build_simulation_sequence()
+    gameplay_seq = (
+        build_gameplay_sequence(cards_wait_s=cards_wait_s, celebration_wait_s=celebration_wait_s)
+        if include_gameplay
+        else []
+    )
+    total_per_loop = len(wheel_seq) + len(gameplay_seq)
     total_steps = total_per_loop * max(1, loops)
     delay_s = max(0.0, delay_ms / 1000.0)
 
     sock = open_mqtt_session(mqtt_host, mqtt_port, username=username, password=password)
     try:
         step_counter = 0
-        start_t = time.perf_counter()
+        pkt_id = 0
         for loop_idx in range(max(1, loops)):
-            for idx, (label, payload_dict) in enumerate(sequence, start=1):
+            loop_prefix = f"[Loop {loop_idx + 1}/{loops}] " if loops > 1 else ""
+            for idx, (label, payload_dict) in enumerate(wheel_seq, start=1):
                 if step_counter > 0 and delay_s > 0.0:
-                    target_t = start_t + (step_counter * delay_s)
-                    while True:
-                        rem = target_t - time.perf_counter()
-                        if rem <= 0.0:
-                            break
-                        time.sleep(min(rem, 0.02))
+                    _sleep_with_mqtt_keepalive(sock, delay_s)
 
+                pkt_id = (pkt_id % 65535) + 1
                 payload_str = json.dumps(payload_dict, ensure_ascii=False, separators=(", ", ": "))
-                pkt = build_mqtt_publish_packet(topic, payload_str)
+                pkt = build_mqtt_publish_packet(topic, payload_str, packet_id=pkt_id)
+                t_send = time.perf_counter()
                 sock.sendall(pkt)
+                await_mqtt_puback(sock, pkt_id, timeout_s=3.5)
+                ack_ms = (time.perf_counter() - t_send) * 1000.0
                 step_counter += 1
 
-                loop_prefix = f"[Loop {loop_idx + 1}/{loops}] " if loops > 1 else ""
                 print(
-                    f"{loop_prefix}[{idx:02d}/{total_per_loop:02d}] {topic} -> {label} | {payload_str}",
+                    f"{loop_prefix}[{idx:02d}/{total_per_loop:02d}] {topic} -> {label} "
+                    f"(PUBACK {ack_ms:.1f} ms) | {payload_str}",
                     flush=True,
                 )
 
-        # Brief drain before clean MQTT DISCONNECT so the final marquee remains displayed on screen
-        time.sleep(0.02)
+            for g_offset, (label, payload_dict, pre_delay_s, post_note) in enumerate(
+                gameplay_seq, start=len(wheel_seq) + 1
+            ):
+                if pre_delay_s > 0.0:
+                    _sleep_with_mqtt_keepalive(sock, pre_delay_s)
+
+                pkt_id = (pkt_id % 65535) + 1
+                payload_str = json.dumps(payload_dict, ensure_ascii=False, separators=(", ", ": "))
+                pkt = build_mqtt_publish_packet(topic, payload_str, packet_id=pkt_id)
+                t_send = time.perf_counter()
+                sock.sendall(pkt)
+                await_mqtt_puback(sock, pkt_id, timeout_s=3.5)
+                ack_ms = (time.perf_counter() - t_send) * 1000.0
+                step_counter += 1
+
+                print(
+                    f"{loop_prefix}[{g_offset:02d}/{total_per_loop:02d}] {topic} -> {label} "
+                    f"(PUBACK {ack_ms:.1f} ms) | {payload_str}",
+                    flush=True,
+                )
+                if post_note:
+                    print(post_note, flush=True)
+
+        # Allow the final celebration / marquee to settle on screen before clean MQTT DISCONNECT
+        time.sleep(max(0.08, min(delay_s, 0.15)))
         sock.sendall(b"\xe0\x00")
     finally:
         try:
@@ -330,14 +525,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     cli_port_explicit = any(a == "--port" or a.startswith("--port=") for a in raw_argv)
 
     parser = argparse.ArgumentParser(
-        description="Simulate a 100 ms Recalbox EmulationStation MQTT wheel run (cps3 -> cps2 -> cps1 -> 10 CPS1 games)."
+        description=(
+            "Simulate a Recalbox EmulationStation MQTT wheel run "
+            "(cps3 -> cps2 -> cps1 -> 10 CPS1 games -> Hall of Fame / RetroAchievements / Celebrations)."
+        )
     )
     parser.add_argument("--broker", default="", help="MQTT broker or ArcadeMatrix panel IP (prompted if omitted)")
     parser.add_argument("--port", type=int, default=DEFAULT_MQTT_PORT, help="Fallback MQTT TCP port (default: 1883)")
     parser.add_argument("--http-port", type=int, default=0, help="Optional explicit HTTP port for /api/mqtt/broker-target")
     parser.add_argument("--topic", default=DEFAULT_TOPIC, help=f"MQTT topic (default: {DEFAULT_TOPIC})")
-    parser.add_argument("--delay-ms", type=float, default=float(DEFAULT_DELAY_MS), help="Delay between hops in ms (default: 100)")
-    parser.add_argument("--loops", type=int, default=1, help="Number of full 13-step passes to run (default: 1)")
+    parser.add_argument("--delay-ms", type=float, default=float(DEFAULT_DELAY_MS), help="Delay between wheel hops in ms (default: 100)")
+    parser.add_argument("--loops", type=int, default=1, help="Number of full simulation passes to run (default: 1)")
+    parser.add_argument("--no-gameplay", action="store_true", help="Run only the 13-step wheel navigation without scoring/achievements")
+    parser.add_argument("--cards-wait-s", type=float, default=DEFAULT_CARDS_WAIT_S, help=f"Dwell time in s for Hall of Fame + RetroAchievements cards (default: {DEFAULT_CARDS_WAIT_S})")
+    parser.add_argument("--celebration-wait-s", type=float, default=DEFAULT_CELEBRATION_WAIT_S, help=f"Dwell time in s for Achievement celebration before High-Score record (default: {DEFAULT_CELEBRATION_WAIT_S})")
     parser.add_argument("--user", default="", help="Optional MQTT username")
     parser.add_argument("--password", default="", help="Optional MQTT password")
     args = parser.parse_args(raw_argv)
@@ -366,8 +567,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     print(
-        f"Connexion MQTT persistante (TCP_NODELAY=1) vers {mqtt_host}:{mqtt_port} "
-        f"(résolution : {source}, intervalle : {args.delay_ms:.0f} ms)...",
+        f"Connexion MQTT QoS 1 persistante (TCP_NODELAY=1) vers {mqtt_host}:{mqtt_port} "
+        f"(résolution : {source}, intervalle roue : {args.delay_ms:.0f} ms)...",
         flush=True,
     )
 
@@ -380,12 +581,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             loops=max(1, args.loops),
             username=args.user,
             password=args.password,
+            include_gameplay=not args.no_gameplay,
+            cards_wait_s=max(0.0, args.cards_wait_s),
+            celebration_wait_s=max(0.0, args.celebration_wait_s),
         )
     except Exception as exc:
         print(f"Erreur MQTT ({mqtt_host}:{mqtt_port}) : {exc}", file=sys.stderr)
         return 1
 
-    print(f"Simulation terminée ({sent} événements publiés, dernier marquee maintenu à l'écran).", flush=True)
+    print(f"Simulation terminée ({sent} événements publiés avec succès).", flush=True)
     return 0
 
 

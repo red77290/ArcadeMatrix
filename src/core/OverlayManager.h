@@ -28,9 +28,13 @@ public:
     }
 
     void onDisplayGeometryChanged(const DisplayGeometry& geometry) override {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterOverlay) {
             _fighterOverlay->onDisplayGeometryChanged(geometry);
         }
+#else
+        (void)geometry;
+#endif
     }
 
     /**
@@ -38,6 +42,10 @@ public:
      * @param overlays Requested overlay switches from the current rotation slot (or empty when preempted).
      */
     void configure(const OverlayConfig& overlays) {
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+        (void)overlays;
+        _fighterActive = false;
+#else
         if (!_config) {
             _fighterActive = false;
             return;
@@ -73,39 +81,57 @@ public:
                 Core0LifecycleDispatcher::instance().retire(std::move(_fighterOverlay));
             }
         }
+#endif
     }
 
     void update() {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay && _context) {
             _fighterOverlay->update(_context);
         }
+#endif
     }
 
     void render() {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay && _context) {
             _fighterOverlay->render(_context);
         }
+#endif
     }
 
     void deactivate() {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay) {
             _fighterOverlay->deactivate();
             _fighterActive = false;
         }
+#else
+        _fighterActive = false;
+#endif
     }
 
     void onConfigChanged() {
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterOverlay) {
             _fighterOverlay->onConfigChanged(nullptr);
         }
+#endif
     }
 
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     bool isActive() const { return _fighterActive && _fighterOverlay && _fighterOverlay->isActive(); }
     bool hasInstantiatedFighter() const { return _fighterOverlay != nullptr; }
+#else
+    bool isActive() const { return false; }
+    bool hasInstantiatedFighter() const { return false; }
+#endif
 
 private:
     EngineContext* _context = nullptr;
     ConfigLoader* _config = nullptr;
+#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     std::unique_ptr<FighterEngine> _fighterOverlay;
+#endif
     bool _fighterActive = false;
 };
