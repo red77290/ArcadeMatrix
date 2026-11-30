@@ -4,7 +4,7 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.3.6] - 2026-11-30
+## [Unreleased]
 
 ### Fixed
 - **1-Click Online "Download & Install" Auto-OTA Fixed on `esp32dev` & WebUI**:

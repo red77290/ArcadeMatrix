@@ -1,54 +1,7 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.6",
+  "latest_version": "v4.3.5",
   "posts": [
-    {
-      "version": "v4.3.6",
-      "date": "2026-11-30",
-      "channel": "stable",
-      "tags": ["FIX", "PERF"],
-      "media": "changelog/media/agenda-sync-preview.svg",
-      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.6",
-      "title": {
-        "en": "1-Click Online 'Download & Install' Auto-OTA Fixed on esp32dev & WebUI",
-        "fr": "Correction du 'Télécharger & Installer' OTA en 1 Clic sur esp32dev & WebUI",
-        "es": "Corrección de 'Descargar e Instalar' OTA en 1 Clic en esp32dev y WebUI"
-      },
-      "summary": {
-        "en": "Fixes the two issues that prevented 1-Click Online 'Download & Install' from completing while manual .bin upload worked: eliminates the premature 8 s waitForReconnect race in the WebUI during ~20–30 s GitHub firmware downloads (plus adds automatic 1-click browser-relay fallback), and resolves cross-origin GitHub -> Azure HTTPS redirects in isolated scopes after pausing PicoMQTT & FighterEngine on esp32dev.",
-        "fr": "Corrige les deux causes qui empêchaient le bouton 'Télécharger & Installer' en ligne d'aboutir alors que le téléversement manuel .bin fonctionnait : supprime la course de 8 s dans waitForReconnect pendant le téléchargement GitHub (~20–30 s, avec relais navigateur automatique en secours) et résout la double connexion TLS GitHub -> Azure dans des portées isolées après mise en pause de PicoMQTT et FighterEngine sur esp32dev.",
-        "es": "Corrige las dos causas que impedían completar 'Descargar e Instalar' en línea mientras la subida manual .bin funcionaba: elimina la carrera prematura de 8 s en waitForReconnect durante la descarga de GitHub (~20–30 s, con relevo automático por navegador) y resuelve las redirecciones HTTPS GitHub -> Azure sin fragmentación TLS tras pausar PicoMQTT y FighterEngine en esp32dev."
-      },
-      "before_after": {
-        "before": {
-          "en": "Clicking 'Download & Install' started waitForReconnect immediately at t=0 s (returning the old version after 8 s while download was still in progress) and triggered back-to-back cross-origin TLS handshakes alongside PicoMQTT on esp32dev.",
-          "fr": "Cliquer sur 'Télécharger & Installer' lançait waitForReconnect dès t=0 s (affichant l'ancienne version au bout de 8 s en plein téléchargement) et enchaînait deux handshakes TLS inter-domaines avec PicoMQTT actif sur esp32dev.",
-          "es": "Pulsar 'Descargar e Instalar' iniciaba waitForReconnect en t=0 s (mostrando la versión anterior tras 8 s en plena descarga) y encadenaba dos handshakes TLS entre dominios con PicoMQTT activo en esp32dev."
-        },
-        "after": {
-          "en": "Sequential download/flash progress tracking -> clean reboot wait, isolated per-hop TLS coalescing (+37 KB internal SRAM reclaimed during OTA on esp32dev), 0xE9 magic verification, and automatic 1-click browser-relay fallback.",
-          "fr": "Suivi séquentiel téléchargement/flash -> attente propre du reboot, coalescence TLS par saut (+37 Ko de SRAM interne libérés pendant l'OTA sur esp32dev), vérification 0xE9 et relais navigateur 1 clic automatique en secours.",
-          "es": "Seguimiento secuencial de descarga/flasheo -> espera limpia de reinicio, coalescencia TLS por salto (+37 KB de SRAM interna liberados durante OTA en esp32dev), validación 0xE9 y relevo automático por navegador."
-        }
-      },
-      "highlights": {
-        "en": [
-          "FIX (WebUI) — Wait for `/api/ota/check` download & Flash verification before calling `waitForReconnect()`, with automatic 1-click CORS browser-relay fallback via `/api/update` if direct ESP32 HTTPS is unavailable.",
-          "FIX (`esp32dev`) — Scoped per-hop HTTPS redirect resolution (`github.com` -> `release-assets.githubusercontent.com`) + temporary pause of embedded `PicoMQTT` broker & `FighterEngine` (`+37 KB` SRAM) + `libHTTPUpdate` removal for extra Dual-OTA Flash margin.",
-          "REMINDER — Don't forget to extract `fighters_32_esp32.zip` (`/fighters_32/`) to your MicroSD root on `esp32dev` & 32px panels (`fighters_64_esp32.zip` -> `/fighters_64/` on ESP32-S3 64px+ HD)."
-        ],
-        "fr": [
-          "FIX (WebUI) — Attente de la fin du téléchargement/flash (`/api/ota/check`) avant `waitForReconnect()`, avec relais automatique 1 clic via le navigateur (`/api/update`) si l'ESP32 n'a pas d'accès HTTPS direct.",
-          "FIX (`esp32dev`) — Résolution HTTPS par saut isolé (`github.com` -> `release-assets.githubusercontent.com`) + mise en pause de `PicoMQTT` et `FighterEngine` (`+37 Ko` SRAM) + suppression de `libHTTPUpdate` gagnant encore de la marge Flash Dual-OTA.",
-          "RAPPEL — N'oubliez pas de décompresser `fighters_32_esp32.zip` (`/fighters_32/`) à la racine de la MicroSD sur `esp32dev` & dalles 32px (`fighters_64_esp32.zip` -> `/fighters_64/` sur ESP32-S3 64px+ HD)."
-        ],
-        "es": [
-          "FIX (WebUI) — Espera al fin de descarga/flasheo (`/api/ota/check`) antes de `waitForReconnect()`, con relevo automático en 1 clic por navegador (`/api/update`) si el ESP32 no tiene salida HTTPS directa.",
-          "FIX (`esp32dev`) — Resolución HTTPS por salto aislado (`github.com` -> `release-assets.githubusercontent.com`) + pausa temporal de `PicoMQTT` y `FighterEngine` (`+37 KB` SRAM) + eliminación de `libHTTPUpdate`.",
-          "RECORDATORIO — No olvides descomprimir `fighters_32_esp32.zip` (`/fighters_32/`) en la raíz de la MicroSD en `esp32dev` y paneles de 32px (`fighters_64_esp32.zip` -> `/fighters_64/` en ESP32-S3 64px+ HD)."
-        ]
-      }
-    },
     {
       "version": "v4.3.5",
       "date": "2026-11-30",
