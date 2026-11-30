@@ -13,7 +13,8 @@
 #include <nvs.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
-#include <HTTPUpdate.h>
+#include <HTTPClient.h>
+#include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <ESPmDNS.h>
 #include "../core/MatrixEngine.h"
@@ -3348,15 +3349,42 @@ void WebServerAPI::setupRoutes() {
     static std::atomic<bool> s_otaRunning{false};
     static std::atomic<int> s_otaProgressPercent{0};
     static std::atomic<bool> s_otaUploadSuccess{false};
+    static char s_otaLastError[128] = "";
+    static std::atomic<uint32_t> s_otaErrorSeq{0};
 
-    // On constrained non-PSRAM esp32dev (~320 KB internal SRAM), streaming a ~1.8 MB OTA image
-    // over AsyncTCP or HTTPS requires uncontested internal DRAM for LwIP/mbedTLS buffers.
-    // Requesting a WEBUI_SYNC window + bulk-transfer lease immediately pauses FrontendSync/Showcase
-    // sockets and instructs Core 1 (via the lock-free DisplayArbiter SPSC queue) to call
-    // rotationManager->evictAllActiveEnginesForMemory() and downshift HUB75 DMA depth to 2-bit.
+    static auto setOtaLastError = [](const char* msg) {
+        uint32_t seq = s_otaErrorSeq.load(std::memory_order_relaxed);
+        s_otaErrorSeq.store(seq + 1U, std::memory_order_release);
+        if (msg && msg[0] != '\0') {
+            strncpy(s_otaLastError, msg, sizeof(s_otaLastError) - 1);
+            s_otaLastError[sizeof(s_otaLastError) - 1] = '\0';
+        } else {
+            s_otaLastError[0] = '\0';
+        }
+        s_otaErrorSeq.store(seq + 2U, std::memory_order_release);
+    };
+    static auto readOtaLastError = [](char* out, size_t outCap) {
+        if (!out || outCap == 0) return;
+        out[0] = '\0';
+        for (int i = 0; i < 4; ++i) {
+            uint32_t s1 = s_otaErrorSeq.load(std::memory_order_acquire);
+            if ((s1 & 1U) != 0U) continue;
+            strncpy(out, s_otaLastError, outCap - 1);
+            out[outCap - 1] = '\0';
+            uint32_t s2 = s_otaErrorSeq.load(std::memory_order_acquire);
+            if (s1 == s2) return;
+        }
+    };
+
+    // On constrained non-PSRAM esp32dev (~320 KB internal SRAM), streaming a ~2 MB OTA image
+    // over AsyncTCP or cross-origin HTTPS (github.com -> release-assets.githubusercontent.com)
+    // requires uncontested contiguous internal DRAM for LwIP/mbedTLS buffers.
+    // Engaging OtaUpdateActive + WEBUI_SYNC + BulkTransfer pauses embedded PicoMQTT/FrontendSync,
+    // retires FighterEngine onto Core 0, evicts active rotation engines, and downshifts HUB75 DMA.
     static auto enterOtaMemoryMode = [](uint32_t durationMs) {
         extern GifEngine* gifEngine;
         extern RotationManager* rotationManager;
+        NetworkBudget::setOtaUpdateActive(true);
         if (gifEngine) gifEngine->stop();
         if (rotationManager) rotationManager->setSuspended(true);
 #if defined(ESP32)
@@ -3368,6 +3396,7 @@ void WebServerAPI::setupRoutes() {
     };
     static auto leaveOtaMemoryMode = []() {
         extern RotationManager* rotationManager;
+        NetworkBudget::setOtaUpdateActive(false);
 #if defined(ESP32)
         if (!hardwareHAL.capabilities().hasPsram) {
             NetworkBudget::clearBulkTransfer();
@@ -3391,6 +3420,12 @@ void WebServerAPI::setupRoutes() {
         doc["supported"] = true;
         doc["in_progress"] = s_otaRunning.load(std::memory_order_relaxed);
         doc["progress"] = s_otaProgressPercent.load(std::memory_order_relaxed);
+        char lastErr[128];
+        readOtaLastError(lastErr, sizeof(lastErr));
+        if (lastErr[0] != '\0') {
+            doc["error"] = lastErr;
+            doc["message"] = lastErr;
+        }
         String res;
         serializeJson(doc, res);
         request->send(200, "application/json", res);
@@ -3409,9 +3444,15 @@ void WebServerAPI::setupRoutes() {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing download_url\"}");
             return;
         }
-        String downloadUrl = body["download_url"].as<String>();
-        if (!downloadUrl.startsWith("http://") && !downloadUrl.startsWith("https://")) {
+        const char* rawUrl = body["download_url"].as<const char*>();
+        if (!rawUrl || (strncmp(rawUrl, "http://", 7) != 0 && strncmp(rawUrl, "https://", 8) != 0)) {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid download URL scheme\"}");
+            return;
+        }
+        const size_t rawUrlLen = strlen(rawUrl);
+        static char s_otaWorkUrl[1408];
+        if (rawUrlLen == 0 || rawUrlLen >= sizeof(s_otaWorkUrl)) {
+            request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Download URL out of bounds\"}");
             return;
         }
 
@@ -3420,35 +3461,54 @@ void WebServerAPI::setupRoutes() {
             return;
         }
 
-        enterOtaMemoryMode(180000U);
+        memcpy(s_otaWorkUrl, rawUrl, rawUrlLen + 1);
+        setOtaLastError("");
         s_otaProgressPercent.store(0, std::memory_order_relaxed);
-        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"OTA download initiated\"}");
+        enterOtaMemoryMode(180000U);
 
         struct AutoOtaParams {
-            String url;
             void (*onAbort)();
+            void (*onSetError)(const char*);
         };
-        AutoOtaParams* params = new AutoOtaParams{ downloadUrl, +[]() {
-            extern RotationManager* rotationManager;
+        AutoOtaParams* params = new (std::nothrow) AutoOtaParams{
+            +[]() {
+                extern RotationManager* rotationManager;
+                NetworkBudget::setOtaUpdateActive(false);
 #if defined(ESP32)
-            if (!hardwareHAL.capabilities().hasPsram) {
-                NetworkBudget::clearBulkTransfer();
-                WebUiSyncEngine::resetState();
-            }
+                if (!hardwareHAL.capabilities().hasPsram) {
+                    NetworkBudget::clearBulkTransfer();
+                    WebUiSyncEngine::resetState();
+                }
 #endif
-            if (rotationManager) rotationManager->setSuspended(false);
-        }};
+                if (rotationManager) rotationManager->setSuspended(false);
+            },
+            +[](const char* msg) {
+                setOtaLastError(msg);
+            }
+        };
+        if (!params) {
+            leaveOtaMemoryMode();
+            s_otaRunning.store(false, std::memory_order_relaxed);
+            request->send(500, "application/json", "{\"status\":\"error\",\"message\":\"Out of memory starting OTA worker\"}");
+            return;
+        }
 
-        xTaskCreatePinnedToCore([](void *param) {
+        const uint32_t workerStack = hardwareHAL.capabilities().hasPsram ? 16384U : 10240U;
+        BaseType_t spawned = xTaskCreatePinnedToCore([](void *param) {
             AutoOtaParams* p = static_cast<AutoOtaParams*>(param);
-            String url = p->url;
             void (*onAbort)() = p->onAbort;
+            void (*onSetError)(const char*) = p->onSetError;
             delete p;
+
+            static uint8_t s_otaChunkBuf[2048];
+            char errMsg[128] = "";
 
             const esp_partition_t* targetPart = esp_ota_get_next_update_partition(NULL);
             LOGI("OTA", "Auto-OTA starting download from %s -> target partition %s (0x%08X)",
-                 url.c_str(), targetPart ? targetPart->label : "unknown", targetPart ? (unsigned)targetPart->address : 0);
-            vTaskDelay(pdMS_TO_TICKS(600)); // allow HTTP 200 response to flush and Core 1 engine eviction to complete
+                 s_otaWorkUrl, targetPart ? targetPart->label : "none", targetPart ? (unsigned)targetPart->address : 0);
+
+            // Allow HTTP 200 response to flush and Core 1 to evict engines, retire FighterEngine, and stop PicoMQTT
+            vTaskDelay(pdMS_TO_TICKS(750));
 
             extern MatrixEngine matrixEngine;
             if (matrixEngine.getDisplay()) {
@@ -3456,38 +3516,210 @@ void WebServerAPI::setupRoutes() {
                 matrixEngine.present();
             }
 
-            WiFiClientSecure secureClient;
-            secureClient.setInsecure();
-            secureClient.setTimeout(30000); // 30 seconds timeout (unit is milliseconds in Arduino Stream)
-
-            httpUpdate.setLedPin(-1);
-            httpUpdate.rebootOnUpdate(false);
-            httpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-            httpUpdate.onProgress([](int cur, int total) {
-                if (total > 0) {
-                    int pct = (cur * 100) / total;
-                    s_otaProgressPercent.store(pct, std::memory_order_relaxed);
-                    static int lastLoggedPct = -1;
-                    if (pct / 10 != lastLoggedPct / 10) {
-                        lastLoggedPct = pct;
-#if defined(ESP32)
-                        if (!hardwareHAL.capabilities().hasPsram) {
-                            app.requestWebUiSyncWindow(60000U);
-                            NetworkBudget::markBulkTransferActive(60000U);
-                        }
-#endif
-                        LOGI("OTA", "Auto-OTA progress: %d%% (%d/%d bytes)", pct, cur, total);
+            bool otaSucceeded = false;
+            if (!targetPart) {
+                snprintf(errMsg, sizeof(errMsg), "No OTA partition available");
+            } else {
+                // Scoped per-hop redirect follower: destroys HTTPClient + WiFiClientSecure (~42 KB mbedTLS DRAM)
+                // completely between github.com (302) and release-assets.githubusercontent.com (200) so internal
+                // SRAM coalesces back into a single contiguous block before the second TLS handshake.
+                for (int hop = 0; hop < 4 && errMsg[0] == '\0' && !otaSucceeded; ++hop) {
+                    const bool isHttps = (strncmp(s_otaWorkUrl, "https://", 8) == 0);
+                    const bool isHttp = !isHttps && (strncmp(s_otaWorkUrl, "http://", 7) == 0);
+                    if (!isHttps && !isHttp) {
+                        snprintf(errMsg, sizeof(errMsg), "Unsupported URL scheme on hop %d", hop);
+                        break;
                     }
-                }
-            });
 
-            t_httpUpdate_return ret = httpUpdate.update(secureClient, url);
-            if (ret == HTTP_UPDATE_OK) {
+                    bool redirected = false;
+                    {
+                        std::unique_ptr<WiFiClientSecure> tlsClient;
+                        WiFiClient plainClient;
+                        HTTPClient http;
+                        http.setTimeout(30000);
+                        http.setReuse(false);
+                        http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+                        http.setUserAgent("ArcadeMatrix-OTA");
+
+                        bool begun = false;
+                        if (isHttps) {
+                            tlsClient.reset(new (std::nothrow) WiFiClientSecure());
+                            if (!tlsClient) {
+                                snprintf(errMsg, sizeof(errMsg), "TLS alloc failed (free=%u)", (unsigned)NetworkBudget::freeInternal());
+                                break;
+                            }
+                            tlsClient->setInsecure();
+                            tlsClient->setTimeout(30000);
+                            tlsClient->setHandshakeTimeout(15);
+                            begun = http.begin(*tlsClient, s_otaWorkUrl);
+                        } else {
+                            plainClient.setTimeout(30000);
+                            begun = http.begin(plainClient, s_otaWorkUrl);
+                        }
+
+                        if (!begun) {
+                            snprintf(errMsg, sizeof(errMsg), "HTTP begin failed on hop %d", hop);
+                            break;
+                        }
+
+                        SemaphoreHandle_t tlsMtx = isHttps ? NetworkBudget::getTlsHandshakeMutex() : nullptr;
+                        const bool tookTlsMtx = (tlsMtx != nullptr) && (xSemaphoreTake(tlsMtx, pdMS_TO_TICKS(10000)) == pdTRUE);
+                        const int httpCode = http.GET();
+                        if (tookTlsMtx) {
+                            xSemaphoreGive(tlsMtx);
+                        }
+
+                        if (httpCode == HTTP_CODE_MOVED_PERMANENTLY || httpCode == HTTP_CODE_FOUND ||
+                            httpCode == HTTP_CODE_SEE_OTHER || httpCode == HTTP_CODE_TEMPORARY_REDIRECT ||
+                            httpCode == HTTP_CODE_PERMANENT_REDIRECT) {
+                            String loc = http.getLocation();
+                            const size_t locLen = loc.length();
+                            if (locLen == 0 || locLen >= sizeof(s_otaWorkUrl)) {
+                                snprintf(errMsg, sizeof(errMsg), "Invalid redirect Location (len=%u)", (unsigned)locLen);
+                                http.end();
+                                if (tlsClient) tlsClient->stop();
+                                break;
+                            }
+                            memcpy(s_otaWorkUrl, loc.c_str(), locLen + 1);
+                            loc = String();
+                            http.end();
+                            if (tlsClient) tlsClient->stop();
+                            tlsClient.reset();
+                            redirected = true;
+                        } else if (httpCode != HTTP_CODE_OK) {
+                            snprintf(errMsg, sizeof(errMsg), "HTTP error %d (free=%u, largest=%u)",
+                                     httpCode, (unsigned)NetworkBudget::freeInternal(), (unsigned)NetworkBudget::largestInternalBlock());
+                            http.end();
+                            if (tlsClient) tlsClient->stop();
+                            break;
+                        } else {
+                            const int contentLen = http.getSize();
+                            if (contentLen > 0 && (size_t)contentLen > targetPart->size) {
+                                snprintf(errMsg, sizeof(errMsg), "Image (%d B) exceeds OTA slot (%u B)",
+                                         contentLen, (unsigned)targetPart->size);
+                            } else if (contentLen > 0 && contentLen < 262144) {
+                                snprintf(errMsg, sizeof(errMsg), "Image too small (%d B)", contentLen);
+                            } else {
+                                WiFiClient* stream = http.getStreamPtr();
+                                if (!stream) {
+                                    snprintf(errMsg, sizeof(errMsg), "Null HTTP payload stream");
+                                } else {
+                                    size_t bytesWritten = 0;
+                                    bool updateBegun = false;
+                                    int lastLoggedDecile = -1;
+                                    uint32_t lastDataMs = millis();
+
+                                    while (contentLen > 0 ? (bytesWritten < (size_t)contentLen)
+                                                          : (http.connected() || stream->available() > 0)) {
+                                        const int avail = stream->available();
+                                        if (avail <= 0) {
+                                            if (!http.connected() && stream->available() <= 0) {
+                                                break;
+                                            }
+                                            if (millis() - lastDataMs > 25000U) {
+                                                snprintf(errMsg, sizeof(errMsg), "Download timeout at %u/%d B",
+                                                         (unsigned)bytesWritten, contentLen);
+                                                break;
+                                            }
+                                            vTaskDelay(pdMS_TO_TICKS(5));
+                                            continue;
+                                        }
+                                        size_t toRead = (size_t)avail > sizeof(s_otaChunkBuf)
+                                                            ? sizeof(s_otaChunkBuf)
+                                                            : (size_t)avail;
+                                        if (contentLen > 0 && bytesWritten + toRead > (size_t)contentLen) {
+                                            toRead = (size_t)contentLen - bytesWritten;
+                                        }
+                                        const int got = stream->readBytes(s_otaChunkBuf, toRead);
+                                        if (got <= 0) {
+                                            vTaskDelay(pdMS_TO_TICKS(2));
+                                            continue;
+                                        }
+                                        lastDataMs = millis();
+
+                                        if (!updateBegun) {
+                                            if (s_otaChunkBuf[0] != 0xE9) {
+                                                snprintf(errMsg, sizeof(errMsg), "Invalid ESP32 image magic (0x%02X)",
+                                                         (unsigned)s_otaChunkBuf[0]);
+                                                break;
+                                            }
+                                            const size_t beginSize = (contentLen > 0) ? (size_t)contentLen : UPDATE_SIZE_UNKNOWN;
+                                            if (!Update.begin(beginSize, U_FLASH)) {
+                                                snprintf(errMsg, sizeof(errMsg), "Update.begin failed (%u)",
+                                                         (unsigned)Update.getError());
+                                                break;
+                                            }
+                                            updateBegun = true;
+                                        }
+
+                                        if (Update.write(s_otaChunkBuf, (size_t)got) != (size_t)got) {
+                                            snprintf(errMsg, sizeof(errMsg), "Flash write failed at %u B (%u)",
+                                                     (unsigned)bytesWritten, (unsigned)Update.getError());
+                                            break;
+                                        }
+                                        bytesWritten += (size_t)got;
+
+                                        if (contentLen > 0) {
+                                            int pct = (int)((bytesWritten * 100ULL) / (uint64_t)contentLen);
+                                            if (pct > 99) pct = 99;
+                                            s_otaProgressPercent.store(pct, std::memory_order_relaxed);
+                                            if (pct / 10 != lastLoggedDecile) {
+                                                lastLoggedDecile = pct / 10;
+#if defined(ESP32)
+                                                if (!hardwareHAL.capabilities().hasPsram) {
+                                                    app.requestWebUiSyncWindow(60000U);
+                                                    NetworkBudget::markBulkTransferActive(60000U);
+                                                }
+#endif
+                                                LOGI("OTA", "Auto-OTA progress: %d%% (%u/%d bytes, free=%u)",
+                                                     pct, (unsigned)bytesWritten, contentLen,
+                                                     (unsigned)NetworkBudget::freeInternal());
+                                            }
+                                        }
+                                    }
+
+                                    if (errMsg[0] == '\0') {
+                                        if (!updateBegun) {
+                                            snprintf(errMsg, sizeof(errMsg), "Empty firmware response");
+                                        } else if (contentLen > 0 && bytesWritten != (size_t)contentLen) {
+                                            snprintf(errMsg, sizeof(errMsg), "Incomplete download (%u/%d B)",
+                                                     (unsigned)bytesWritten, contentLen);
+                                        } else if (!Update.end(true)) {
+                                            snprintf(errMsg, sizeof(errMsg), "Image verification failed (%u)",
+                                                     (unsigned)Update.getError());
+                                        } else {
+                                            otaSucceeded = true;
+                                        }
+                                    }
+                                    if (!otaSucceeded && updateBegun) {
+                                        Update.abort();
+                                    }
+                                }
+                            }
+                        }
+                        http.end();
+                        if (tlsClient) tlsClient->stop();
+                    } // <- Hop scope exits: 100% of hop TLS & HTTP buffers freed and coalesced here
+
+                    if (redirected) {
+                        LOGI("OTA", "Auto-OTA following redirect hop %d (free=%u, largest=%u)",
+                             hop + 1, (unsigned)NetworkBudget::freeInternal(), (unsigned)NetworkBudget::largestInternalBlock());
+                        vTaskDelay(pdMS_TO_TICKS(30));
+                        continue;
+                    }
+                    break;
+                }
+                if (!otaSucceeded && errMsg[0] == '\0') {
+                    snprintf(errMsg, sizeof(errMsg), "Too many HTTP redirects");
+                }
+            }
+
+            if (otaSucceeded) {
                 const esp_partition_t* bootPart = esp_ota_get_boot_partition();
                 LOGI("OTA", "Auto-OTA succeeded! Next boot partition: %s (0x%08X). Rebooting...",
                      bootPart ? bootPart->label : "unknown", bootPart ? (unsigned)bootPart->address : 0);
                 s_otaProgressPercent.store(100, std::memory_order_relaxed);
-                vTaskDelay(pdMS_TO_TICKS(250));
+                vTaskDelay(pdMS_TO_TICKS(350));
                 if (matrixEngine.getDisplay()) {
                     matrixEngine.getDisplay()->fillScreen(0);
                     matrixEngine.present();
@@ -3496,14 +3728,26 @@ void WebServerAPI::setupRoutes() {
                 vTaskDelay(pdMS_TO_TICKS(100));
                 esp_restart();
             } else {
-                LOGE("OTA", "Auto-OTA failed: (%d) %s", httpUpdate.getLastError(), httpUpdate.getLastErrorString().c_str());
+                LOGE("OTA", "Auto-OTA failed: %s", errMsg[0] ? errMsg : "unknown error");
+                if (onSetError) onSetError(errMsg[0] ? errMsg : "Auto-OTA failed");
                 if (onAbort) onAbort();
                 s_otaRunning.store(false, std::memory_order_relaxed);
                 s_otaProgressPercent.store(0, std::memory_order_relaxed);
             }
 
             vTaskDelete(NULL);
-        }, "ota_auto_worker", 16384, params, 1, NULL, 0);
+        }, "ota_auto_worker", workerStack, params, 1, NULL, 0);
+
+        if (spawned != pdPASS) {
+            delete params;
+            leaveOtaMemoryMode();
+            s_otaRunning.store(false, std::memory_order_relaxed);
+            setOtaLastError("Failed to spawn OTA worker task");
+            request->send(500, "application/json", "{\"status\":\"error\",\"message\":\"Failed to spawn OTA worker task\"}");
+            return;
+        }
+
+        request->send(200, "application/json", "{\"status\":\"ok\",\"message\":\"OTA download initiated\"}");
     });
     server.addHandler(autoOtaHandler);
 

@@ -869,6 +869,10 @@ void FighterEngine::loaderTaskFunc(void* param) {
         if (self->m_taskShouldExit) break;
 
         if (!self->m_hasPsram) {
+            if (NetworkBudget::isOtaUpdateActive()) {
+                self->releaseStreamResourcesOnCore0();
+                break;
+            }
             const uint32_t ep = self->m_fightEpoch.load(std::memory_order_acquire);
             if ((ep & 1U) != 0U) {
                 self->composeStreamFrameOnCore0(lastComposedSeq, lastComposedEpoch);

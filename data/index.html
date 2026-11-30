@@ -2794,7 +2794,7 @@ const API = {
         if (res.ok) {
           const data = await res.json();
           // If we expected a new version, make sure it didn't just return the old un-restarted daemon
-          if (expectedVersion && data.version === expectedVersion && !wentOffline && (Date.now() - start < 8000)) {
+          if (expectedVersion && data.version === expectedVersion && !wentOffline && (Date.now() - start < 15000)) {
             await new Promise(r => setTimeout(r, intervalMs));
             continue;
           }
@@ -10217,6 +10217,7 @@ function initOta() {
 
         if (updateAvailable && matchingAsset) {
           latestDownloadUrl = matchingAsset.browser_download_url;
+          onlineCard._matchingAsset = matchingAsset;
           onlineBadge.className = 'badge badge-accent';
           onlineBadge.textContent = 'New Update Available';
           btnAutoInstall.style.display = 'inline-block';
@@ -10224,6 +10225,7 @@ function initOta() {
           window.showToast(`🎉 New update v${latestVer} available!`, 'success');
         } else if (!matchingAsset) {
           latestDownloadUrl = null;
+          onlineCard._matchingAsset = null;
           onlineBadge.className = 'badge';
           onlineBadge.textContent = updateAvailable ? 'No Binary for Arch' : 'Up to Date';
           btnAutoInstall.style.display = 'none';
@@ -10234,6 +10236,7 @@ function initOta() {
           }
         } else {
           latestDownloadUrl = null;
+          onlineCard._matchingAsset = null;
           onlineBadge.className = 'badge';
           onlineBadge.textContent = 'Up to Date';
           btnAutoInstall.style.display = 'none';
@@ -10266,37 +10269,90 @@ function initOta() {
         const oldVersionData = await API.getVersion().catch(() => null);
         const oldVer = oldVersionData?.version || '';
 
-        const resp = await API.post('/api/ota/auto-update', { download_url: latestDownloadUrl });
-        if (resp.status === 'error') {
-          throw new Error(resp.message || 'Auto-update failed');
+        let autoOtaError = '';
+        let readyForRebootWait = false;
+
+        try {
+          const resp = await API.post('/api/ota/auto-update', { download_url: latestDownloadUrl });
+          if (resp.status === 'error') {
+            autoOtaError = resp.message || 'Auto-update failed to start';
+          }
+        } catch (startErr) {
+          autoOtaError = startErr?.message || 'Failed to start auto-update';
         }
 
-        autoProgressText.textContent = 'ESP32 downloading firmware & flashing...';
-        window.showToast('ESP32 is downloading firmware and updating...', 'info');
+        if (!autoOtaError) {
+          autoProgressText.textContent = 'ESP32 downloading firmware & flashing...';
+          window.showToast('ESP32 is downloading firmware and updating...', 'info');
 
-        // Poll /api/ota/check for progress while online
-        let pollCount = 0;
-        const progressInterval = setInterval(async () => {
-          pollCount++;
-          if (pollCount > 60) {
-            clearInterval(progressInterval);
-            return;
-          }
-          try {
-            const st = await API.get('/api/ota/check?_t=' + Date.now());
-            if (st && st.progress !== undefined && st.progress > 0) {
-              if (autoProgressFill) autoProgressFill.style.width = `${st.progress}%`;
-              autoProgressText.textContent = `Downloading & Flashing (${st.progress}%)...`;
+          // Phase A: Poll /api/ota/check gently (1 request / 2s) until download & flash finish
+          // before starting waitForReconnect (prevents premature 8s reconnect exit & AsyncTCP churn).
+          let sawActiveOta = false;
+          const dlStart = Date.now();
+          while (Date.now() - dlStart < 150000) {
+            await new Promise(r => setTimeout(r, 2000));
+            try {
+              const st = await API.get('/api/ota/check?_t=' + Date.now());
+              if (st && typeof st.progress === 'number' && st.progress > 0) {
+                sawActiveOta = true;
+                if (autoProgressFill) autoProgressFill.style.width = `${st.progress}%`;
+                autoProgressText.textContent = `Downloading & Flashing (${st.progress}%)...`;
+              }
+              if (st && st.in_progress) {
+                sawActiveOta = true;
+                continue;
+              }
+              if (st && st.error) {
+                autoOtaError = st.error;
+                break;
+              }
+              if (st && (st.progress >= 100 || sawActiveOta)) {
+                readyForRebootWait = true;
+                autoProgressText.textContent = 'Rebooting ESP32...';
+                break;
+              }
+            } catch {
+              // Network drop / timeout during OTA means ESP32 entered esp_restart()
+              readyForRebootWait = true;
+              autoProgressText.textContent = 'Rebooting ESP32...';
+              break;
             }
-          } catch {
-            // Device likely rebooting
-            clearInterval(progressInterval);
-            autoProgressText.textContent = 'Rebooting ESP32...';
           }
-        }, 1000);
+          if (!readyForRebootWait && !autoOtaError) {
+            autoOtaError = 'Timed out waiting for ESP32 download';
+          }
+        }
 
-        const versionData = await API.waitForReconnect(90000, 2500, oldVer);
-        clearInterval(progressInterval);
+        // Automatic 1-Click Browser-Relay Fallback if ESP32 direct HTTPS failed (e.g. isolated IoT VLAN / DNS)
+        if (!readyForRebootWait && autoOtaError) {
+          const asset = onlineCard?._matchingAsset || null;
+          const fallbackName = asset?.name || '';
+          if (fallbackName.endsWith('.bin')) {
+            autoProgressText.textContent = 'Relaying official firmware via browser...';
+            window.showToast('ESP32 direct download unavailable — relaying via browser...', 'info');
+            const pagesRes = await fetch(`https://red77290.github.io/ArcadeMatrix/${encodeURIComponent(fallbackName)}?_t=${Date.now()}`, { cache: 'no-store' });
+            if (!pagesRes.ok) {
+              throw new Error(`${autoOtaError} (relay HTTP ${pagesRes.status})`);
+            }
+            const fwBuf = await pagesRes.arrayBuffer();
+            const fwBytes = new Uint8Array(fwBuf);
+            if (!fwBytes.length || fwBytes[0] !== 0xe9 || (asset?.size && fwBytes.length !== asset.size)) {
+              throw new Error(autoOtaError);
+            }
+            const fwFile = new File([fwBuf], fallbackName, { type: 'application/octet-stream' });
+            await API.uploadFirmware(fwFile, (pct) => {
+              if (autoProgressFill) autoProgressFill.style.width = `${pct}%`;
+              autoProgressText.textContent = `Uploading to ESP32 (${pct}%)...`;
+            });
+            readyForRebootWait = true;
+            autoProgressText.textContent = 'Rebooting ESP32...';
+          } else {
+            throw new Error(autoOtaError);
+          }
+        }
+
+        // Phase B: Now that flashing finished and reboot is underway, wait for the new firmware
+        const versionData = await API.waitForReconnect(60000, 2000, oldVer);
         if (oldVer && versionData.version === oldVer) {
           window.showToast(`⚠️ Device reconnected, but version is still v${versionData.version}.`, 'warning');
         } else {

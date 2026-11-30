@@ -1455,6 +1455,28 @@ bool FrontendSyncEngine::loop() {
         return true;
     }
 
+#if defined(ESP32)
+    if (!hardwareHAL.capabilities().hasPsram && NetworkBudget::isOtaUpdateActive()) {
+        if (internalBroker || m_transportConfigured) {
+            stopReconnectTask();
+            if (internalBroker) {
+                internalBroker->stop();
+                delete internalBroker;
+                internalBroker = nullptr;
+            }
+            m_mqttSock.closeAbort();
+            freeMqttBuffer();
+            freeStreamBuffersSafely();
+            m_mqttPingOutstanding = false;
+            m_wasExternalConnected = false;
+            m_externalMqttConnected.store(false, std::memory_order_release);
+            m_transportConfigured = false;
+            LOGI("RetroFrontend", "Paused MQTT broker/client to reclaim internal SRAM for OTA.");
+        }
+        return true;
+    }
+#endif
+
     // Consume any completed Core 0 Pixelcade artwork download result (100% lock-free seqlock)
     if (m_artResultPending.exchange(false, std::memory_order_acq_rel)) {
         ArtDownloadResultSlot res{};
