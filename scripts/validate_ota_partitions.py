@@ -415,7 +415,9 @@ def inspect_elf_symbols(elf_path: Path) -> Dict[str, int]:
     if len(raw) < 52 or raw[:4] != b"\x7fELF" or raw[4] != 1 or raw[5] != 1:
         raise ValueError(f"{elf_path}: not a valid 32-bit little-endian ELF binary")
 
-    e_shoff, _flags, _ehsize, e_shentsize, e_shnum, _shstrndx = struct.unpack_from("<IHHHHH", raw, 32)
+    e_shoff, _flags, _ehsize, _phentsize, _phnum, e_shentsize, e_shnum, _shstrndx = struct.unpack_from(
+        "<IIHHHHHH", raw, 32
+    )
     if e_shoff == 0 or e_shnum == 0 or e_shentsize < 40:
         raise ValueError(f"{elf_path}: missing ELF section header table")
 
