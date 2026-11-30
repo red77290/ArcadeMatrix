@@ -72,7 +72,8 @@
 
 /**
  * External PSRAM-backed visual & network caching features:
- * `FighterEngine` M.U.G.E.N sprite overlay, 64px/256x64 multi-hundred-KB sprite clocks
+ * Full-animation PSRAM caching for `/fighters_64` in `FighterEngine` (while `esp32dev` streams
+ * scanline-cropped `/fighters_32` overlays on Core 0), 64px/256x64 multi-hundred-KB sprite clocks
  * (`MetalSlugClock`, `PokedexClock`, `WorldMapClock`, `WordsClock`, Megadrive `Sonic` sprites),
  * PSRAM Pixelcade catalog cache, and live GitHub HTTPS marquee downloads.
  */

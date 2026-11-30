@@ -1599,6 +1599,7 @@ void WebServerAPI::setupRoutes() {
         extern ConfigLoader config;
         ConfigSnapshotGuard guard = config.acquireSnapshot();
         const ConfigSnapshot& snap = guard.get();
+#if AM_CAP_ENV_SENSORS
         EnvironmentData data = hardwareHAL.readEnvironment();
         SpiRamJsonDocument doc(256);
         doc["available"] = data.available;
@@ -1608,6 +1609,14 @@ void WebServerAPI::setupRoutes() {
         doc["unit"] = snap.system.unit;
         doc["status"] = data.available ? "ok" : "not_detected";
         sendJsonResponse(request, doc);
+#else
+        char buf[128];
+        const char* u = (snap.system.unit == "F") ? "F" : "C";
+        snprintf(buf, sizeof(buf),
+                 "{\"available\":false,\"temperature_c\":0,\"temperature_f\":32,\"humidity\":0,\"unit\":\"%s\",\"status\":\"not_detected\"}",
+                 u);
+        request->send(200, "application/json", buf);
+#endif
     });
 
 
@@ -1780,6 +1789,7 @@ void WebServerAPI::setupRoutes() {
     }, 4096);
     server.addHandler(playHandler);
     
+#if AM_CAP_PSRAM_FEATURES
     server.on("/api/settings", HTTP_GET, [](AsyncWebServerRequest *request){
         if (deferForWebUiSyncIfLowHeap(request, 8192U, 16384U)) return;
         extern ConfigLoader config;
@@ -2287,6 +2297,7 @@ void WebServerAPI::setupRoutes() {
         }
     });
   server.addHandler(settingsHandler);
+#endif
     
     // API: Get Selected GIF Playlist
     server.on("/api/playlists/selected", HTTP_GET, [](AsyncWebServerRequest *request){
@@ -2471,7 +2482,7 @@ void WebServerAPI::setupRoutes() {
     });
 
     // API: System settings (GET /api/system?section=system|matrix|mqtt|wifi|hardware)
-    server.on("/api/system", HTTP_GET, [](AsyncWebServerRequest *request){
+    ArRequestHandlerFunction handleSystemSettingsGet = [](AsyncWebServerRequest *request){
         String section = "";
         if (request->hasParam("section")) {
             section = request->getParam("section")->value();
@@ -2660,10 +2671,14 @@ void WebServerAPI::setupRoutes() {
         }
 
         sendJsonResponse(request, doc);
-    });
+    };
+    server.on("/api/system", HTTP_GET, handleSystemSettingsGet);
+#if !AM_CAP_PSRAM_FEATURES
+    server.on("/api/settings", HTTP_GET, handleSystemSettingsGet);
+#endif
 
     // API: System settings update (POST /api/system)
-    AsyncCallbackJsonWebHandler* sysHandler = new AsyncCallbackJsonWebHandler("/api/system", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+    AsyncCallbackJsonWebHandler* sysHandler = new AsyncCallbackJsonWebHandler(AM_CAP_PSRAM_FEATURES ? "/api/system" : "/api/s", [this](AsyncWebServerRequest *request, JsonVariant &json) {
         if (!checkAuth(request)) return;
         if (!json.is<JsonObject>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
@@ -3025,7 +3040,11 @@ void WebServerAPI::setupRoutes() {
         }
     });
     sysHandler->setFilter([](AsyncWebServerRequest *request) {
+#if AM_CAP_PSRAM_FEATURES
         return request->url() == "/api/system";
+#else
+        return request->url() == "/api/system" || request->url() == "/api/settings";
+#endif
     });
     server.addHandler(sysHandler);
 
@@ -4376,7 +4395,7 @@ void WebServerAPI::setupRoutes() {
     );
 
     // API: GET /api/audio/status — Returns current audio playback snapshot
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_AUDIO_SUBSYSTEM
     server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest *request){
         request->send(200, "application/json", "{\"source\":\"None\",\"status\":0,\"title\":\"\",\"artist\":\"\",\"album\":\"\",\"duration_ms\":0,\"position_ms\":0,\"volume\":80,\"artwork_id\":\"\",\"generation\":0}");
     });
@@ -4469,6 +4488,7 @@ void WebServerAPI::setupRoutes() {
 
     // API: GET /api/gyro/status — Returns gravity vector and suggested orientation
     server.on("/api/gyro/status", HTTP_GET, [](AsyncWebServerRequest *request){
+#if AM_CAP_ENV_SENSORS
         SpiRamJsonDocument doc(512);
         GyroOrientation orient = gyroHAL.getOrientation();
         doc["available"] = gyroHAL.isAvailable();
@@ -4487,11 +4507,24 @@ void WebServerAPI::setupRoutes() {
         String res;
         serializeJson(doc, res);
         request->send(200, "application/json", res);
+#else
+        char buf[256];
+        snprintf(buf, sizeof(buf),
+                 "{\"available\":false,\"sensor\":\"None\",\"ax\":0,\"ay\":0,\"az\":0,\"gx\":0,\"gy\":0,\"gz\":0,"
+                 "\"suggested_rotation\":0,\"rotation_offset\":%d,\"current_rotation\":%d,"
+                 "\"transition_effect\":\"%s\",\"transition_duration_ms\":%d}",
+                 (int)displayOrientationManager.getRotationOffset(),
+                 (int)displayOrientationManager.getRotation(),
+                 RotationTransitionFX::effectToString(displayOrientationManager.getTransitionEffect()),
+                 (int)displayOrientationManager.getTransitionDuration());
+        request->send(200, "application/json", buf);
+#endif
     });
 
     // API: POST /api/gyro/calibrate — Calibrates current physical position as 0° reference
     server.on("/api/gyro/calibrate", HTTP_POST, [](AsyncWebServerRequest *request){
         if (!checkAuth(request)) return;
+#if AM_CAP_ENV_SENSORS
         displayOrientationManager.calibrateZeroReference();
         extern ConfigLoader config;
         config.mutate([&](ConfigLoader& c) {
@@ -4507,6 +4540,14 @@ void WebServerAPI::setupRoutes() {
         String res;
         serializeJson(doc, res);
         request->send(200, "application/json", res);
+#else
+        char buf[128];
+        snprintf(buf, sizeof(buf),
+                 "{\"success\":true,\"rotation_offset\":%d,\"current_rotation\":%d}",
+                 (int)displayOrientationManager.getRotationOffset(),
+                 (int)displayOrientationManager.getRotation());
+        request->send(200, "application/json", buf);
+#endif
     });
 
     // API: POST /api/display/test-transition — Triggers a preview of the rotation transition FX

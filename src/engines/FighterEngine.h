@@ -72,9 +72,6 @@ struct FighterPlayer {
     FgtAnimation animFall;      ///< Fall animation data
     FighterState state;         ///< Current state in the state machine
     
-    uint8_t* currentFrameBuffer = nullptr; ///< RAM buffer for the current frame
-    int currentBufferSize = 0;             ///< Size of the allocated frame buffer
-    
     int x;                      ///< X coordinate position on the matrix
     int y;                      ///< Y coordinate position on the matrix
     int direction;              ///< 1 for moving right, -1 for moving left
@@ -150,26 +147,21 @@ private:
     static FighterEngine* s_lastInstance;   ///< most recently initialised overlay, for debugStatusJson()
     const char* m_lastNote = nullptr;       ///< last warning/error this engine logged (zero-allocation string literal)
 
-
-    
     Adafruit_GFX* matrix; ///< Display surface/matrix instance
     bool active = false;         ///< Is the engine currently active?
     
     FighterPlayer p1;            ///< Player 1 (Left)
     FighterPlayer p2;            ///< Player 2 (Right)
 
-    // Background Preloader (Core 0 FreeRTOS task).
+    // Background Preloader & Non-PSRAM Scanline Streamer (Core 0 FreeRTOS task).
     //
     // The loader task is created ONCE and kept alive for the engine's whole
     // lifetime (mirrors GoogleCastEngine's CastPoll / DashboardDataProvider's
     // DashFetch: a single long-lived worker parked on a task notification,
-    // never torn down and recreated). Each preload cycle previously spawned a
-    // brand-new 16 KB-stack task via xTaskCreatePinnedToCore and let it
-    // self-delete at the end, which repeatedly grabbed and released a 16 KB
-    // internal-DRAM block on Core 0 - the exact resource mbedTLS needs for a
-    // contiguous TLS handshake buffer. That churn raced with GoogleCast's /
-    // Spotify's own TLS attempts on the same core and was directly responsible
-    // for MBEDTLS_ERR_SSL_ALLOC_FAILED (-32512) failures observed in the field.
+    // never torn down and recreated). On non-PSRAM targets (`esp32dev`), the same
+    // Core 0 worker also streams visible cropped `/fighters_32` scanlines into a
+    // compact double-buffered RGB565 overlay plane during active ~4s fights,
+    // keeping Core 1 100% free of SD I/O, mutexes, and heap allocations.
     FighterPlayer nextP1;
     FighterPlayer nextP2;
     std::atomic<bool> isNextReady{false};
@@ -178,10 +170,66 @@ private:
     std::atomic<bool> m_loaderStopped{false};
     TaskHandle_t loaderTaskHandle = nullptr;
 
+    struct StreamPlayerCmd {
+        char filepath[64];
+        uint32_t pixelsOffset;
+        uint16_t width;
+        uint16_t height;
+        uint16_t numFrames;
+        uint16_t transparentColor;
+        int16_t x;
+        int16_t y;
+        int16_t currentFrame;
+        int8_t direction;
+        bool valid;
+        bool invert;
+    };
+
+    struct StreamComposeCmd {
+        uint32_t fightEpoch;
+        uint16_t screenW;
+        uint16_t screenH;
+        uint8_t scale;
+        bool p1First;
+        StreamPlayerCmd p1;
+        StreamPlayerCmd p2;
+    };
+
+    static constexpr uint16_t kStreamTransparent = 0x0020U;
+    std::atomic<uint32_t> m_fightEpoch{0};            ///< Odd = active fight, even = idle
+    std::atomic<uint32_t> m_streamCmdSeq{0};          ///< Seqlock counter (odd = writing, even = committed)
+    StreamComposeCmd m_streamCmd;                     ///< Latest frame composition command from Core 1
+    uint16_t* m_streamPlanes[2] = {nullptr, nullptr}; ///< Core 0 double-buffered RGB565 planes (!m_hasPsram)
+    uint16_t m_streamPlaneW = 0;
+    uint16_t m_streamPlaneH = 0;
+    std::atomic<uint32_t> m_publishedStreamState{0};  ///< (fightEpoch << 2) | (validBit << 1) | planeIdx
+    FsFile m_streamFileP1;
+    FsFile m_streamFileP2;
+    char m_streamOpenPathP1[64];
+    char m_streamOpenPathP2[64];
+    int16_t m_lastSubmittedP1Frame = -1;
+    int16_t m_lastSubmittedP2Frame = -1;
+    int16_t m_lastSubmittedP1X = 0;
+    int16_t m_lastSubmittedP1Y = 0;
+    int16_t m_lastSubmittedP2X = 0;
+    int16_t m_lastSubmittedP2Y = 0;
+    uint8_t m_lastSubmittedP1State = 0xFF;
+    uint8_t m_lastSubmittedP2State = 0xFF;
+    bool m_lastSubmittedP1First = false;
+
     void startLoaderTaskIfNeeded();
     static void loaderTaskFunc(void* param);
     void runBackgroundPreload();
     void triggerBackgroundPreload();
+
+    static const FgtAnimation* activeAnimForPlayer(const FighterPlayer& p);
+    static void fillStreamPlayerCmd(StreamPlayerCmd& dst, const FighterPlayer& p);
+    void endFightEpochOnCore1();
+    void publishStreamComposeCmd(bool force);
+    void composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastEpoch);
+    bool streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cachedFile, char* cachedPath,
+                             uint16_t* plane, int screenW, int screenH, int scale);
+    void releaseStreamResourcesOnCore0();
 
     struct FighterMeta {
         char name[32];
@@ -209,7 +257,7 @@ private:
     void setPlayerState(FighterPlayer& p, FighterState newState);
     void drawPlayer(FighterPlayer& p, int offsetY = 0);
     
-    uint32_t fightStartTime;        ///< Timestamp when the fight began
+    uint32_t fightStartTime = 0;    ///< Timestamp when the fight began
     uint32_t fightEndTime = 0;      ///< Timestamp when the fight concludes
     uint32_t faceoffStartTime = 0;  ///< Timestamp when both fighters reached the face-off position
     
