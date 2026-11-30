@@ -1027,13 +1027,15 @@ class CompanionToolsE2ETest(unittest.TestCase):
             zf.writestr("pixelcade-master/genesis/sonic.png", b"\x89PNG\r\n\x1a\nSONIC")
             zf.writestr("pixelcade-master/megadrive/jp_only.png", b"\x89PNG\r\n\x1a\nMDJP")
             zf.writestr("pixelcade-master/psx/sotn.png", b"\x89PNG\r\n\x1a\nSOTN")
+            zf.writestr("pixelcade-master/nintendo_switch/Pokemon Let’s Go Pikachu.png", b"\x89PNG\r\n\x1a\nPIKA")
             zf.writestr("pixelcade-master/console/mame.png", b"\x89PNG\r\n\x1a\nCONSOLE_MAME")
-            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\ngenesis\nmame\nmegadrive\npsx\nsnes\n")
+            zf.writestr("pixelcade-master/_catalog/_folders.txt", "console\ngenesis\nmame\nmegadrive\nnintendo_switch\npsx\nsnes\n")
             zf.writestr("pixelcade-master/_catalog/mame.txt", "pacman.png\nsf2.gif\n")
             zf.writestr("pixelcade-master/_catalog/snes.txt", "smw.png\n")
             zf.writestr("pixelcade-master/_catalog/genesis.txt", "sonic.png\n")
             zf.writestr("pixelcade-master/_catalog/megadrive.txt", "jp_only.png\n")
             zf.writestr("pixelcade-master/_catalog/psx.txt", "sotn.png\n")
+            zf.writestr("pixelcade-master/_catalog/nintendo_switch.txt", "Pokemon Let’s Go Pikachu.png\n")
             zf.writestr("pixelcade-master/scripts/generate_catalog.py", "# ignored\n")
 
         dest_sh = os.path.join(self.work_dir, "px_out_sh")
@@ -1042,7 +1044,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
         env["LOCAL_ZIP"] = mock_zip
         env["DEST"] = dest_sh
         r_sh = subprocess.run(
-            ["bash", px_sh, "megadrive,fbneo,ps1"],
+            ["bash", px_sh, "megadrive,fbneo,ps1,switch"],
             capture_output=True,
             text=True,
             env=env,
@@ -1064,14 +1066,31 @@ class CompanionToolsE2ETest(unittest.TestCase):
             "genesis/sonic.png",
             "megadrive/jp_only.png",
             "psx/sotn.png",
+            "nintendo_switch/Pokemon Let’s Go Pikachu.png",
             "console/mame.png",
             "_catalog/_folders.txt",
             "_catalog/mame.txt",
             "_catalog/genesis.txt",
             "_catalog/megadrive.txt",
             "_catalog/psx.txt",
+            "_catalog/nintendo_switch.txt",
         }
         self.assertEqual(collect_rel_files(dest_sh), expected_files)
+
+        # Also verify the non-Python shell fallback path (`ditto` on macOS / `unzip` on Linux)
+        dest_sh_fb = os.path.join(self.work_dir, "px_out_sh_fallback")
+        env_fb = env.copy()
+        env_fb["DEST"] = dest_sh_fb
+        env_fb["AM_FORCE_UNZIP_FALLBACK"] = "1"
+        r_fb = subprocess.run(
+            ["bash", px_sh, "megadrive,fbneo,ps1,switch"],
+            capture_output=True,
+            text=True,
+            env=env_fb,
+            timeout=15,
+        )
+        self.assertEqual(r_fb.returncode, 0, f"pixelcade_sync.sh fallback failed:\n{r_fb.stdout}\n{r_fb.stderr}")
+        self.assertEqual(collect_rel_files(dest_sh_fb), expected_files)
 
         if PWSH_BIN:
             dest_ps1 = os.path.join(self.work_dir, "px_out_ps1")
@@ -1089,7 +1108,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
                     "-Dest",
                     dest_ps1,
                     "-Systems",
-                    "megadrive,fbneo,ps1",
+                    "megadrive,fbneo,ps1,switch",
                 ],
                 cwd=ROOT_DIR,
                 capture_output=True,

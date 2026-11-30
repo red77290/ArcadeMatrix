@@ -29,9 +29,14 @@ trim_str() {
 }
 
 # --- Prerequisite checks (Bash 3.2 + set -u safe on macOS) ---
+USE_PY_ZIP=0
+if [ "${AM_FORCE_UNZIP_FALLBACK:-0}" != "1" ] && command -v python3 >/dev/null 2>&1; then
+    USE_PY_ZIP=1
+fi
+
 missing_tools=""
-if ! command -v unzip >/dev/null 2>&1; then
-    missing_tools="unzip"
+if [ "$USE_PY_ZIP" -eq 0 ] && ! command -v ditto >/dev/null 2>&1 && ! command -v unzip >/dev/null 2>&1; then
+    missing_tools="python3 or unzip"
 fi
 if [ -z "$LOCAL_ZIP" ] && ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     if [ -n "$missing_tools" ]; then
@@ -45,9 +50,9 @@ if [ -n "$missing_tools" ]; then
     echo "ERROR: missing required tool(s): $missing_tools" >&2
     echo "" >&2
     echo "Install them with your OS package manager, e.g.:" >&2
-    echo "  macOS:          brew install unzip curl" >&2
-    echo "  Debian/Ubuntu:  sudo apt install unzip curl" >&2
-    echo "  Fedora/RHEL:    sudo dnf install unzip curl" >&2
+    echo "  macOS:          xcode-select --install   (or: brew install python curl)" >&2
+    echo "  Debian/Ubuntu:  sudo apt install python3 unzip curl" >&2
+    echo "  Fedora/RHEL:    sudo dnf install python3 unzip curl" >&2
     exit 1
 fi
 
@@ -73,25 +78,6 @@ else
     echo "Downloaded $(du -h "$ZIP_FILE" | cut -f1)."
 fi
 
-echo "Extracting ..."
-mkdir -p "$WORKDIR/extracted"
-unzip -q "$ZIP_FILE" -d "$WORKDIR/extracted"
-
-SRC_ROOT="$WORKDIR/extracted/$ZIP_ROOT_PREFIX"
-if [ ! -d "$SRC_ROOT" ]; then
-    # Fallback if branch archive prefix changed (e.g. pixelcade-main)
-    for cand in "$WORKDIR/extracted"/*/; do
-        if [ -d "$cand" ]; then
-            SRC_ROOT="${cand%/}"
-            break
-        fi
-    done
-fi
-if [ ! -d "$SRC_ROOT" ]; then
-    echo "ERROR: unexpected archive layout, '$ZIP_ROOT_PREFIX' folder not found after extraction." >&2
-    exit 1
-fi
-
 is_skipped_dir() {
     case "$1" in
         .git|.github|scripts|docs|_catalog|.*) return 0 ;;
@@ -99,17 +85,109 @@ is_skipped_dir() {
     esac
 }
 
-# Build canonical system folder list from extracted archive (Bash 3.2 + set -u safe)
 AVAIL_SYSTEMS=()
 avail_count=0
-for d in "$SRC_ROOT"/*/; do
-    [ -d "$d" ] || continue
-    name="$(basename "$d")"
-    if ! is_skipped_dir "$name"; then
-        AVAIL_SYSTEMS+=("$name")
+SRC_ROOT=""
+
+if [ "$USE_PY_ZIP" -eq 1 ]; then
+    echo "Indexing archive entries ..."
+    PY_SYS_LIST="$(python3 - "$ZIP_FILE" "$ZIP_ROOT_PREFIX" <<'PYEOF'
+import sys, zipfile
+
+zip_path, default_prefix = sys.argv[1], sys.argv[2]
+skip = {".git", ".github", "scripts", "docs", "_catalog"}
+
+def decode_entry_name(info):
+    if info.flag_bits & 0x800:
+        return info.filename
+    try:
+        raw = info.filename.encode("cp437")
+    except UnicodeEncodeError:
+        return info.filename
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+with zipfile.ZipFile(zip_path, "r") as zf:
+    names = [decode_entry_name(i).replace("\\", "/") for i in zf.infolist()]
+
+root_prefix = None
+for n in names:
+    slash = n.find("/")
+    if slash > 0:
+        cand = n[:slash]
+        if cand == default_prefix:
+            root_prefix = cand
+            break
+        if root_prefix is None:
+            root_prefix = cand
+
+if not root_prefix:
+    sys.exit(2)
+
+prefix_slash = root_prefix + "/"
+systems = set()
+for n in names:
+    if not n.startswith(prefix_slash):
+        continue
+    rel = n[len(prefix_slash):]
+    parts = rel.split("/")
+    if len(parts) >= 2 and parts[0] and not parts[0].startswith(".") and parts[0].lower() not in skip:
+        if ".." not in parts[0]:
+            systems.add(parts[0])
+
+for s in sorted(systems):
+    print(s)
+PYEOF
+)" || {
+        echo "ERROR: unexpected archive layout in $ZIP_FILE" >&2
+        exit 1
+    }
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        AVAIL_SYSTEMS+=("$line")
         avail_count=$((avail_count + 1))
+    done <<EOF
+$PY_SYS_LIST
+EOF
+else
+    echo "Extracting ..."
+    mkdir -p "$WORKDIR/extracted"
+    if [ "$(uname -s)" = "Darwin" ] && command -v ditto >/dev/null 2>&1; then
+        # macOS `/usr/bin/unzip` (Info-ZIP 6.00, 2009) mangles UTF-8 ZIP entries without extra fields
+        # into invalid APFS byte sequences (`EILSEQ`, misreported as `write error (disk full?)`).
+        # Apple's built-in `ditto -x -k` handles UTF-8 filenames on APFS natively.
+        ditto -x -k "$ZIP_FILE" "$WORKDIR/extracted"
+    else
+        unzip -o -q "$ZIP_FILE" -d "$WORKDIR/extracted" </dev/null || [ -d "$WORKDIR/extracted" ]
     fi
-done
+
+    SRC_ROOT="$WORKDIR/extracted/$ZIP_ROOT_PREFIX"
+    if [ ! -d "$SRC_ROOT" ]; then
+        for cand in "$WORKDIR/extracted"/*/; do
+            if [ -d "$cand" ]; then
+                SRC_ROOT="${cand%/}"
+                break
+            fi
+        done
+    fi
+    if [ ! -d "$SRC_ROOT" ]; then
+        echo "ERROR: unexpected archive layout, '$ZIP_ROOT_PREFIX' folder not found after extraction." >&2
+        exit 1
+    fi
+
+    for d in "$SRC_ROOT"/*/; do
+        [ -d "$d" ] || continue
+        name="$(basename "$d")"
+        if ! is_skipped_dir "$name"; then
+            AVAIL_SYSTEMS+=("$name")
+            avail_count=$((avail_count + 1))
+        fi
+    done
+fi
 
 if [ "$avail_count" -eq 0 ]; then
     echo "ERROR: no artwork system folders found in archive." >&2
@@ -301,35 +379,141 @@ else
 fi
 
 copied=0
-for system in ${SELECTED_SYSTEMS[@]+"${SELECTED_SYSTEMS[@]}"}; do
-    src_dir="$SRC_ROOT/$system"
-    [ -d "$src_dir" ] || continue
-    mkdir -p "$DEST/$system"
-    sys_count="$(find "$src_dir" -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" \) | wc -l | tr -d '[:space:]')"
-    if [ "${sys_count:-0}" -gt 0 ]; then
-        find "$src_dir" -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" \) \
-            -exec sh -c 'dst="$1"; shift; cp -f -- "$@" "$dst/"' sh "$DEST/$system" {} +
-        copied=$((copied + sys_count))
-    fi
-done
-
-if [ -f "$SRC_ROOT/console.csv" ]; then
-    cp -f -- "$SRC_ROOT/console.csv" "$DEST/console.csv"
-fi
-
-# Copy `_catalog/*.txt` manifests so offline ESP32 (no PSRAM / zero live TLS) resolves EU/USA/No-Intro filenames directly on SD
 catalog_copied=0
-if [ -d "$SRC_ROOT/_catalog" ]; then
-    mkdir -p "$DEST/_catalog"
-    if [ -f "$SRC_ROOT/_catalog/_folders.txt" ]; then
-        cp -f -- "$SRC_ROOT/_catalog/_folders.txt" "$DEST/_catalog/"
-    fi
+
+if [ "$USE_PY_ZIP" -eq 1 ]; then
+    echo "Extracting artwork directly to $(cd "$DEST" && pwd) ..."
+    PY_COUNTS="$(python3 - "$ZIP_FILE" "$ZIP_ROOT_PREFIX" "$DEST" ${SELECTED_SYSTEMS[@]+"${SELECTED_SYSTEMS[@]}"} <<'PYEOF'
+import os, shutil, sys, unicodedata, zipfile
+
+zip_path, default_prefix, dest_dir = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+selected = sys.argv[4:]
+selected_lc = {s.lower(): s for s in selected}
+valid_exts = {".png", ".gif", ".jpg", ".jpeg"}
+
+def decode_entry_name(info):
+    if info.flag_bits & 0x800:
+        return info.filename
+    try:
+        raw = info.filename.encode("cp437")
+    except UnicodeEncodeError:
+        return info.filename
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+def safe_write_entry(zf, info, target_dir, leaf_name):
+    os.makedirs(target_dir, exist_ok=True)
+    candidates = [
+        leaf_name,
+        unicodedata.normalize("NFC", leaf_name),
+        unicodedata.normalize("NFKD", leaf_name).encode("ascii", "ignore").decode("ascii"),
+    ]
+    dest_root_prefix = dest_dir.rstrip(os.sep) + os.sep
+    for cand in candidates:
+        cand = cand.strip()
+        if not cand or cand in (".", "..") or "/" in cand or "\\" in cand:
+            continue
+        out_path = os.path.abspath(os.path.join(target_dir, cand))
+        if not out_path.startswith(dest_root_prefix):
+            raise RuntimeError(f"Unsafe archive entry path: {out_path}")
+        try:
+            with zf.open(info, "r") as src, open(out_path, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=131072)
+            return True
+        except OSError:
+            continue
+    return False
+
+with zipfile.ZipFile(zip_path, "r") as zf:
+    decoded = [(info, decode_entry_name(info).replace("\\", "/")) for info in zf.infolist()]
+    root_prefix = None
+    for _info, n in decoded:
+        slash = n.find("/")
+        if slash > 0:
+            cand = n[:slash]
+            if cand == default_prefix:
+                root_prefix = cand
+                break
+            if root_prefix is None:
+                root_prefix = cand
+    if not root_prefix:
+        sys.exit(2)
+
+    for s in selected:
+        os.makedirs(os.path.join(dest_dir, s), exist_ok=True)
+
+    prefix_slash = root_prefix + "/"
+    copied_cnt = 0
+    catalog_entries = {}
+    for info, n in decoded:
+        if info.is_dir() or not n.startswith(prefix_slash):
+            continue
+        rel = n[len(prefix_slash):]
+        parts = rel.split("/")
+        if len(parts) == 1 and parts[0].lower() == "console.csv":
+            safe_write_entry(zf, info, dest_dir, "console.csv")
+        elif len(parts) == 2 and parts[0].lower() == "_catalog" and parts[1]:
+            catalog_entries[parts[1].lower()] = (info, parts[1])
+        elif len(parts) == 2 and parts[0].lower() in selected_lc and parts[1]:
+            _, ext = os.path.splitext(parts[1])
+            if ext.lower() in valid_exts:
+                canon_sys = selected_lc[parts[0].lower()]
+                if safe_write_entry(zf, info, os.path.join(dest_dir, canon_sys), parts[1]):
+                    copied_cnt += 1
+
+    cat_cnt = 0
+    if catalog_entries:
+        cat_dir = os.path.join(dest_dir, "_catalog")
+        os.makedirs(cat_dir, exist_ok=True)
+        if "_folders.txt" in catalog_entries:
+            inf, leaf = catalog_entries["_folders.txt"]
+            safe_write_entry(zf, inf, cat_dir, "_folders.txt")
+        for s in selected:
+            key = f"{s.lower()}.txt"
+            if key in catalog_entries:
+                inf, leaf = catalog_entries[key]
+                if safe_write_entry(zf, inf, cat_dir, leaf):
+                    cat_cnt += 1
+
+print(f"{copied_cnt} {cat_cnt}")
+PYEOF
+)"
+    copied="${PY_COUNTS%% *}"
+    catalog_copied="${PY_COUNTS##* }"
+else
     for system in ${SELECTED_SYSTEMS[@]+"${SELECTED_SYSTEMS[@]}"}; do
-        if [ -f "$SRC_ROOT/_catalog/$system.txt" ]; then
-            cp -f -- "$SRC_ROOT/_catalog/$system.txt" "$DEST/_catalog/"
-            catalog_copied=$((catalog_copied + 1))
+        src_dir="$SRC_ROOT/$system"
+        [ -d "$src_dir" ] || continue
+        mkdir -p "$DEST/$system"
+        sys_count="$(find "$src_dir" -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" \) | wc -l | tr -d '[:space:]')"
+        if [ "${sys_count:-0}" -gt 0 ]; then
+            find "$src_dir" -maxdepth 1 -type f \( -iname "*.png" -o -iname "*.gif" -o -iname "*.jpg" -o -iname "*.jpeg" \) \
+                -exec sh -c 'dst="$1"; shift; cp -f -- "$@" "$dst/"' sh "$DEST/$system" {} +
+            copied=$((copied + sys_count))
         fi
     done
+
+    if [ -f "$SRC_ROOT/console.csv" ]; then
+        cp -f -- "$SRC_ROOT/console.csv" "$DEST/console.csv"
+    fi
+
+    # Copy `_catalog/*.txt` manifests so offline ESP32 (no PSRAM / zero live TLS) resolves EU/USA/No-Intro filenames directly on SD
+    if [ -d "$SRC_ROOT/_catalog" ]; then
+        mkdir -p "$DEST/_catalog"
+        if [ -f "$SRC_ROOT/_catalog/_folders.txt" ]; then
+            cp -f -- "$SRC_ROOT/_catalog/_folders.txt" "$DEST/_catalog/"
+        fi
+        for system in ${SELECTED_SYSTEMS[@]+"${SELECTED_SYSTEMS[@]}"}; do
+            if [ -f "$SRC_ROOT/_catalog/$system.txt" ]; then
+                cp -f -- "$SRC_ROOT/_catalog/$system.txt" "$DEST/_catalog/"
+                catalog_copied=$((catalog_copied + 1))
+            fi
+        done
+    fi
 fi
 
 echo ""
