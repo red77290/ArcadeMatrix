@@ -475,7 +475,6 @@ def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> 
             ("btc_init", "Bluedroid BTC stack"),
             ("esp_a2d_sink_init", "A2DP Sink stack"),
             ("_ZN3PNG4open", "PNGdec 34 KB decoder"),
-            ("_ZN13FighterEngine6render", "FighterEngine PSRAM overlay"),
             ("_ZN11MusicEngine6render", "MusicEngine audio UI"),
             ("_ZN16VisualizerEngine6render", "VisualizerEngine I2S FFT"),
             ("_ZN13DecibelEngine6render", "DecibelEngine I2S mic"),
@@ -492,6 +491,8 @@ def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> 
         required_esp32dev = (
             ("LitePngDecoder6decode", 64, "LitePngDecoder::decode"),
             ("FrontendSyncEngine15handleGameEvent", 64, "FrontendSyncEngine::handleGameEvent"),
+            ("_ZN13FighterEngine6render", 16, "FighterEngine::render"),
+            ("FighterEngine25composeStreamFrameOnCore0", 64, "FighterEngine::composeStreamFrameOnCore0"),
             ("Logger4info", 8, "Logger::info"),
             ("Logger5error", 8, "Logger::error"),
         )
@@ -501,7 +502,7 @@ def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> 
                 errors.append(
                     f"{env_name}: required capability symbol '{label}' ('{needle}') missing or stubbed in firmware.elf (size={sz})"
                 )
-        return f"ELF .symtab verified ({len(symbols):,} symbols: 0 forbidden BT/PNGdec/audio/PSRAM symbols, LitePng+Sync+Logger active)"
+        return f"ELF .symtab verified ({len(symbols):,} symbols: 0 forbidden BT/PNGdec/audio/sensor symbols, LitePng+Sync+Fighter32+Logger active)"
 
     if env_name in ("esp32s3_waveshare", "esp32s3_n16r8"):
         required_s3_full = (

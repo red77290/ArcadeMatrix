@@ -3558,6 +3558,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                 }
                 if (downloaded) break;
 
+#if AM_CAP_PSRAM_FEATURES
                 // 2. Live HTTPS download ONLY on PSRAM boards (`esp32s3`); non-PSRAM `esp32dev` stays strictly SD-only!
                 if (!hasPsram || WiFi.status() != WL_CONNECTED) {
                     continue;
@@ -3595,11 +3596,13 @@ void FrontendSyncEngine::processWorkerArtJob(
                 if (!downloaded && !folderConfirmedPermanentSkip) {
                     allFoldersConfirmedMiss = false;
                 }
+#endif
             }
             // If `hasCatalog` is true and `findMatchInCatalogFile` returned false, the folder
             // definitively does NOT contain this marquee — zero 404 probes needed!
         } else if (!catalog404) {
             allFoldersConfirmedMiss = false;
+#if AM_CAP_PSRAM_FEATURES
             if (hasPsram && WiFi.status() == WL_CONNECTED) {
                 // Transient network/SD error fetching catalog on PSRAM board: bounded 2-candidate direct fallback
                 const char* saveDir = job.isSystem ? "console" : job.primaryFolder;
@@ -3642,6 +3645,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                     }
                 }
             }
+#endif
         }
     }
 

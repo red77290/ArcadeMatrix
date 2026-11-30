@@ -1603,7 +1603,14 @@ select.input option {
               <input type="range" id="fighter-speed" min="25" max="200" value="100" step="5" class="input" style="height: 38px; padding: 0.2rem;">
             </div>
           </div>
-          <button id="btn-save-fighter" class="btn btn-primary" style="margin-top: 1.5rem;" data-i18n="fighter_save">Save Fighter Settings</button>
+          <div style="margin-top: 0.85rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.82rem; line-height: 1.45; color: #fde68a;">
+            <strong>⚠️ <span data-i18n="fighter_sd_req_title">MicroSD Fighter Pack Required:</span></strong>
+            <span data-i18n="fighter_sd_req_body">Do not forget to extract the matching pack to the root of your MicroSD card — ESP32 Standard (esp32dev) &amp; 32px/TATE panels: /fighters_32/ • ESP32-S3 (64px+ HD): /fighters_64/</span>
+            (<a href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip" target="_blank" rel="noopener" style="color: #fbbf24; text-decoration: underline;">fighters_32_esp32.zip</a>
+            ·
+            <a href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip" target="_blank" rel="noopener" style="color: #fbbf24; text-decoration: underline;">fighters_64_esp32.zip</a>)
+          </div>
+          <button id="btn-save-fighter" class="btn btn-primary" style="margin-top: 1.2rem;" data-i18n="fighter_save">Save Fighter Settings</button>
         </div>
       </section>
 
@@ -1737,7 +1744,15 @@ select.input option {
               </div>
             </div>
 
-            <button id="btn-save-general" class="btn btn-primary" style="margin-top: 1.5rem; width: 100%;" data-i18n="gen_btn_save">💾 Save System Preferences</button>
+            <div style="margin-top: 0.85rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); font-size: 0.82rem; line-height: 1.45; color: #fde68a;">
+              <strong>⚠️ <span data-i18n="fighter_sd_req_title">MicroSD Fighter Pack Required:</span></strong>
+              <span data-i18n="fighter_sd_req_body">Do not forget to extract the matching pack to the root of your MicroSD card — ESP32 Standard (esp32dev) &amp; 32px/TATE panels: /fighters_32/ • ESP32-S3 (64px+ HD): /fighters_64/</span>
+              (<a href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip" target="_blank" rel="noopener" style="color: #fbbf24; text-decoration: underline;">fighters_32_esp32.zip</a>
+              ·
+              <a href="https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_64_esp32.zip" target="_blank" rel="noopener" style="color: #fbbf24; text-decoration: underline;">fighters_64_esp32.zip</a>)
+            </div>
+
+            <button id="btn-save-general" class="btn btn-primary" style="margin-top: 1.2rem; width: 100%;" data-i18n="gen_btn_save">💾 Save System Preferences</button>
           </div>
         </div>
 
@@ -3198,6 +3213,8 @@ const translations = {
     gen_idle_fighter_enable: "Enable Idle Fighter Overlay",
     gen_idle_fighter_interval: "Interval between fights (seconds)",
     gen_idle_fighter_speed: "Fighter Speed",
+    fighter_sd_req_title: "MicroSD Fighter Pack Required:",
+    fighter_sd_req_body: "Do not forget to extract the matching pack to the root of your MicroSD card — ESP32 Standard (esp32dev) & 32px/TATE panels: /fighters_32/ • ESP32-S3 (64px+ HD): /fighters_64/",
     gen_btn_save: "💾 Save System Preferences",
 
     // TATE / YOKO & Quick Presets
@@ -4347,6 +4364,8 @@ const translations = {
     gen_idle_fighter_enable: "Activer l'Overlay Combat Arcade",
     gen_idle_fighter_interval: "Intervalle entre les combats (secondes)",
     gen_idle_fighter_speed: "Vitesse Combattant",
+    fighter_sd_req_title: "Pack M.U.G.E.N MicroSD indispensable :",
+    fighter_sd_req_body: "N'oubliez pas de décompresser le pack adéquat à la racine de votre MicroSD — ESP32 Standard (esp32dev) & dalles 32px/TATE : /fighters_32/ • ESP32-S3 (64px+ HD) : /fighters_64/",
     gen_btn_save: "💾 Enregistrer les Préférences",
 
     // TATE / YOKO & quick selections
@@ -5496,6 +5515,8 @@ const translations = {
     gen_idle_fighter_enable: "Habilitar Superposición Combat Arcade",
     gen_idle_fighter_interval: "Intervalo entre combates (segundos)",
     gen_idle_fighter_speed: "Velocidad Luchador",
+    fighter_sd_req_title: "Paquete M.U.G.E.N en MicroSD obligatorio:",
+    fighter_sd_req_body: "No olvides descomprimir el paquete adecuado en la raíz de tu MicroSD — ESP32 Estándar (esp32dev) y paneles 32px/TATE: /fighters_32/ • ESP32-S3 (64px+ HD): /fighters_64/",
     gen_btn_save: "💾 Guardar Preferencias del Sistema",
 
     // TATE / YOKO & Selección Rápida

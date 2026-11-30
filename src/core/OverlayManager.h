@@ -9,22 +9,7 @@
 #include "../engines/FighterEngine.h"
 #include "Logger.h"
 
-#if AM_CAP_PSRAM_FEATURES
 using ActiveFighterOverlay = FighterEngine;
-#else
-class NoOpFighterOverlay final : public IEngine {
-public:
-    EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
-    void activate() override {}
-    void update(EngineContext*) override {}
-    void render(EngineContext*) override {}
-    void deactivate() override {}
-    void onConfigChanged(const EngineConfig*) override {}
-    void onDisplayGeometryChanged(const DisplayGeometry&) override {}
-    bool isActive() const { return false; }
-};
-using ActiveFighterOverlay = NoOpFighterOverlay;
-#endif
 
 /**
  * @class OverlayManager
@@ -56,18 +41,17 @@ public:
      * @param overlays Requested overlay switches from the current rotation slot (or empty when preempted).
      */
     void configure(const OverlayConfig& overlays) {
-        static constexpr bool kFighterBuildEnabled = (AM_CAP_PSRAM_FEATURES != 0);
-        if (!kFighterBuildEnabled || !_config) {
+        if (!_config) {
             _fighterActive = false;
             return;
         }
 
-        // Global master switch + per-rotation entry tri-state switch
-        // Fighter overlay strictly requires PSRAM to store sprite frames without exhausting internal DRAM.
+        // Global master switch + per-rotation entry tri-state switch (ADR-0004):
+        // PSRAM targets cache `/fighters_64` (or `/fighters_32`) in PSRAM; non-PSRAM targets (`esp32dev`)
+        // stream scanline-cropped `/fighters_32` sprites on Core 0 with zero Core 1 SD I/O or heap churn.
         ConfigSnapshotGuard guard = _config->acquireSnapshot();
         bool globalEnabled = guard->system.idle_fighter_enabled;
-        bool hasPsram = _context ? _context->hasPsram() : false;
-        bool shouldBeActive = globalEnabled && hasPsram && (overlays.fighter != FighterOverride::Disabled);
+        bool shouldBeActive = globalEnabled && (overlays.fighter != FighterOverride::Disabled);
 
         if (shouldBeActive) {
             if (!_fighterOverlay) {

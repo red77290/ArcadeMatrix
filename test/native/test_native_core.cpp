@@ -5289,16 +5289,21 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(hubCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
     TEST_ASSERT_TRUE(dmdzCpp.find("#pragma GCC optimize(\"O2\")") != std::string::npos);
 
-    // 6. Kconfig-style BuildCapabilities.h contract, runtime LOG_LEVEL_INFO fix, and OverlayManager type policy
+    // 6. Kconfig-style BuildCapabilities.h contract, runtime LOG_LEVEL_INFO fix, and ADR-0004 FighterEngine Core 0 overlay parity
     const std::string buildCaps = readRepoFileForNativeTest("src/hal/BuildCapabilities.h");
     const std::string loggerHdr = readRepoFileForNativeTest("src/core/Logger.h");
     const std::string loggerCpp = readRepoFileForNativeTest("src/core/Logger.cpp");
     const std::string overlayHdr = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
     TEST_ASSERT_TRUE(buildCaps.find("#define AM_ENGINE_FACTORY_IF(cap_flag, EngineType)") != std::string::npos);
     TEST_ASSERT_TRUE(loggerHdr.find("isOperationalTag(const char* tag)") != std::string::npos);
     TEST_ASSERT_TRUE(loggerCpp.find("#if AM_CAP_COMPACT_LOGGING\nLogLevel Logger::currentLevel = LOG_LEVEL_INFO;") != std::string::npos);
-    TEST_ASSERT_TRUE(overlayHdr.find("NoOpFighterOverlay") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("using ActiveFighterOverlay = FighterEngine;") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("NoOpFighterOverlay") == std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("globalEnabled && (overlays.fighter != FighterOverride::Disabled)") != std::string::npos);
     TEST_ASSERT_TRUE(overlayHdr.find("HARDWARE_PROFILE_ESP32_DEV") == std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("composeStreamFrameOnCore0") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("currentFrameBuffer") == std::string::npos);
 }
 
 // =========================================================================
