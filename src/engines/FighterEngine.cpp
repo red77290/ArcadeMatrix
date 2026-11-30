@@ -1,7 +1,8 @@
 #include "../core/SDUtils.h"
+#include "../hal/BuildCapabilities.h"
 #include "FighterEngine.h"
 
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_PSRAM_FEATURES
 #include <ArduinoJson.h>
 #include "../core/Logger.h"
 #include "../core/ConfigLoader.h"
@@ -1454,4 +1455,4 @@ FighterEngine* FighterEngine::s_lastInstance = nullptr;
 String FighterEngine::debugStatusJson() {
     return "{\"instantiated\":false}";
 }
-#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#endif // AM_CAP_PSRAM_FEATURES

@@ -4,7 +4,7 @@
 
 GyroHAL gyroHAL;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_ENV_SENSORS
 
 GyroHAL::GyroHAL()
     : _wire(nullptr), _type(GyroType::NONE), _i2cAddr(0),

@@ -1,8 +1,9 @@
+#include "../hal/BuildCapabilities.h"
 #include "AudioAnalysisService.h"
 
 AudioAnalysisService audioAnalysisService;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM
 
 AudioAnalysisService::AudioAnalysisService() {}
 void AudioAnalysisService::reset() {}

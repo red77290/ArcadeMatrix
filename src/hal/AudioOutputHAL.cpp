@@ -3,7 +3,7 @@
 
 AudioOutputHAL audioOutputHAL;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM
 
 AudioOutputHAL::AudioOutputHAL()
     : _initialized(false), _volume(80), _volumeScale(0.8f) {}

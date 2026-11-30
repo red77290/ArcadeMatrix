@@ -3722,7 +3722,7 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     }
 
     // Non-PSRAM boards (`esp32dev`) NEVER perform live HTTPS catalog downloads: SD-only!
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PSRAM_FEATURES
     (void)reqId;
     (void)session;
     outDefinitive404 = sdChecked;
@@ -3898,7 +3898,7 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
         copySafeCStr(outCatalogPath, outCatalogCap, finalPath);
     }
     return committed;
-#endif // defined(HARDWARE_PROFILE_ESP32_DEV)
+#endif // !AM_CAP_PSRAM_FEATURES
 #else
     (void)folder;
     (void)reqId;
@@ -3970,7 +3970,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
     bool cancelled = false;
     bool scannedFromPsram = false;
 
-#if !defined(HARDWARE_PROFILE_ESP32_DEV)
+#if AM_CAP_PSRAM_FEATURES
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
     if (hasPsram) {
         if (!m_cachedCatalogPsram || m_cachedCatalogLen < 4U ||
@@ -4070,7 +4070,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
             esp_task_wdt_reset();
         }
     }
-#endif // !defined(HARDWARE_PROFILE_ESP32_DEV)
+#endif // AM_CAP_PSRAM_FEATURES
 
     if (!cancelled && !scannedFromPsram) {
         static constexpr size_t kScanChunkBytes = 2048U;
@@ -4180,7 +4180,7 @@ bool FrontendSyncEngine::downloadExactPixelcadeFile(
     if (outSavedPath && outCap > 0U) outSavedPath[0] = '\0';
     if (outDefinitive404) *outDefinitive404 = false;
     if (outPermanentSkip) *outPermanentSkip = false;
-#if defined(ESP32) && !defined(UNIT_TEST) && !defined(HARDWARE_PROFILE_ESP32_DEV)
+#if defined(ESP32) && !defined(UNIT_TEST) && AM_CAP_PSRAM_FEATURES
     if (!hardwareHAL.capabilities().hasPsram) {
         return false;
     }

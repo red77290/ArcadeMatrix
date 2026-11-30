@@ -1,9 +1,10 @@
 #include "TempEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
 #include "../core/BuildInfo.h"
 
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_ENV_SENSORS
 
 extern ConfigLoader config;
 
@@ -177,7 +178,7 @@ void TempEngine::render(EngineContext* context) {
     }
 }
 
-#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#endif // AM_CAP_ENV_SENSORS
 
 EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_temp;
@@ -193,11 +194,7 @@ EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
         ConfigField("temp_offset_x", ConfigType::INTEGER, "Offset X", "Horizontal pixel shift", "0", false, "-64", "64", "1", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("temp_offset_y", ConfigType::INTEGER, "Offset Y", "Vertical pixel shift", "0", false, "-32", "32", "1", "", "", false, "", ValidationPolicy::Clamp)
     };
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
-    desc_temp.factory = nullptr;
-#else
-    desc_temp.factory = []() { return std::unique_ptr<IEngine>(new TempEngine()); };
-#endif
+    desc_temp.factory = AM_ENGINE_FACTORY_IF(AM_CAP_ENV_SENSORS, TempEngine);
     return desc_temp;
 }
 

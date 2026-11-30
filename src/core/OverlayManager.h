@@ -3,10 +3,28 @@
 #include <Arduino.h>
 #include <memory>
 #include "../../include/core/EngineContract.h"
+#include "../hal/BuildCapabilities.h"
 #include "ConfigLoader.h"
 #include "Core0Lifecycle.h"
 #include "../engines/FighterEngine.h"
 #include "Logger.h"
+
+#if AM_CAP_PSRAM_FEATURES
+using ActiveFighterOverlay = FighterEngine;
+#else
+class NoOpFighterOverlay final : public IEngine {
+public:
+    EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
+    void activate() override {}
+    void update(EngineContext*) override {}
+    void render(EngineContext*) override {}
+    void deactivate() override {}
+    void onConfigChanged(const EngineConfig*) override {}
+    void onDisplayGeometryChanged(const DisplayGeometry&) override {}
+    bool isActive() const { return false; }
+};
+using ActiveFighterOverlay = NoOpFighterOverlay;
+#endif
 
 /**
  * @class OverlayManager
@@ -28,13 +46,9 @@ public:
     }
 
     void onDisplayGeometryChanged(const DisplayGeometry& geometry) override {
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterOverlay) {
             _fighterOverlay->onDisplayGeometryChanged(geometry);
         }
-#else
-        (void)geometry;
-#endif
     }
 
     /**
@@ -42,11 +56,8 @@ public:
      * @param overlays Requested overlay switches from the current rotation slot (or empty when preempted).
      */
     void configure(const OverlayConfig& overlays) {
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
-        (void)overlays;
-        _fighterActive = false;
-#else
-        if (!_config) {
+        static constexpr bool kFighterBuildEnabled = (AM_CAP_PSRAM_FEATURES != 0);
+        if (!kFighterBuildEnabled || !_config) {
             _fighterActive = false;
             return;
         }
@@ -61,7 +72,7 @@ public:
         if (shouldBeActive) {
             if (!_fighterOverlay) {
                 LOGI("OverlayManager", "Lazy-instantiating FighterEngine overlay...");
-                _fighterOverlay = std::unique_ptr<FighterEngine>(new FighterEngine());
+                _fighterOverlay = std::unique_ptr<ActiveFighterOverlay>(new ActiveFighterOverlay());
                 if (_context) {
                     _fighterOverlay->initialize(_context, nullptr);
                 }
@@ -81,57 +92,39 @@ public:
                 Core0LifecycleDispatcher::instance().retire(std::move(_fighterOverlay));
             }
         }
-#endif
     }
 
     void update() {
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay && _context) {
             _fighterOverlay->update(_context);
         }
-#endif
     }
 
     void render() {
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay && _context) {
             _fighterOverlay->render(_context);
         }
-#endif
     }
 
     void deactivate() {
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterActive && _fighterOverlay) {
             _fighterOverlay->deactivate();
             _fighterActive = false;
         }
-#else
-        _fighterActive = false;
-#endif
     }
 
     void onConfigChanged() {
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
         if (_fighterOverlay) {
             _fighterOverlay->onConfigChanged(nullptr);
         }
-#endif
     }
 
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
     bool isActive() const { return _fighterActive && _fighterOverlay && _fighterOverlay->isActive(); }
     bool hasInstantiatedFighter() const { return _fighterOverlay != nullptr; }
-#else
-    bool isActive() const { return false; }
-    bool hasInstantiatedFighter() const { return false; }
-#endif
 
 private:
     EngineContext* _context = nullptr;
     ConfigLoader* _config = nullptr;
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
-    std::unique_ptr<FighterEngine> _fighterOverlay;
-#endif
+    std::unique_ptr<ActiveFighterOverlay> _fighterOverlay;
     bool _fighterActive = false;
 };

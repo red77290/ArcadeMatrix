@@ -1,6 +1,6 @@
 #include "AirPlayAudioService.h"
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM
 
 AirPlayAudioService airPlayAudioService;
 

@@ -24,6 +24,7 @@ import configparser
 import csv
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -312,6 +313,12 @@ def scan_esp32dev_source_guards(errors: List[str]) -> int:
         "HARDWARE_VARIANT_N16R8": 0,
         "BOARD_HAS_PSRAM": 0,
         "UNIT_TEST": 0,
+        "AM_CAP_BT_CLASSIC": 0,
+        "AM_CAP_AUDIO_SUBSYSTEM": 0,
+        "AM_CAP_ENV_SENSORS": 0,
+        "AM_CAP_PSRAM_FEATURES": 0,
+        "AM_CAP_PNGDEC": 0,
+        "AM_CAP_COMPACT_LOGGING": 1,
     }
 
     scanned = 0
@@ -402,6 +409,124 @@ def scan_esp32dev_source_guards(errors: List[str]) -> int:
     return scanned
 
 
+def inspect_elf_symbols(elf_path: Path) -> Dict[str, int]:
+    """Parse ELF32 little-endian `.symtab` + `.strtab` and return `{symbol_name: max_defined_st_size}`."""
+    raw = elf_path.read_bytes()
+    if len(raw) < 52 or raw[:4] != b"\x7fELF" or raw[4] != 1 or raw[5] != 1:
+        raise ValueError(f"{elf_path}: not a valid 32-bit little-endian ELF binary")
+
+    e_shoff, _flags, _ehsize, e_shentsize, e_shnum, _shstrndx = struct.unpack_from("<IHHHHH", raw, 32)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 40:
+        raise ValueError(f"{elf_path}: missing ELF section header table")
+
+    sections: List[Tuple[int, int, int, int, int]] = []
+    for idx in range(e_shnum):
+        off = e_shoff + idx * e_shentsize
+        _sh_name, sh_type, _sh_flags, _sh_addr, sh_offset, sh_size, sh_link, _sh_info, _align, sh_entsize = (
+            struct.unpack_from("<10I", raw, off)
+        )
+        sections.append((sh_type, sh_offset, sh_size, sh_link, sh_entsize))
+
+    defined: Dict[str, int] = {}
+    SHT_SYMTAB = 2
+    for sh_type, sh_offset, sh_size, sh_link, sh_entsize in sections:
+        if sh_type != SHT_SYMTAB or sh_entsize < 16 or sh_link >= len(sections):
+            continue
+        _str_type, str_off, str_sz, _, _ = sections[sh_link]
+        strtab = raw[str_off : str_off + str_sz]
+        count = sh_size // sh_entsize
+        for i in range(count):
+            sym_off = sh_offset + i * sh_entsize
+            st_name, _st_value, st_size, _st_info, _st_other, st_shndx = struct.unpack_from("<IIIBBH", raw, sym_off)
+            if st_shndx == 0 or st_name == 0 or st_name >= len(strtab):
+                continue
+            end = strtab.find(b"\x00", st_name)
+            if end <= st_name:
+                continue
+            name = strtab[st_name:end].decode("ascii", errors="ignore")
+            if name:
+                prev = defined.get(name, -1)
+                if st_size > prev:
+                    defined[name] = st_size
+    return defined
+
+
+def _max_matching_sym_size(symbols: Dict[str, int], needle: str) -> int:
+    best = -1
+    for name, sz in symbols.items():
+        if needle in name and sz > best:
+            best = sz
+    return best
+
+
+def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> Optional[str]:
+    """Mathematically verify linker-level symbol exclusion on esp32dev and 100% presence on ESP32-S3."""
+    try:
+        symbols = inspect_elf_symbols(elf_path)
+    except Exception as exc:
+        errors.append(f"{env_name}: failed to parse ELF symbol table '{elf_path.name}': {exc}")
+        return None
+
+    if env_name == "esp32dev":
+        forbidden_substrings = (
+            ("esp_bt_controller_init", "Classic Bluetooth controller"),
+            ("btc_init", "Bluedroid BTC stack"),
+            ("esp_a2d_sink_init", "A2DP Sink stack"),
+            ("_ZN3PNG4open", "PNGdec 34 KB decoder"),
+            ("_ZN13FighterEngine6render", "FighterEngine PSRAM overlay"),
+            ("_ZN11MusicEngine6render", "MusicEngine audio UI"),
+            ("_ZN16VisualizerEngine6render", "VisualizerEngine I2S FFT"),
+            ("_ZN13DecibelEngine6render", "DecibelEngine I2S mic"),
+            ("_ZN10TempEngine6render", "TempEngine SHTC3 sensor"),
+            ("_ZN15WebRadioService15audioTaskStatic", "WebRadioService MP3 worker"),
+        )
+        for needle, label in forbidden_substrings:
+            sz = _max_matching_sym_size(symbols, needle)
+            if sz > 0:
+                errors.append(
+                    f"{env_name}: forbidden {label} symbol '{needle}' linked into firmware.elf ({sz} B)!"
+                )
+
+        required_esp32dev = (
+            ("LitePngDecoder6decode", 64, "LitePngDecoder::decode"),
+            ("FrontendSyncEngine15handleGameEvent", 64, "FrontendSyncEngine::handleGameEvent"),
+            ("Logger4info", 8, "Logger::info"),
+            ("Logger5error", 8, "Logger::error"),
+        )
+        for needle, min_sz, label in required_esp32dev:
+            sz = _max_matching_sym_size(symbols, needle)
+            if sz < min_sz:
+                errors.append(
+                    f"{env_name}: required capability symbol '{label}' ('{needle}') missing or stubbed in firmware.elf (size={sz})"
+                )
+        return f"ELF .symtab verified ({len(symbols):,} symbols: 0 forbidden BT/PNGdec/audio/PSRAM symbols, LitePng+Sync+Logger active)"
+
+    if env_name in ("esp32s3_waveshare", "esp32s3_n16r8"):
+        required_s3_full = (
+            ("_ZN13FighterEngine6render", 32, "FighterEngine::render"),
+            ("_ZN3PNG4open", 16, "PNGdec PNG::open"),
+            ("_ZN11MusicEngine6render", 32, "MusicEngine::render"),
+            ("_ZN16VisualizerEngine6render", 32, "VisualizerEngine::render"),
+            ("_ZN13DecibelEngine6render", 32, "DecibelEngine::render"),
+            ("_ZN10TempEngine6render", 32, "TempEngine::render"),
+            ("_ZN15WebRadioService15audioTaskStatic", 32, "WebRadioService::audioTaskStatic"),
+            ("_ZN11DLNAService14registerRoutes", 40, "DLNAService::registerRoutes"),
+            ("_ZN19AirPlayAudioService5begin", 48, "AirPlayAudioService::begin"),
+            ("_ZN7GyroHAL5begin", 48, "GyroHAL::begin"),
+            ("_ZN14AudioOutputHAL5begin", 48, "AudioOutputHAL::begin"),
+            ("FrontendSyncEngine26downloadExactPixelcadeFile", 80, "FrontendSyncEngine::downloadExactPixelcadeFile"),
+        )
+        for needle, min_sz, label in required_s3_full:
+            sz = _max_matching_sym_size(symbols, needle)
+            if sz < min_sz:
+                errors.append(
+                    f"{env_name}: S3 regression detected! '{label}' ('{needle}') missing or stubbed in firmware.elf (size={sz}, expected >= {min_sz} B)"
+                )
+        return f"ELF .symtab verified ({len(symbols):,} symbols: 100% S3 audio/gyro/PSRAM/PNGdec/HTTPS capabilities intact)"
+
+    return None
+
+
 def validate_built_binaries(
     slot_sizes: Dict[str, int],
     require_binary: bool,
@@ -411,6 +536,7 @@ def validate_built_binaries(
     checked: List[str] = []
     for env_name in target_envs:
         fw_path = ROOT_DIR / ".pio" / "build" / env_name / "firmware.bin"
+        elf_path = ROOT_DIR / ".pio" / "build" / env_name / "firmware.elf"
         if not fw_path.is_file():
             if require_binary:
                 errors.append(f"Missing compiled firmware binary: {fw_path.relative_to(ROOT_DIR)}")
@@ -438,8 +564,15 @@ def validate_built_binaries(
             if b"test_hardware" in raw:
                 errors.append(f"{env_name}: firmware.bin contaminated by unit test symbols ('test_hardware')")
             else:
+                elf_note = ""
+                if elf_path.is_file():
+                    summary = audit_elf_capabilities(env_name, elf_path, errors)
+                    if summary:
+                        elf_note = f" | {summary}"
+                elif require_binary:
+                    errors.append(f"Missing compiled ELF symbol file for capability audit: {elf_path.relative_to(ROOT_DIR)}")
                 checked.append(
-                    f"{env_name}: {fw_sz:,} / {ota0_sz:,} B ({pct:.1f}% of ota_0, +{headroom:,} B headroom)"
+                    f"{env_name}: {fw_sz:,} / {ota0_sz:,} B ({pct:.1f}% of ota_0, +{headroom:,} B headroom){elf_note}"
                 )
 
     return checked

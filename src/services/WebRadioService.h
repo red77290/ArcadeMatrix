@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "../core/AudioHub.h"
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
@@ -52,7 +52,7 @@ public:
 
 private:
     volatile bool _isPlaying;
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
     std::mutex _mutex;
     WiFiClient _client;
     WiFiClientSecure _secureClient;

@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "../hal/BuildCapabilities.h"
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <ESPAsyncWebServer.h>
@@ -44,7 +45,7 @@ public:
 private:
     bool _running;
     String _friendlyName;
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
     WiFiUDP _udp;
     String _uuid;
     String _currentUri;

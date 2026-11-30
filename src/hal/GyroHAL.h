@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#include "BuildCapabilities.h"
+#if !AM_CAP_ENV_SENSORS
 class TwoWire;
 #else
 #include <Wire.h>
@@ -48,7 +49,7 @@ public:
      * @param wire Pointer to TwoWire bus (default &Wire)
      * @return true if a compatible sensor was found and initialized.
      */
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_ENV_SENSORS
     bool begin(TwoWire* wire = nullptr);
 #else
     bool begin(TwoWire* wire = &Wire);

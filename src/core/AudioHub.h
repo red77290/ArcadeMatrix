@@ -153,7 +153,7 @@ public:
     static const char* getSourceName(AudioSource src);
 
 private:
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
     std::mutex _mutex;
     AudioPlaybackState _state;
     AudioPlaybackStatePOD _podBuffers[2];

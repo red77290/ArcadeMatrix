@@ -3,7 +3,7 @@
 
 AudioHub audioHub;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM
 
 AudioHub::AudioHub() : _activeSource(AudioSource::NONE) {}
 bool AudioHub::begin() { return true; }

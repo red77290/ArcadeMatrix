@@ -419,6 +419,7 @@ void AppRuntime::initialize() {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
             LOGW("WiFi", "Wi-Fi disconnected (reason: %d)", info.wifi_sta_disconnected.reason);
         } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+            BoardProfile::current().configureWifiTxPower();
             WiFi.setSleep(false);
             LOGI("WiFi", "Wi-Fi Connected! IP Address: %s", WiFi.localIP().toString().c_str());
             const ip_addr_t* dhcpDns = dns_getserver(0);
@@ -1128,7 +1129,7 @@ void AppRuntime::update() {
 
     if (m_matrixRecovery.headlessMode) {
         static unsigned long lastHeadlessWifiCheck = millis();
-        if (snapshot.wifi.ssid.length() > 0 && millis() - lastHeadlessWifiCheck > 60000) {
+        if (snapshot.wifi.ssid.length() > 0 && millis() - lastHeadlessWifiCheck > 10000) {
             lastHeadlessWifiCheck = millis();
             if (WiFi.status() != WL_CONNECTED) {
                 WiFi.reconnect();
@@ -1149,9 +1150,9 @@ void AppRuntime::update() {
 
     audioSessionManager.update(snapshot);
 
-    // Non-blocking Wi-Fi background health check
+    // Non-blocking Wi-Fi background health check (10 s cadence recovers rapidly from missed 1-shot auto-reconnect)
     static unsigned long lastWifiCheck = millis();
-    if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 60000) {
+    if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 10000) {
         lastWifiCheck = millis();
         if (WiFi.status() != WL_CONNECTED) {
             LOGW("WiFi", "Wi-Fi disconnected (status=%d), requesting background reconnect...", WiFi.status());

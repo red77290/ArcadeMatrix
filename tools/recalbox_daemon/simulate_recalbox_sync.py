@@ -32,7 +32,7 @@ DEFAULT_MQTT_PORT = 1883
 DEFAULT_DELAY_MS = 100
 DEFAULT_CARDS_WAIT_S = 16.0
 DEFAULT_CELEBRATION_WAIT_S = 8.0
-HTTP_DISCOVERY_TIMEOUT_S = 0.4
+HTTP_DISCOVERY_TIMEOUT_S = 0.65
 
 SYSTEM_STEPS: List[str] = ["cps3", "cps2", "cps1"]
 
@@ -191,12 +191,42 @@ def parse_host_and_optional_port(raw_target: str, default_port: int) -> Tuple[st
     return cleaned, default_port, False
 
 
+def _abort_close_socket(sock: Optional[socket.socket]) -> None:
+    """Close failed/timed-out socket with `SO_LINGER={1,0}` (`RST`) so ESP32 LwIP frees the PCB immediately."""
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def _build_simulator_client_id() -> str:
+    """Deterministic host-scoped MQTT ClientId matching `arcadematrix_daemon.py`.
+
+    Ensures `EmbeddedMqttBroker::on_connected()` on ESP32 immediately evicts any half-open
+    zombie socket left behind if a prior simulator run was interrupted (`Ctrl+C`) or hit Wi-Fi loss.
+    """
+    host_tag = ""
+    try:
+        raw_h = socket.gethostname()
+        host_tag = "".join(ch for ch in raw_h if ch.isalnum())[:12]
+    except OSError:
+        pass
+    return f"am_sim_{host_tag or 'host'}"[:23]
+
+
 def _http_probe_broker_target(
     host: str, http_port: int, timeout_s: float = HTTP_DISCOVERY_TIMEOUT_S
 ) -> Optional[Tuple[str, int]]:
     """Query `GET http://<host>:<http_port>/api/mqtt/broker-target` with bounded wall-clock timeout."""
     deadline = time.perf_counter() + timeout_s
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    clean_eof = False
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         rem = deadline - time.perf_counter()
@@ -222,6 +252,7 @@ def _http_probe_broker_target(
             sock.settimeout(rem)
             chunk = sock.recv(1024)
             if not chunk:
+                clean_eof = True
                 break
             buf.extend(chunk)
             if header_end < 0:
@@ -236,6 +267,7 @@ def _http_probe_broker_target(
                             except ValueError:
                                 content_len = None
             if header_end >= 0 and content_len is not None and len(buf) >= header_end + content_len:
+                clean_eof = True
                 break
 
         if header_end < 0:
@@ -257,10 +289,13 @@ def _http_probe_broker_target(
     except (OSError, ValueError, TypeError):
         return None
     finally:
-        try:
-            sock.close()
-        except OSError:
-            pass
+        if clean_eof:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        else:
+            _abort_close_socket(sock)
 
 
 def resolve_mqtt_endpoint(
@@ -394,27 +429,30 @@ def open_mqtt_session(
     username: str = "",
     password: str = "",
     connect_timeout_s: float = 3.0,
+    max_attempts: int = 2,
 ) -> socket.socket:
-    """Open persistent MQTT v3.1.1 TCP socket with `TCP_NODELAY = 1` and verify `CONNACK`."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.settimeout(connect_timeout_s)
-        sock.connect((host, port))
-
-        client_id = f"am-recalbox-sim-{os.getpid() & 0xFFFF:04x}"
-        sock.sendall(build_mqtt_connect_packet(client_id, username=username, password=password))
-
-        connack = _recv_exact(sock, 4)
-        if connack[0] != 0x20 or connack[1] != 0x02 or connack[3] != 0x00:
-            raise ConnectionError(f"MQTT CONNACK rejected by {host}:{port} (rc={connack[3]})")
-        return sock
-    except Exception:
+    """Open persistent MQTT v3.1.1 TCP socket with `TCP_NODELAY = 1`, session takeover & 1-retry resilience."""
+    client_id = _build_simulator_client_id()
+    last_exc: Optional[Exception] = None
+    for attempt in range(max(1, max_attempts)):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            sock.close()
-        except OSError:
-            pass
-        raise
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.settimeout(connect_timeout_s)
+            sock.connect((host, port))
+            sock.sendall(build_mqtt_connect_packet(client_id, username=username, password=password))
+
+            connack = _recv_exact(sock, 4)
+            if connack[0] != 0x20 or connack[1] != 0x02 or connack[3] != 0x00:
+                raise ConnectionError(f"MQTT CONNACK rejected by {host}:{port} (rc={connack[3]})")
+            return sock
+        except Exception as exc:
+            last_exc = exc
+            _abort_close_socket(sock)
+            if attempt + 1 < max_attempts:
+                time.sleep(0.25)
+    assert last_exc is not None
+    raise last_exc
 
 
 def _sleep_with_mqtt_keepalive(sock: socket.socket, duration_s: float) -> None:

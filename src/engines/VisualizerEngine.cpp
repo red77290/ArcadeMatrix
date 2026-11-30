@@ -1,10 +1,11 @@
 #include "VisualizerEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
 #include "../core/BuildInfo.h"
 #include <math.h>
 
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
 
 extern ConfigLoader config;
 
@@ -240,7 +241,7 @@ void VisualizerEngine::render(EngineContext* context) {
     }
 }
 
-#endif // !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#endif // AM_CAP_AUDIO_SUBSYSTEM
 
 EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_visualizer;
@@ -260,11 +261,7 @@ EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
         ConfigField("sensitivity", ConfigType::INTEGER, "Sensitivity", "Microphone sensitivity", "5", false, "1", "10", "1", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("gain", ConfigType::FLOAT, "Mic Gain", "Audio gain multiplier", "1.0", false, "0.1", "5.0", "0.1", "", "", false, "", ValidationPolicy::Clamp)
     };
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
-    desc_visualizer.factory = nullptr;
-#else
-    desc_visualizer.factory = []() { return std::unique_ptr<IEngine>(new VisualizerEngine()); };
-#endif
+    desc_visualizer.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, VisualizerEngine);
     return desc_visualizer;
 }
 

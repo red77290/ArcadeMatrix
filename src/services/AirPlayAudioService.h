@@ -46,7 +46,7 @@ private:
     bool _running;
     bool _isStreaming;
     String _serviceName;
-#if !defined(HARDWARE_PROFILE_ESP32_DEV) || defined(UNIT_TEST)
+#if AM_CAP_AUDIO_SUBSYSTEM
     WiFiServer _rtspServer;
     WiFiClient _rtspClient;
     WiFiUDP _audioUdp;

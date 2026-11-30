@@ -1,8 +1,9 @@
+#include "../hal/BuildCapabilities.h"
 #include "AudioSessionManager.h"
 
 AudioSessionManager audioSessionManager;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM
 
 AudioSessionManager::AudioSessionManager() : m_hasActiveEngine(false), m_lastConfigVersion(0) {}
 void AudioSessionManager::begin() {}

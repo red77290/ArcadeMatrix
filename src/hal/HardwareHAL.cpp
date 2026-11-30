@@ -4,7 +4,7 @@
 HardwareHAL hardwareHAL;
 std::mutex g_i2cMutex;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV) && !defined(UNIT_TEST)
+#if !AM_CAP_AUDIO_SUBSYSTEM && !AM_CAP_ENV_SENSORS
 
 HardwareHAL::HardwareHAL()
     : audioSamplingEnabled(false), audioActive(false), micGain(1.0f),
