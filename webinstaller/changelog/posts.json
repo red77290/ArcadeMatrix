@@ -1,7 +1,57 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.4",
+  "latest_version": "v4.3.5",
   "posts": [
+    {
+      "version": "v4.3.5",
+      "date": "2026-11-30",
+      "channel": "stable",
+      "tags": ["FIX", "PERF", "FEAT"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.5",
+      "title": {
+        "en": "Dedicated Classic ESP32 (esp32dev 4 MB) Release: Dual-OTA Restored, Instant Wheel Sync, Serial Logs & Wi-Fi Hardening",
+        "fr": "Version Dédiée ESP32 Classique (esp32dev 4 Mo) : Dual-OTA Rétabli, Sync Roue Instantanée, Logs Série & Stabilité Wi-Fi",
+        "es": "Versión Dedicada ESP32 Clásico (esp32dev 4 MB): Dual-OTA Restaurado, Sync de Rueda Instantáneo, Logs Serie y Estabilidad Wi-Fi"
+      },
+      "summary": {
+        "en": "Dedicated release for Classic ESP32 (esp32dev, 4 MB Flash without PSRAM — ESP32-S3 builds remain 100% untouched, verified by CI ELF symbol audits): restores symmetric 4 MB Dual-OTA updates (WebUI + GitHub Auto-OTA), accelerates SPI MicroSD Console Sync wheel marquees (~3 ms vs ~800 ms), restores operational Serial logs, hardens Wi-Fi/MQTT session recovery, and adds the standalone Recalbox QoS 1 wheel, scoring & achievement simulator.",
+        "fr": "Mise à jour dédiée à l'ESP32 Classique (esp32dev, 4 Mo Flash sans PSRAM — les builds ESP32-S3 restent 100 % intacts, vérifié par audit CI des symboles ELF) : rétablit les mises à jour Dual-OTA 4 Mo sans câble (WebUI + Auto-OTA GitHub), accélère les marquees Sync Console sur MicroSD SPI (~3 ms au lieu de ~800 ms), restaure les logs série opérationnels, renforce la reprise Wi-Fi/MQTT et ajoute le simulateur autonome Recalbox QoS 1 (roue + scores + trophées).",
+        "es": "Actualización dedicada al ESP32 Clásico (esp32dev, 4 MB Flash sin PSRAM — las compilaciones ESP32-S3 permanecen 100 % intactas, verificado por auditoría CI de símbolos ELF): restaura actualizaciones Dual-OTA de 4 MB sin cable (WebUI + Auto-OTA GitHub), acelera los marquees de Sync Consola en MicroSD SPI (~3 ms frente a ~800 ms), restaura los logs serie operativos, refuerza la recuperación Wi-Fi/MQTT y añade el simulador autónomo Recalbox QoS 1."
+      },
+      "before_after": {
+        "before": {
+          "en": "On 4 MB esp32dev, huge_app.csv disabled wireless OTA updates, scanning the 11,308-file /pixelcade/mame folder stalled SPI SD wheel scrolling, CORE_DEBUG_LEVEL=0 silenced runtime Serial logs, and missed Wi-Fi reconnects waited 60 s.",
+          "fr": "Sur esp32dev 4 Mo, huge_app.csv bloquait les mises à jour OTA Wi-Fi, le scan des 11 308 fichiers de /pixelcade/mame figeait le défilement roue sur SD SPI, CORE_DEBUG_LEVEL=0 rendait les logs série muets et une reconnexion Wi-Fi manquée attendait 60 s.",
+          "es": "En esp32dev de 4 MB, huge_app.csv impedía actualizaciones OTA por Wi-Fi, escanear los 11.308 archivos de /pixelcade/mame frenaba la rueda en SD SPI, CORE_DEBUG_LEVEL=0 silenciaba los logs serie y una reconexión Wi-Fi fallida esperaba 60 s."
+        },
+        "after": {
+          "en": "Symmetric Dual-OTA (ota_0 = ota_1 = 0x1F0000, +36.9 KB headroom), ~3 ms sub-system SD marquee lookup at 60 Hz, live operational Serial telemetry, 10 s Wi-Fi self-healing with 17 dBm TX cap, and CI-verified zero S3 regression.",
+          "fr": "Dual-OTA symétrique (ota_0 = ota_1 = 0x1F0000, +36,9 Ko de marge), recherche SD sous-systèmes en ~3 ms à 60 Hz, logs série opérationnels actifs, reprise Wi-Fi en 10 s bridée à 17 dBm et zéro régression S3 prouvée en CI.",
+          "es": "Dual-OTA simétrico (ota_0 = ota_1 = 0x1F0000, +36,9 KB de margen), búsqueda SD de subsistemas en ~3 ms a 60 Hz, telemetría serie operativa activa, autorrecuperación Wi-Fi en 10 s a 17 dBm y cero regresión S3 verificada en CI."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX (`esp32dev`) — Restored 4 MB Dual-OTA (`partitions/esp32dev_ota_4MB.csv`, `firmware-esp32dev.bin = 1,994,656 B`, `+36.9 KB` headroom) + OTA DRAM quiescence; boards on `v4.3.4` (`huge_app.csv`) need one USB Web Installer flash to install the Dual-OTA partition table.",
+          "PERF (`esp32dev`) — Instant Console Sync wheel marquees on SPI SD: probes compact sub-folders (`capcom_play_system*`, `neogeo`, `cave` ~3 ms) before `/pixelcade/mame` (11,308 files), `<system>.png` first, `80 ms` coalesce cap, and `60 Hz` scheduling.",
+          "FIX (`esp32dev`) — Restored operational Serial logs (`LOG_LEVEL_INFO` + `AM_CAP_COMPACT_LOGGING` for `System`, `WiFi`, `SD`, `RetroFrontend`, `GifEngine`, `OTA`, `Matrix`, `RenderStats`, `AppRuntime`) and hardened Wi-Fi recovery (`10 s` watchdog + `17 dBm` cap on reconnect).",
+          "FEAT — Added Kconfig-style `BuildCapabilities.h` (`AM_CAP_*`) with CI ELF `.symtab` linker verification (guaranteeing 0 regression on `esp32s3_waveshare` / `esp32s3_n16r8`), `simulate_recalbox_sync.py` QoS 1 simulator (wheel + Hall of Fame/RA + celebrations), and macOS APFS `pixelcade_sync.sh` fix."
+        ],
+        "fr": [
+          "FIX (`esp32dev`) — Dual-OTA 4 Mo rétabli (`partitions/esp32dev_ota_4MB.csv`, `firmware-esp32dev.bin = 1 994 656 o`, `+36,9 Ko` de marge) + quiescence DRAM OTA ; un flash USB unique via le Web Installer est requis si la carte était en `v4.3.4` (`huge_app.csv`).",
+          "PERF (`esp32dev`) — Marquees roue Sync Console instantanés sur SD SPI : priorité aux sous-dossiers compacts (`capcom_play_system*`, `neogeo`, `cave` ~3 ms) avant `/pixelcade/mame` (11 308 fichiers), `<system>.png` direct, plafond `80 ms` et cadence `60 Hz`.",
+          "FIX (`esp32dev`) — Logs série opérationnels restaurés (`LOG_LEVEL_INFO` + `AM_CAP_COMPACT_LOGGING` sur `System`, `WiFi`, `SD`, `RetroFrontend`, `GifEngine`, `OTA`, `Matrix`, `RenderStats`, `AppRuntime`) et reprise Wi-Fi durcie (watchdog `10 s` + bride `17 dBm` à chaque reconnexion).",
+          "FEAT — Architecture `BuildCapabilities.h` (`AM_CAP_*`) avec audit CI `.symtab` du linker (garantissant 0 régression sur `esp32s3_waveshare` / `esp32s3_n16r8`), simulateur QoS 1 `simulate_recalbox_sync.py` (roue + Hall of Fame/RA + célébrations) et correctif macOS APFS dans `pixelcade_sync.sh`."
+        ],
+        "es": [
+          "FIX (`esp32dev`) — Dual-OTA de 4 MB restaurado (`partitions/esp32dev_ota_4MB.csv`, `firmware-esp32dev.bin = 1.994.656 B`, `+36,9 KB` de margen) + quiescencia DRAM OTA; las placas en `v4.3.4` (`huge_app.csv`) requieren un flasheo USB único vía Web Installer.",
+          "PERF (`esp32dev`) — Marquees de rueda Sync Consola instantáneos en SD SPI: prioriza subcarpetas compactas (`capcom_play_system*`, `neogeo`, `cave` ~3 ms) antes que `/pixelcade/mame` (11.308 archivos), `<system>.png` directo, tope de `80 ms` y cadencia de `60 Hz`.",
+          "FIX (`esp32dev`) — Logs serie operativos restaurados (`LOG_LEVEL_INFO` + `AM_CAP_COMPACT_LOGGING`) y recuperación Wi-Fi reforzada (watchdog `10 s` + límite `17 dBm` al reconectar).",
+          "FEAT — Arquitectura `BuildCapabilities.h` (`AM_CAP_*`) con auditoría CI `.symtab` del enlazador (cero regresión en `esp32s3_waveshare` / `esp32s3_n16r8`), simulador QoS 1 `simulate_recalbox_sync.py` (rueda + Hall of Fame/RA + celebraciones) y corrección macOS APFS en `pixelcade_sync.sh`."
+        ]
+      }
+    },
     {
       "version": "v4.3.4",
       "date": "2026-11-29",
