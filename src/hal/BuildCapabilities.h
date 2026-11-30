@@ -25,6 +25,19 @@
 #define AM_INTERNAL_CONSTRAINED_4MB_TIER 0
 #endif
 
+// Under `pio test -e esp32dev`, PlatformIO inherits `[env:esp32dev]`'s `-D AM_CAP_*=0` flags alongside `-D UNIT_TEST`.
+// Re-enable testable engine/service subsystems so `test_engines` / `test_core` link against full engine implementations.
+#if AM_INTERNAL_TEST_FULL_CAPS
+#undef AM_CAP_AUDIO_SUBSYSTEM
+#define AM_CAP_AUDIO_SUBSYSTEM 1
+#undef AM_CAP_ENV_SENSORS
+#define AM_CAP_ENV_SENSORS 1
+#undef AM_CAP_PSRAM_FEATURES
+#define AM_CAP_PSRAM_FEATURES 1
+#undef AM_CAP_COMPACT_LOGGING
+#define AM_CAP_COMPACT_LOGGING 0
+#endif
+
 /**
  * Classic Bluetooth A2DP/Bluedroid/BTDM stack (~700 KB Flash, incompatible with 4 MB Dual-OTA).
  */

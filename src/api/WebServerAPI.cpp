@@ -3379,7 +3379,7 @@ void WebServerAPI::setupRoutes() {
 
     // API: POST /api/ota/auto-update (Autonomous ESP32 background download & flash)
     // Registered BEFORE generic /api/ota to prevent ESPAsyncWebServer prefix matching collision
-    AsyncCallbackJsonWebHandler* autoOtaHandler = new AsyncCallbackJsonWebHandler("/api/ota/auto-update", [enterOtaMemoryMode](AsyncWebServerRequest *request, JsonVariant &json) {
+    AsyncCallbackJsonWebHandler* autoOtaHandler = new AsyncCallbackJsonWebHandler("/api/ota/auto-update", [](AsyncWebServerRequest *request, JsonVariant &json) {
         if (!checkAuth(request)) return;
         if (!json.is<JsonObject>()) {
             request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid JSON payload\"}");
@@ -3489,7 +3489,7 @@ void WebServerAPI::setupRoutes() {
     server.addHandler(autoOtaHandler);
 
     // API: OTA Firmware Update (/api/update and /api/ota alias)
-    auto otaResponseHandler = [leaveOtaMemoryMode](AsyncWebServerRequest *request) {
+    auto otaResponseHandler = [](AsyncWebServerRequest *request) {
         if (!checkAuth(request)) return;
         bool shouldReboot = s_otaUploadSuccess.exchange(false) && !Update.hasError();
         AsyncWebServerResponse *response = request->beginResponse(
@@ -3523,7 +3523,7 @@ void WebServerAPI::setupRoutes() {
         }
     };
 
-    auto otaUploadHandler = [enterOtaMemoryMode](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+    auto otaUploadHandler = [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
         if (!WebServerAPI::isRequestAuthorized(request)) return;
         if (!index) {
             s_otaRunning.store(true, std::memory_order_relaxed);
