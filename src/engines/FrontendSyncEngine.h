@@ -400,7 +400,9 @@ private:
     bool m_activeFromShowcase = false;
     char m_activeBrokerHost[96] = "";
     uint16_t m_activeBrokerPort = 1883;
-    char m_activeMarqueePath[128] = "";
+    char m_activeMarqueePath[192] = "";
+    char m_activeBannerTitle[96] = "";
+    char m_activeBannerFallback[96] = "";
     bool m_wasShowingInGame = false;
     bool m_remoteSyncDispatched = false;
     bool m_mappingsLoaded = false;
@@ -485,9 +487,9 @@ private:
     struct ArtDownloadJobSlot {
         char primaryFolder[36] = "";
         char secondaryFolder[36] = "";
-        char query[96] = "";
+        char query[144] = "";
         char title[96] = "";
-        char localStem[96] = "";
+        char localStem[144] = "";
         uint32_t reqId = 0;
         uint32_t negHash = 0;
         bool isSystem = false;
@@ -495,7 +497,7 @@ private:
     };
 
     struct ArtDownloadResultSlot {
-        char savedPath[128] = "";
+        char savedPath[192] = "";
         uint32_t reqId = 0;
         uint32_t missingHash = 0;
         bool downloaded = false;
@@ -622,6 +624,13 @@ private:
         bool& outDefinitive404,
         char* outCatalogPath = nullptr,
         size_t outCatalogCap = 0
+    );
+    bool binarySearchCatalogForGameJob(
+        const char* catalogPath,
+        const ArtDownloadJobSlot& job,
+        const char* cleanGameStripped,
+        char* outMatchedFilename,
+        size_t outCap
     );
     bool findMatchInCatalogFile(
         const char* catalogPath,

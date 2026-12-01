@@ -84,6 +84,14 @@ public:
 
     static String urlEncodeSegment(const char* raw);
     static uint32_t hashArtKey(const char* folder, const char* name);
+
+    using CatalogReadAtFn = size_t (*)(void* ctx, uint32_t offset, uint8_t* dst, size_t len);
+    static bool binarySearchExactCatalogLine(
+        uint32_t fileSize,
+        CatalogReadAtFn readAt,
+        void* ctx,
+        const char* exactFilename
+    );
 };
 
 } // namespace engines

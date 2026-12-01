@@ -5328,6 +5328,100 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(webHtml.find("const progressInterval = setInterval(") == std::string::npos);
 }
 
+void test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handoff(void) {
+    using engines::PixelcadeArtResolver;
+
+    // 1. Build a deterministic 12,000-line sorted catalog (> 180 KB, mirroring `mame.txt` + `snes.txt`)
+    std::vector<std::string> entries;
+    entries.reserve(13520U);
+    entries.push_back("005.png");
+    entries.push_back("1941.png");
+    entries.push_back("3 Games in 1 - Rugrats - I Gotta Go Party + SpongeBob SquarePants - SuperSponge + Tak and the Power of Juju (Europe) (En+En+En,Fr,De).png");
+    entries.push_back("ActRaiser (USA).png");
+    entries.push_back("ActRaiser.png");
+    entries.push_back("Chrono Trigger (USA).png");
+    entries.push_back("Chrono Trigger.png");
+    entries.push_back("mslug.png");
+    entries.push_back("sf2.png");
+    entries.push_back("sf2ce.png");
+    entries.push_back("sfiii3.gif");
+    entries.push_back("zupapa.png");
+    entries.push_back("zwackery.png");
+    for (unsigned i = 0U; i < 13500U; ++i) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "rom_%05u.png", i);
+        entries.push_back(buf);
+    }
+    std::sort(entries.begin(), entries.end());
+
+    std::string catalogBlob;
+    catalogBlob.reserve(entries.size() * 18U);
+    for (size_t i = 0U; i < entries.size(); ++i) {
+        catalogBlob += entries[i];
+        // Mix CRLF and LF line endings to verify robustness
+        catalogBlob += ((i & 1U) != 0U) ? "\r\n" : "\n";
+    }
+    TEST_ASSERT_TRUE(catalogBlob.size() > 180000U);
+
+    struct MemCatalogCtx {
+        const uint8_t* data;
+        uint32_t size;
+        uint32_t readCalls;
+        static size_t readAt(void* rawCtx, uint32_t offset, uint8_t* dst, size_t len) {
+            auto* c = static_cast<MemCatalogCtx*>(rawCtx);
+            c->readCalls++;
+            if (offset >= c->size || len == 0U) return 0U;
+            const size_t avail = static_cast<size_t>(c->size - offset);
+            const size_t n = (len < avail) ? len : avail;
+            memcpy(dst, c->data + offset, n);
+            return n;
+        }
+    };
+
+    auto checkSearch = [&](const char* needle, bool expected) {
+        MemCatalogCtx ctx{
+            reinterpret_cast<const uint8_t*>(catalogBlob.data()),
+            static_cast<uint32_t>(catalogBlob.size()),
+            0U
+        };
+        const bool got = PixelcadeArtResolver::binarySearchExactCatalogLine(
+            ctx.size, &MemCatalogCtx::readAt, &ctx, needle
+        );
+        TEST_ASSERT_EQUAL_MESSAGE(expected, got, needle);
+        TEST_ASSERT_TRUE_MESSAGE(ctx.readCalls <= 18U, "Binary search exceeded O(log N) read budget");
+    };
+
+    // Exact hits: first line, middle, long 141-char filename, GIF, tail, synthetic entries
+    checkSearch("005.png", true);
+    checkSearch("1941.png", true);
+    checkSearch("3 Games in 1 - Rugrats - I Gotta Go Party + SpongeBob SquarePants - SuperSponge + Tak and the Power of Juju (Europe) (En+En+En,Fr,De).png", true);
+    checkSearch("Chrono Trigger.png", true);
+    checkSearch("mslug.png", true);
+    checkSearch("sf2.png", true);
+    checkSearch("sf2ce.png", true);
+    checkSearch("sfiii3.gif", true);
+    checkSearch("rom_00000.png", true);
+    checkSearch("rom_07421.png", true);
+    checkSearch("rom_11999.png", true);
+    checkSearch("zupapa.png", true);
+    checkSearch("zwackery.png", true);
+
+    // Exact non-matches: prefix without ext, before-first, after-last, case difference, missing ROM
+    checkSearch("000_before_first.png", false);
+    checkSearch("sf2", false);
+    checkSearch("sf2.gif", false);
+    checkSearch("chrono trigger.png", false);
+    checkSearch("homebrew_missing_rom.png", false);
+    checkSearch("zzzz_after_last.png", false);
+
+    // 2. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync & CAS worker handoff
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") == std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("NON_PSRAM_WORKER_IDLE_MS = 15000U") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_workerExited.compare_exchange_strong") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("binarySearchCatalogForGameJob") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5442,6 +5536,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_pixelcade_sync_alias_parity_and_comfortable_sd_lock_timeouts);
     RUN_TEST(test_lite_png_decoder_paged_8k_window_filters_alpha_and_esp32dev_gating);
     RUN_TEST(test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard);
+    RUN_TEST(test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handoff);
 
     return UNITY_END();
 }
