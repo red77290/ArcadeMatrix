@@ -1265,6 +1265,16 @@ void FrontendSyncEngine::applyBrokerTransport(bool fromShowcase, const char* hos
     }
 }
 
+void FrontendSyncEngine::closePreopenedArtFile() {
+    SdLockGuard guard(pdMS_TO_TICKS(500));
+    if (guard) {
+        if (m_preopenedArtFile) {
+            m_preopenedArtFile.close();
+        }
+        m_preopenedArtReqId = 0U;
+    }
+}
+
 void FrontendSyncEngine::ensureShowcaseWorkerRunning() {
 #if defined(ESP32) && !defined(UNIT_TEST)
     bool expectedExited = true;
@@ -1272,8 +1282,8 @@ void FrontendSyncEngine::ensureShowcaseWorkerRunning() {
         return;
     }
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
-    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev stays strictly at 6 KB (SD-only).
-    const uint32_t stackBytes = hasPsram ? 16384U : 6144U;
+    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 8 KB (SD-only + heap scratch).
+    const uint32_t stackBytes = hasPsram ? 16384U : 8192U;
     m_workerStopRequested.store(false, std::memory_order_release);
     if (xTaskCreatePinnedToCore(showcaseWorkerTaskFunc, "SyncShowcaseWkr", stackBytes, this, 2, &m_showcaseWorkerHandle, 0) != pdPASS) {
         m_showcaseWorkerHandle = nullptr;
@@ -1295,6 +1305,7 @@ void FrontendSyncEngine::begin() {
     m_hasPendingNetArt = false;
     m_pendingNetArtDueMs = 0;
     m_pendingNetArtJob = ArtDownloadJobSlot{};
+    closePreopenedArtFile();
     isGamePlaying = false;
     waitingDisplayed = false;
     m_transportConfigured = false;
@@ -1330,7 +1341,7 @@ void FrontendSyncEngine::begin() {
     syncWorkerConfigSlot();
     writeSharedBrokerState(false, mqttConfig.broker.c_str(), static_cast<uint16_t>(mqttConfig.port), false);
 
-    // Core 0 worker exclusively loads and owns `systemMappings` lazily on first system event (zero cross-core String race).
+    // Core 0 worker exclusively loads and owns `systemMappings` lazily on PSRAM boards (zero cross-core String race).
     systemMappings.clear();
     m_mappingsLoaded = false;
 
@@ -1423,6 +1434,7 @@ void FrontendSyncEngine::stop() {
         m_showcaseWorkerHandle = nullptr;
     }
 #endif
+    closePreopenedArtFile();
     systemMappings.clear();
     m_mappingsLoaded = false;
     freeCatalogPsramCache();
@@ -1463,6 +1475,7 @@ bool FrontendSyncEngine::loop() {
     if (!hardwareHAL.capabilities().hasPsram && NetworkBudget::isOtaUpdateActive()) {
         m_workerStopRequested.store(true, std::memory_order_release);
         m_hasPendingNetArt = false;
+        closePreopenedArtFile();
         if (internalBroker || m_transportConfigured) {
             stopReconnectTask();
             if (internalBroker) {
@@ -1490,10 +1503,9 @@ bool FrontendSyncEngine::loop() {
         for (int attempt = 0; attempt < 4; ++attempt) {
             uint32_t s1 = m_artResultSeq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) continue;
-            ArtDownloadResultSlot tmp = m_artResultSlot;
+            res = m_artResultSlot;
             uint32_t s2 = m_artResultSeq.load(std::memory_order_acquire);
             if (s1 == s2) {
-                res = tmp;
                 validRead = true;
                 break;
             }
@@ -1506,9 +1518,11 @@ bool FrontendSyncEngine::loop() {
                 res.reqId == currentRequestId && isGamePlaying) {
                 LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
                 evictHostRotationBeforeSync();
-                if (!tryPlayMarqueePath(res.savedPath)) {
+                if (!tryPlayMarqueePath(res.savedPath, res.reqId)) {
                     showCyanTitleBanner(m_activeBannerTitle, String(m_activeBannerFallback));
                 }
+            } else if (m_preopenedArtReqId != 0U) {
+                closePreopenedArtFile();
             }
         }
     }
@@ -2347,10 +2361,9 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
         for (int i = 0; i < 4; ++i) {
             uint32_t s1 = m_cfgSeq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) continue;
-            WorkerConfigSlot tmp = m_workerCfg;
+            out = m_workerCfg;
             uint32_t s2 = m_cfgSeq.load(std::memory_order_acquire);
             if (s1 == s2) {
-                out = tmp;
                 return;
             }
         }
@@ -2361,10 +2374,9 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
         for (int i = 0; i < 4; ++i) {
             uint32_t s1 = m_jobSeq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) continue;
-            InGameJobSlot tmp = m_jobSlot;
+            out = m_jobSlot;
             uint32_t s2 = m_jobSeq.load(std::memory_order_acquire);
             if (s1 == s2) {
-                out = tmp;
                 return;
             }
         }
@@ -2375,10 +2387,9 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
         for (int i = 0; i < 4; ++i) {
             uint32_t s1 = m_artJobSeq.load(std::memory_order_acquire);
             if ((s1 & 1U) != 0U) continue;
-            ArtDownloadJobSlot tmp = m_artJobSlot;
+            out = m_artJobSlot;
             uint32_t s2 = m_artJobSeq.load(std::memory_order_acquire);
             if (s1 == s2) {
-                out = tmp;
                 return;
             }
         }
@@ -3043,9 +3054,21 @@ bool FrontendSyncEngine::handleCompanionEvent(const String& jsonPayload) {
     return false;
 }
 
-bool FrontendSyncEngine::tryPlayMarqueePath(const char* path) {
-    if (!gif || !path || path[0] == '\0') return false;
-    if (!gif->playGif(path)) {
+bool FrontendSyncEngine::tryPlayMarqueePath(const char* path, uint32_t reqId) {
+    if (!gif || !path || path[0] == '\0') {
+        if (m_preopenedArtReqId != 0U) {
+            closePreopenedArtFile();
+        }
+        return false;
+    }
+    FsFile* preopenedPtr = nullptr;
+    if (reqId != 0U && m_preopenedArtReqId == reqId) {
+        m_preopenedArtReqId = 0U;
+        preopenedPtr = &m_preopenedArtFile;
+    } else if (m_preopenedArtReqId != 0U) {
+        closePreopenedArtFile();
+    }
+    if (!gif->playGif(path, preopenedPtr)) {
         LOGW("RetroFrontend", "GifEngine rejected marquee asset %s; keeping fallback banner.", path);
         return false;
     }
@@ -3103,8 +3126,9 @@ void FrontendSyncEngine::scheduleOrDispatchArtJob(
 ) {
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
     // Immediate dispatch on game launch ("playing").
-    // During rapid wheel browsing, wait 80 ms on local-SD `esp32dev` (140 ms on HTTPS PSRAM boards)
-    // so continuous joystick scrolling never saturates SPI SD or fires intermediate HTTPS GETs.
+    // During wheel browsing, wait 35 ms after the 40 ms Tier-1 debounce (75 ms total) on local-SD
+    // `esp32dev` (140 ms on HTTPS PSRAM boards) so 100 ms/step navigation renders live logos while
+    // turbo wheel spinning coalesces cleanly.
     if (immediate) {
         m_hasPendingNetArt = false;
         dispatchAsyncArtJob(primaryFolder, secondaryFolder, query, title, localStem, reqId, negHash, isSystem);
@@ -3120,7 +3144,7 @@ void FrontendSyncEngine::scheduleOrDispatchArtJob(
     m_pendingNetArtJob.negHash = negHash;
     m_pendingNetArtJob.isSystem = isSystem;
     m_pendingNetArtJob.active = true;
-    m_pendingNetArtDueMs = millis() + (hasPsram ? 140U : 80U);
+    m_pendingNetArtDueMs = millis() + (hasPsram ? 140U : 35U);
     m_hasPendingNetArt = true;
 }
 
@@ -3280,6 +3304,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     // On non-PSRAM `esp32dev` (wired SPI SD with up to 25,000 FAT32 LFN entries), all SD probing runs
     // asynchronously on resident Core 0 `SyncShowcaseWkr` so Core 1 never stalls HUB75 or MQTT PUBACKs.
     char foundArtPath[192] = "";
+#if AM_CAP_PSRAM_FEATURES
     if (hardwareHAL.capabilities().hasPsram) {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard) {
@@ -3332,6 +3357,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
             }
         }
     }
+#endif
 
     if (reqId != currentRequestId) return;
 
@@ -3395,6 +3421,7 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
     }
 
     char foundArtPath[192] = "";
+#if AM_CAP_PSRAM_FEATURES
     if (hardwareHAL.capabilities().hasPsram) {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard && sysStem[0] != '\0') {
@@ -3426,6 +3453,7 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
             }
         }
     }
+#endif
 
     if (reqId != currentRequestId) return;
 
@@ -3474,43 +3502,104 @@ void FrontendSyncEngine::processWorkerArtJob(
 
     if (isCancelled()) return;
 
-    if (job.isSystem && !m_mappingsLoaded) {
-        systemMappings = loadMappingsFromSD();
-        m_mappingsLoaded = true;
-    }
+    // Allocate path/filename scratch on heap with `std::nothrow` so Core 0 `SyncShowcaseWkr` keeps stack usage minimal.
+    struct WorkerArtScratch {
+        char cleanGameStripped[144] = "";
+        char savedPath[192] = "";
+        char sysStem[96] = "";
+        char defaultStem[104] = "";
+        char catalogPath[96] = "";
+        char matchedFilename[160] = "";
+        char fallbackFilename[160] = "";
+        char dirCand0[80] = "";
+        char dirCand1[80] = "";
+        char probe[224] = "";
+    };
+    std::unique_ptr<WorkerArtScratch> scratch(new (std::nothrow) WorkerArtScratch());
+    if (!scratch) return;
 
-    std::vector<SystemVariant> sysVariants;
-    if (job.isSystem) {
-        sysVariants = getSystemNameVariantsMapped(systemMappings, String(job.query));
-    }
-
-    char cleanGameStripped[144] = "";
     if (!job.isSystem) {
         engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(
             job.query,
-            cleanGameStripped,
-            sizeof(cleanGameStripped)
+            scratch->cleanGameStripped,
+            sizeof(scratch->cleanGameStripped)
         );
     }
 
-    char savedPath[192] = "";
     bool downloaded = false;
     bool allFoldersConfirmedMiss = true;
 
+    // On non-PSRAM `esp32dev`, open the target `FsFile` once on Core 0 and hand it to Core 1 (`m_preopenedArtFile`),
+    // eliminating the 400-750 ms FAT32 directory walk from Core 1 `GifEngine::playGif()` completely!
+    auto probeOrPreopenOnWorker = [&](const char* candPath) -> bool {
+        if (!candPath || candPath[0] == '\0' || strlen(candPath) >= sizeof(scratch->savedPath)) {
+            return false;
+        }
+        if (isCancelled()) return false;
+        SdLockGuard guard(pdMS_TO_TICKS(1500));
+        if (!guard) {
+            allFoldersConfirmedMiss = false;
+            return false;
+        }
+        if (!hasPsram) {
+            if (m_preopenedArtFile) {
+                m_preopenedArtFile.close();
+            }
+            m_preopenedArtReqId = 0U;
+            if (isCancelled()) return false;
+            FsFile f = sd.open(candPath, FILE_OPEN_READ);
+            if (!f || isDirectory(f)) {
+                if (f) f.close();
+                return false;
+            }
+            if (isCancelled()) {
+                f.close();
+                return false;
+            }
+            moveFsFile(m_preopenedArtFile, f);
+            m_preopenedArtReqId = job.reqId;
+            copySafeCStr(scratch->savedPath, sizeof(scratch->savedPath), candPath);
+            return true;
+        }
+        if (sd.exists(candPath)) {
+            copySafeCStr(scratch->savedPath, sizeof(scratch->savedPath), candPath);
+            return true;
+        }
+        return false;
+    };
+
+    std::vector<SystemVariant> sysVariants;
+    bool sysVariantsBuilt = false;
+    auto ensureSysVariantsBuilt = [&]() {
+        if (sysVariantsBuilt || !job.isSystem) return;
+        sysVariantsBuilt = true;
+#if AM_CAP_PSRAM_FEATURES
+        if (hasPsram && !m_mappingsLoaded) {
+            systemMappings = loadMappingsFromSD();
+            m_mappingsLoaded = true;
+        }
+        if (hasPsram && !systemMappings.empty()) {
+            sysVariants = getSystemNameVariantsMapped(systemMappings, String(job.query));
+            return;
+        }
+#endif
+        // Zero-SRAM `.rodata` Flash lookup (`BUILTIN_SYSTEM_MAPS` in `BuiltinSystemMaps.h`):
+        // avoids allocating a 320-entry (~58 KB) `std::map<String, std::vector<String>>` from `console.csv`!
+        sysVariants = getSystemNameVariants(String(job.query));
+    };
+
     // Fast offline SD check for system logos (`cps1.png`, `snes.png`, `default-*`, + mapped `sysVariants`) on Core 0
     if (job.isSystem) {
-        char sysStem[96] = "";
         const char* localSrc = (strncmp(job.localStem, "sys_", 4) == 0 && job.localStem[4] != '\0')
             ? (job.localStem + 4)
             : job.localStem;
-        copySafeCStr(sysStem, sizeof(sysStem), localSrc);
-        char defaultStem[104] = "";
-        if (sysStem[0] != '\0') {
-            snprintf(defaultStem, sizeof(defaultStem), "default-%s", sysStem);
+        copySafeCStr(scratch->sysStem, sizeof(scratch->sysStem), localSrc);
+        if (scratch->sysStem[0] != '\0') {
+            snprintf(scratch->defaultStem, sizeof(scratch->defaultStem), "default-%s", scratch->sysStem);
         }
         const char* fastSysStems[3] = {
-            sysStem[0] != '\0' ? sysStem : nullptr,
-            defaultStem[0] != '\0' ? defaultStem : nullptr,
+            scratch->sysStem[0] != '\0' ? scratch->sysStem : nullptr,
+            scratch->defaultStem[0] != '\0' ? scratch->defaultStem : nullptr,
             job.localStem[0] != '\0' ? job.localStem : nullptr
         };
 
@@ -3530,39 +3619,32 @@ void FrontendSyncEngine::processWorkerArtJob(
                 const char* st = fastSysStems[si];
                 if (!st || st[0] == '\0') continue;
                 if (isCancelled()) return;
-                SdLockGuard guard(pdMS_TO_TICKS(500));
-                if (!guard) break;
-                char probe[192];
-                snprintf(probe, sizeof(probe), "%s/%s.png", cDir, st);
-                if (sd.exists(probe)) {
-                    copySafeCStr(savedPath, sizeof(savedPath), probe);
+                snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, st);
+                if (probeOrPreopenOnWorker(scratch->probe)) {
                     downloaded = true;
                     break;
                 }
-                snprintf(probe, sizeof(probe), "%s/%s.gif", cDir, st);
-                if (sd.exists(probe)) {
-                    copySafeCStr(savedPath, sizeof(savedPath), probe);
+                snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, st);
+                if (probeOrPreopenOnWorker(scratch->probe)) {
                     downloaded = true;
                     break;
                 }
             }
 
-            for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
-                if (isCancelled()) return;
-                SdLockGuard guard(pdMS_TO_TICKS(500));
-                if (!guard) break;
-                char probe[192];
-                snprintf(probe, sizeof(probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
-                if (sd.exists(probe)) {
-                    copySafeCStr(savedPath, sizeof(savedPath), probe);
-                    downloaded = true;
-                    break;
-                }
-                snprintf(probe, sizeof(probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
-                if (sd.exists(probe)) {
-                    copySafeCStr(savedPath, sizeof(savedPath), probe);
-                    downloaded = true;
-                    break;
+            if (!downloaded && !isCancelled()) {
+                ensureSysVariantsBuilt();
+                for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
+                    if (isCancelled()) return;
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
                 }
             }
             esp_task_wdt_reset();
@@ -3574,17 +3656,17 @@ void FrontendSyncEngine::processWorkerArtJob(
         const bool isGiantMame = (strcasecmp(folder, "mame") == 0);
         const char* stems[3] = {
             job.localStem[0] != '\0' ? job.localStem : nullptr,
-            (!isGiantMame && cleanGameStripped[0] != '\0' && strcmp(cleanGameStripped, job.localStem) != 0)
-                ? cleanGameStripped
+            (!isGiantMame && scratch->cleanGameStripped[0] != '\0' && strcmp(scratch->cleanGameStripped, job.localStem) != 0)
+                ? scratch->cleanGameStripped
                 : nullptr,
-            (!isGiantMame && job.query[0] != '\0' && strcmp(job.query, job.localStem) != 0 && strcmp(job.query, cleanGameStripped) != 0)
+            (!isGiantMame && job.query[0] != '\0' && strcmp(job.query, job.localStem) != 0 && strcmp(job.query, scratch->cleanGameStripped) != 0)
                 ? job.query
                 : nullptr
         };
         const char* exts[2] = { ".png", ".gif" };
-        char dirCandidates[2][80];
-        snprintf(dirCandidates[0], sizeof(dirCandidates[0]), "/pixelcade/%s", folder);
-        snprintf(dirCandidates[1], sizeof(dirCandidates[1]), "/%s", folder);
+        snprintf(scratch->dirCand0, sizeof(scratch->dirCand0), "/pixelcade/%s", folder);
+        snprintf(scratch->dirCand1, sizeof(scratch->dirCand1), "/%s", folder);
+        const char* dirCandidates[2] = { scratch->dirCand0, scratch->dirCand1 };
 
         for (size_t di = 0U; di < 2U; ++di) {
             if (isCancelled()) return false;
@@ -3604,16 +3686,9 @@ void FrontendSyncEngine::processWorkerArtJob(
                     const char* st = stems[si];
                     if (!st || st[0] == '\0') continue;
                     if (isCancelled()) return false;
-                    char probe[192];
-                    const int n = snprintf(probe, sizeof(probe), "%s/%s%s", dirCandidates[di], st, exts[ei]);
-                    if (n <= 0 || static_cast<size_t>(n) >= sizeof(probe)) continue;
-                    SdLockGuard guard(pdMS_TO_TICKS(500));
-                    if (!guard) {
-                        allFoldersConfirmedMiss = false;
-                        return false;
-                    }
-                    if (sd.exists(probe)) {
-                        copySafeCStr(savedPath, sizeof(savedPath), probe);
+                    const int n = snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s%s", dirCandidates[di], st, exts[ei]);
+                    if (n <= 0 || static_cast<size_t>(n) >= sizeof(scratch->probe)) continue;
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
                         return true;
                     }
                 }
@@ -3641,44 +3716,47 @@ void FrontendSyncEngine::processWorkerArtJob(
         if (isCancelled()) return;
 
         bool catalog404 = false;
-        char catalogPath[96] = "";
+        scratch->catalogPath[0] = '\0';
         const bool hasCatalog = ensureFolderCatalogCachedOnWorker(
             folder,
             job.reqId,
             session,
             catalog404,
-            catalogPath,
-            sizeof(catalogPath)
+            scratch->catalogPath,
+            sizeof(scratch->catalogPath)
         );
         lastArtActivityMs = millis() == 0U ? 1U : millis();
         if (isCancelled()) return;
 
         if (hasCatalog) {
-            if (catalogPath[0] == '\0') {
-                snprintf(catalogPath, sizeof(catalogPath), "/pixelcade/_catalog/%s.txt", folder);
+            if (scratch->catalogPath[0] == '\0') {
+                snprintf(scratch->catalogPath, sizeof(scratch->catalogPath), "/pixelcade/_catalog/%s.txt", folder);
             }
 
-            char matchedFilename[160] = "";
-            char fallbackFilename[160] = "";
+            scratch->matchedFilename[0] = '\0';
+            scratch->fallbackFilename[0] = '\0';
             bool matched = false;
             if (!job.isSystem) {
                 matched = binarySearchCatalogForGameJob(
-                    catalogPath,
+                    scratch->catalogPath,
                     job,
-                    cleanGameStripped,
-                    matchedFilename,
-                    sizeof(matchedFilename)
+                    scratch->cleanGameStripped,
+                    scratch->matchedFilename,
+                    sizeof(scratch->matchedFilename)
                 );
             }
             if (!matched && !isCancelled()) {
+                if (job.isSystem) {
+                    ensureSysVariantsBuilt();
+                }
                 matched = findMatchInCatalogFile(
-                    catalogPath,
+                    scratch->catalogPath,
                     job,
                     job.isSystem ? &sysVariants : nullptr,
-                    matchedFilename,
-                    sizeof(matchedFilename),
-                    fallbackFilename,
-                    sizeof(fallbackFilename)
+                    scratch->matchedFilename,
+                    sizeof(scratch->matchedFilename),
+                    scratch->fallbackFilename,
+                    sizeof(scratch->fallbackFilename)
                 );
             }
 
@@ -3686,58 +3764,28 @@ void FrontendSyncEngine::processWorkerArtJob(
                 if (isCancelled()) return;
 
                 const char* candidates[2] = {
-                    matchedFilename,
-                    (fallbackFilename[0] != '\0' && strcasecmp(fallbackFilename, matchedFilename) != 0)
-                        ? fallbackFilename
+                    scratch->matchedFilename,
+                    (scratch->fallbackFilename[0] != '\0' && strcasecmp(scratch->fallbackFilename, scratch->matchedFilename) != 0)
+                        ? scratch->fallbackFilename
                         : nullptr
                 };
 
-                // 1. Check if `pixelcade_sync` already placed the matched file (or fallback) on the SD card (0 network / 0 TLS!)
-                {
-                    SdLockGuard guard(pdMS_TO_TICKS(500));
-                    if (guard) {
-                        if (!hasPsram && strcasecmp(folder, "mame") == 0 && candidates[1] == nullptr) {
-                            // Avoid walking 11,308 FAT32 LFN entries twice on SPI SD: `_catalog/mame.txt`
-                            // already verified the exact filename, so verify only the `/pixelcade/mame`
-                            // (or `/mame`) parent directory in O(1) and let `tryPlayMarqueePath` open it once.
-                            char candPath[224];
-                            if (sd.exists("/pixelcade/mame")) {
-                                const int n = snprintf(candPath, sizeof(candPath), "/pixelcade/mame/%s", matchedFilename);
-                                if (n > 0 && static_cast<size_t>(n) < sizeof(savedPath)) {
-                                    copySafeCStr(savedPath, sizeof(savedPath), candPath);
-                                    downloaded = true;
-                                }
-                            } else if (sd.exists("/mame")) {
-                                const int n = snprintf(candPath, sizeof(candPath), "/mame/%s", matchedFilename);
-                                if (n > 0 && static_cast<size_t>(n) < sizeof(savedPath)) {
-                                    copySafeCStr(savedPath, sizeof(savedPath), candPath);
-                                    downloaded = true;
-                                }
-                            }
-                        } else {
-                            for (size_t ci = 0U; ci < 2U && !downloaded; ++ci) {
-                                const char* cand = candidates[ci];
-                                if (!cand || cand[0] == '\0') continue;
-                                char localCand1[224];
-                                char localCand2[224];
-                                const int n1 = snprintf(localCand1, sizeof(localCand1), "/pixelcade/%s/%s", folder, cand);
-                                const int n2 = snprintf(localCand2, sizeof(localCand2), "/%s/%s", folder, cand);
-                                if (n1 > 0 && static_cast<size_t>(n1) < sizeof(localCand1) &&
-                                    static_cast<size_t>(n1) < sizeof(savedPath) && sd.exists(localCand1)) {
-                                    copySafeCStr(savedPath, sizeof(savedPath), localCand1);
-                                    downloaded = true;
-                                    break;
-                                }
-                                if (n2 > 0 && static_cast<size_t>(n2) < sizeof(localCand2) &&
-                                    static_cast<size_t>(n2) < sizeof(savedPath) && sd.exists(localCand2)) {
-                                    copySafeCStr(savedPath, sizeof(savedPath), localCand2);
-                                    downloaded = true;
-                                    break;
-                                }
-                            }
-                        }
-                    } else {
-                        allFoldersConfirmedMiss = false;
+                // 1. Open/check matched file on SD on Core 0 (zero FAT32 directory walk on Core 1!)
+                for (size_t ci = 0U; ci < 2U && !downloaded; ++ci) {
+                    const char* cand = candidates[ci];
+                    if (!cand || cand[0] == '\0') continue;
+                    if (isCancelled()) return;
+                    const int n1 = snprintf(scratch->probe, sizeof(scratch->probe), "/pixelcade/%s/%s", folder, cand);
+                    if (n1 > 0 && static_cast<size_t>(n1) < sizeof(scratch->probe) &&
+                        probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                    const int n2 = snprintf(scratch->probe, sizeof(scratch->probe), "/%s/%s", folder, cand);
+                    if (n2 > 0 && static_cast<size_t>(n2) < sizeof(scratch->probe) &&
+                        probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
                     }
                 }
                 if (downloaded) break;
@@ -3764,8 +3812,8 @@ void FrontendSyncEngine::processWorkerArtJob(
                             job.localStem,
                             job.reqId,
                             session,
-                            savedPath,
-                            sizeof(savedPath),
+                            scratch->savedPath,
+                            sizeof(scratch->savedPath),
                             &file404,
                             &permanentSkip)) {
                         downloaded = true;
@@ -3803,6 +3851,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                     // Transient network/SD error fetching catalog on PSRAM board: bounded 2-candidate direct fallback
                     const char* saveDir = job.isSystem ? "console" : job.primaryFolder;
                     if (job.isSystem) {
+                        ensureSysVariantsBuilt();
                         const size_t limit = (sysVariants.size() < 2U) ? sysVariants.size() : 2U;
                         for (size_t vi = 0U; vi < limit && !downloaded; ++vi) {
                             if (isCancelled()) return;
@@ -3814,28 +3863,25 @@ void FrontendSyncEngine::processWorkerArtJob(
                                     job.localStem,
                                     job.reqId,
                                     session,
-                                    savedPath,
-                                    sizeof(savedPath),
+                                    scratch->savedPath,
+                                    sizeof(scratch->savedPath),
                                     nullptr)) {
                                 downloaded = true;
                                 break;
                             }
                         }
                     } else if (fi == 0U && job.query[0] != '\0') {
-                        char stripped[144] = "";
-                        engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(job.query, stripped, sizeof(stripped));
-                        const char* base = (stripped[0] != '\0') ? stripped : job.query;
-                        char candName[160];
-                        snprintf(candName, sizeof(candName), "%s.png", base);
+                        const char* base = (scratch->cleanGameStripped[0] != '\0') ? scratch->cleanGameStripped : job.query;
+                        snprintf(scratch->matchedFilename, sizeof(scratch->matchedFilename), "%s.png", base);
                         if (downloadExactPixelcadeFile(
                                 folder,
-                                candName,
+                                scratch->matchedFilename,
                                 saveDir,
                                 job.localStem,
                                 job.reqId,
                                 session,
-                                savedPath,
-                                sizeof(savedPath),
+                                scratch->savedPath,
+                                sizeof(scratch->savedPath),
                                 nullptr)) {
                             downloaded = true;
                         }
@@ -3846,10 +3892,15 @@ void FrontendSyncEngine::processWorkerArtJob(
         }
     }
 
-    if (isCancelled()) return;
+    if (isCancelled()) {
+        if (m_preopenedArtReqId == job.reqId) {
+            closePreopenedArtFile();
+        }
+        return;
+    }
 
     m_artResultSeq.fetch_add(1U, std::memory_order_acq_rel);
-    copySafeCStr(m_artResultSlot.savedPath, sizeof(m_artResultSlot.savedPath), downloaded ? savedPath : "");
+    copySafeCStr(m_artResultSlot.savedPath, sizeof(m_artResultSlot.savedPath), downloaded ? scratch->savedPath : "");
     m_artResultSlot.reqId = job.reqId;
     m_artResultSlot.missingHash = (!downloaded && allFoldersConfirmedMiss) ? job.negHash : 0U;
     m_artResultSlot.downloaded = downloaded;
@@ -3903,7 +3954,6 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
             const char* localCandidates[2] = { finalPath, altRootPath };
             for (size_t ci = 0U; ci < 2U; ++ci) {
                 const char* candPath = localCandidates[ci];
-                if (!sd.exists(candPath)) continue;
                 FsFile check = sd.open(candPath, FILE_OPEN_READ);
                 if (check) {
                     const size_t sz = check.size();
@@ -3914,9 +3964,9 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
                         }
                         return true;
                     }
-                }
-                if (ci == 0U) {
-                    sd.remove(candPath);
+                    if (ci == 0U) {
+                        sd.remove(candPath);
+                    }
                 }
             }
         }
@@ -4175,7 +4225,7 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
     uint32_t fileSize = 0U;
     {
         SdLockGuard guard(pdMS_TO_TICKS(500));
-        if (!guard || !sd.exists(catalogPath)) return false;
+        if (!guard) return false;
         catFile = sd.open(catalogPath, FILE_OPEN_READ);
         if (!catFile) return false;
         const size_t rawSz = catFile.size();
@@ -4404,7 +4454,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
         FsFile catFile{};
         {
             SdLockGuard guard(pdMS_TO_TICKS(500));
-            if (!guard || !sd.exists(catalogPath)) return false;
+            if (!guard) return false;
             catFile = sd.open(catalogPath, FILE_OPEN_READ);
             if (!catFile) return false;
         }
@@ -4874,7 +4924,12 @@ void FrontendSyncEngine::recordMissingCatalogHash(uint32_t needle) {
 
 std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
     std::map<String, std::vector<String>> mappings;
+#if AM_CAP_PSRAM_FEATURES
+    if (!hardwareHAL.capabilities().hasPsram) {
+        return mappings;
+    }
 
+    static constexpr size_t kMaxCustomSystemMappings = 128U;
     const char* jsonPaths[] = { "/pixelcade/systems.json", "/systems.json" };
     bool loadedJson = false;
 
@@ -4882,36 +4937,37 @@ std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
     if (!guard) return mappings;
 
     for (const char* p : jsonPaths) {
-        if (sd.exists(p)) {
-            FsFile f = sd.open(p, FILE_OPEN_READ);
-            if (f) {
-                SpiRamJsonDocument doc(8192);
-                DeserializationError err = deserializeJson(doc, f);
-                f.close();
-                if (!err && doc.is<JsonObject>()) {
-                    JsonObject root = doc.as<JsonObject>();
-                    for (JsonPair kv : root) {
-                        String key = String(kv.key().c_str());
-                        key.trim();
-                        key.toLowerCase();
-                        std::vector<String> targets;
-                        if (kv.value().is<JsonArray>()) {
-                            for (JsonVariant val : kv.value().as<JsonArray>()) {
-                                if (val.is<const char*>()) {
-                                    targets.push_back(String(val.as<const char*>()));
-                                }
-                            }
-                        } else if (kv.value().is<const char*>()) {
-                            targets.push_back(String(kv.value().as<const char*>()));
-                        }
-                        if (key.length() > 0 && targets.size() > 0) {
-                            mappings[key] = targets;
-                        }
+        FsFile f = sd.open(p, FILE_OPEN_READ);
+        if (f) {
+            SpiRamJsonDocument doc(8192);
+            DeserializationError err = deserializeJson(doc, f);
+            f.close();
+            if (!err && doc.is<JsonObject>()) {
+                JsonObject root = doc.as<JsonObject>();
+                for (JsonPair kv : root) {
+                    if (mappings.size() >= kMaxCustomSystemMappings || ESP.getFreeHeap() < 32768U) {
+                        break;
                     }
-                    LOGI("RetroFrontend", "Loaded system mappings from SD JSON: %s (%u entries)", p, (unsigned int)mappings.size());
-                    loadedJson = true;
-                    break;
+                    String key = String(kv.key().c_str());
+                    key.trim();
+                    key.toLowerCase();
+                    std::vector<String> targets;
+                    if (kv.value().is<JsonArray>()) {
+                        for (JsonVariant val : kv.value().as<JsonArray>()) {
+                            if (val.is<const char*>()) {
+                                targets.push_back(String(val.as<const char*>()));
+                            }
+                        }
+                    } else if (kv.value().is<const char*>()) {
+                        targets.push_back(String(kv.value().as<const char*>()));
+                    }
+                    if (key.length() > 0 && targets.size() > 0) {
+                        mappings[key] = targets;
+                    }
                 }
+                LOGI("RetroFrontend", "Loaded system mappings from SD JSON: %s (%u entries)", p, (unsigned int)mappings.size());
+                loadedJson = true;
+                break;
             }
         }
     }
@@ -4919,46 +4975,45 @@ std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
     if (!loadedJson) {
         const char* csvPaths[] = { "/pixelcade/console.csv", "/console.csv" };
         for (const char* p : csvPaths) {
-            if (sd.exists(p)) {
-                FsFile f = sd.open(p, FILE_OPEN_READ);
-                if (f) {
-                    while (f.available()) {
-                        String line = f.readStringUntil('\n');
-                        line.trim();
-                        if (line.length() == 0 || line.startsWith("#")) continue;
-                        int commaIdx = line.indexOf(',');
-                        if (commaIdx != -1) {
-                            String key = line.substring(0, commaIdx);
-                            key.trim();
-                            key.toLowerCase();
-                            String rest = line.substring(commaIdx + 1);
-                            std::vector<String> targets;
-                            while (rest.length() > 0) {
-                                int nextComma = rest.indexOf(',');
-                                String target;
-                                if (nextComma != -1) {
-                                    target = rest.substring(0, nextComma);
-                                    rest = rest.substring(nextComma + 1);
-                                } else {
-                                    target = rest;
-                                    rest = "";
-                                }
-                                target.trim();
-                                if (target.length() > 0) {
-                                    targets.push_back(target);
-                                }
+            FsFile f = sd.open(p, FILE_OPEN_READ);
+            if (f) {
+                while (f.available() && mappings.size() < kMaxCustomSystemMappings && ESP.getFreeHeap() >= 32768U) {
+                    String line = f.readStringUntil('\n');
+                    line.trim();
+                    if (line.length() == 0 || line.startsWith("#")) continue;
+                    int commaIdx = line.indexOf(',');
+                    if (commaIdx != -1) {
+                        String key = line.substring(0, commaIdx);
+                        key.trim();
+                        key.toLowerCase();
+                        String rest = line.substring(commaIdx + 1);
+                        std::vector<String> targets;
+                        while (rest.length() > 0) {
+                            int nextComma = rest.indexOf(',');
+                            String target;
+                            if (nextComma != -1) {
+                                target = rest.substring(0, nextComma);
+                                rest = rest.substring(nextComma + 1);
+                            } else {
+                                target = rest;
+                                rest = "";
                             }
-                            if (key.length() > 0 && targets.size() > 0) {
-                                mappings[key] = targets;
+                            target.trim();
+                            if (target.length() > 0) {
+                                targets.push_back(target);
                             }
                         }
+                        if (key.length() > 0 && targets.size() > 0) {
+                            mappings[key] = targets;
+                        }
                     }
-                    f.close();
-                    LOGI("RetroFrontend", "Loaded system mappings from SD CSV: %s", p);
-                    break;
                 }
+                f.close();
+                LOGI("RetroFrontend", "Loaded system mappings from SD CSV: %s (%u entries)", p, (unsigned int)mappings.size());
+                break;
             }
         }
     }
+#endif
     return mappings;
 }

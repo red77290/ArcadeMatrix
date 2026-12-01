@@ -458,6 +458,13 @@ public:
     virtual bool needsTlsFetch() const { return true; }
 
     /**
+     * @brief Allows an active or prepared engine instance to refine its static descriptor
+     *        requirements before pipeline color-depth admission (e.g. a static PNG marquee
+     *        already decoded onto the shared canvas needs no AnimatedGIF contiguous block).
+     */
+    virtual void refineDynamicRequirements(EngineRequirements& reqs) const { (void)reqs; }
+
+    /**
      * @brief Declares whether this engine object should be retired and destroyed upon leaving an
      *        active rotation slot on non-PSRAM boards (`!hasPsram`) to prevent multi-kilobyte
      *        idle C++ objects from bisecting internal DRAM. Engines holding cross-rotation TLS

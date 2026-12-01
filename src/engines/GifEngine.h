@@ -56,6 +56,7 @@ public:
     bool hasNewFrame() const override { return m_lastFrameDrew; }
     bool needsClear() const override { return false; }
     uint32_t nextFrameDueInMs() const override;
+    void refineDynamicRequirements(EngineRequirements& reqs) const override;
     void pause() override;
     void resume() override;
 
@@ -73,10 +74,11 @@ public:
     bool begin(IDrawingSurface* display);
     
     /**
-     * @brief Play a single GIF file repeatedly.
+     * @brief Play a single GIF or static PNG file repeatedly.
      * @param filepath Path on the SD card (e.g. "/gifs/mario.gif").
+     * @param preopenedFile Optional handle already opened on Core 0 to avoid FAT32 directory walks on Core 1.
      */
-    bool playGif(const char* filepath);
+    bool playGif(const char* filepath, FsFile* preopenedFile = nullptr);
     
     /**
      * @brief Queue and play a list of playlists containing multiple GIFs.
@@ -178,8 +180,10 @@ private:
     
     FsFile currentFile;              ///< Handle to the currently streaming file (GIF/raw)
     FsFile pngFile;                  ///< Separate handle for PNGdec's callbacks (synchronous decode)
+    FsFile* m_pendingPreopenedFile = nullptr; ///< Transient pointer consumed by GIFOpenFile/PNGOpenFile
     bool isRaw;                      ///< Flag indicating if file is a raw uncompressed frame
     bool isPng;                      ///< Flag indicating if file is a static .png image
+    bool m_pngFreshInSurfaceCanvas = false; ///< One-shot guard avoiding duplicate decodePng() during playGif()->activate()
     bool needsInitialFlip;           ///< Flag to force a single matrix flip when a static PNG is first loaded
     uint32_t rawLastFrameTime;
     uint32_t gifLastFrameTime = 0;
@@ -199,7 +203,7 @@ private:
     
     void loadNextFileInPlaylist();
     bool playRawFrame();
-    bool decodePng(const char* filepath);
+    bool decodePng(const char* filepath, FsFile* preopenedFile = nullptr);
     void drawScaledRgb565Row(int y, int srcWidth, const uint16_t* linePixels);
     
     // PSRAM caching & private fallback canvas (for rotated or direct DMA surfaces)

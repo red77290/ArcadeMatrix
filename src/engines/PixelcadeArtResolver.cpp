@@ -3,6 +3,10 @@
 #include <cctype>
 #include <cstring>
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#pragma GCC optimize("Os")
+#endif
+
 namespace engines {
 
 namespace {
@@ -1518,17 +1522,16 @@ bool PixelcadeArtResolver::binarySearchExactCatalogLine(
             haveFullLine = true;
         }
 
-        uint8_t lineFetch[196];
         if (!haveFullLine) {
             const uint32_t remLine = hi - lineStart;
-            const size_t want2 = (remLine < sizeof(lineFetch)) ? static_cast<size_t>(remLine) : sizeof(lineFetch);
-            const size_t nRead2 = readAt(ctx, lineStart, lineFetch, want2);
+            const size_t want2 = (remLine < 196U) ? static_cast<size_t>(remLine) : 196U;
+            const size_t nRead2 = readAt(ctx, lineStart, probe, want2);
             if (nRead2 == 0U) {
                 return false;
             }
-            lineSrc = lineFetch;
+            lineSrc = probe;
             for (size_t j = 0U; j < nRead2; ++j) {
-                if (lineFetch[j] == '\n') {
+                if (probe[j] == '\n') {
                     rawLen = j;
                     nextLineStart = lineStart + static_cast<uint32_t>(j) + 1U;
                     haveFullLine = true;

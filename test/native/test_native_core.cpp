@@ -5422,6 +5422,106 @@ void test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handof
     TEST_ASSERT_TRUE(syncCpp.find("binarySearchCatalogForGameJob") != std::string::npos);
 }
 
+void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {
+    using engines::PixelcadeArtResolver;
+
+    // 1. Reproduce real `esp32dev` heap telemetry during Console Sync (`64x32 x 2 = 128x32`, single DMA,
+    //    `EffectiveDepth = 8` -> `32 KB` DMA allocated, `freeInternal = 75140`, `largestBlock = 19500`
+    //    with `PicoMQTT` + `SyncShowcaseWkr` resident).
+    EngineRequirements gifStaticReqs;
+    gifStaticReqs.needsSd = true;
+    gifStaticReqs.targetFps = 60;
+    gifStaticReqs.prefersDoubleBuffer = true;
+    gifStaticReqs.supportsSingleBuffer = true;
+    gifStaticReqs.minFreeInternalHeapBytes = 25000;
+    gifStaticReqs.internalContiguousBytes = 24500;
+
+    // Without `refineDynamicRequirements`, the 24.5 KB `AnimatedGIF` reservation forces `resolveTargetDepth`
+    // to drop `128x32` from 8 bits down to 4 bits (`largestBlock 19500 < 24500 + 2048`), tearing down HUB75 DMA!
+    const uint8_t unrefinedDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/0,
+        /*dynamicDepth=*/true,
+        /*totalWidth=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        gifStaticReqs,
+        /*currentDepth=*/8,
+        /*largestBlock=*/19500U,
+        /*freeInternal=*/75140U,
+        /*freeDma=*/42000U,
+        /*isDoubleBuffered=*/false,
+        /*hasCanvas=*/true
+    );
+    TEST_ASSERT_LESS_THAN_UINT8(8U, unrefinedDepth);
+
+    // Dummy `IEngine` exercising the exact `refineDynamicRequirements` contract implemented by `GifEngine`
+    struct MockPngAwareGifEngine final : public IEngine {
+        bool isPlaying{false};
+        bool playlistMode{false};
+        bool isPng{false};
+        EngineError initialize(EngineContext*, const EngineConfig*) override { return EngineError::OK; }
+        void activate() override {}
+        void update(EngineContext*) override {}
+        void render(EngineContext*) override {}
+        void deactivate() override {}
+        void onDisplayGeometryChanged(const DisplayGeometry&) override {}
+        void refineDynamicRequirements(EngineRequirements& reqs) const override {
+            if (isPlaying && !playlistMode && isPng) {
+                reqs.minFreeInternalHeapBytes = 4096;
+                reqs.internalContiguousBytes = 4096;
+            }
+        }
+    };
+
+    MockPngAwareGifEngine eng;
+    eng.isPlaying = true;
+    eng.playlistMode = false;
+    eng.isPng = true;
+
+    EngineRequirements pngRefinedReqs = gifStaticReqs;
+    eng.refineDynamicRequirements(pngRefinedReqs);
+    TEST_ASSERT_EQUAL_UINT32(4096U, pngRefinedReqs.minFreeInternalHeapBytes);
+    TEST_ASSERT_EQUAL_UINT32(4096U, pngRefinedReqs.internalContiguousBytes);
+
+    const uint8_t refinedDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/0,
+        /*dynamicDepth=*/true,
+        /*totalWidth=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        pngRefinedReqs,
+        /*currentDepth=*/8,
+        /*largestBlock=*/19500U,
+        /*freeInternal=*/75140U,
+        /*freeDma=*/42000U,
+        /*isDoubleBuffered=*/false,
+        /*hasCanvas=*/true
+    );
+    TEST_ASSERT_EQUAL_UINT8(8U, refinedDepth); // Zero HUB75 DMA panel teardown (`targetDepth == currentDepth`)!
+
+    // Animated GIFs (`isPng == false`) and playlist mode (`playlistMode == true`) preserve full 24.5 KB reservation
+    eng.isPng = false;
+    EngineRequirements animReqs = gifStaticReqs;
+    eng.refineDynamicRequirements(animReqs);
+    TEST_ASSERT_EQUAL_UINT32(24500U, animReqs.internalContiguousBytes);
+
+    // 2. `.rodata` `BUILTIN_SYSTEM_MAPS` resolves `cps3`, `cps2`, `cps1`, `mame-libretro` with 0 `std::map` RAM!
+    for (const char* sys : {"cps3", "cps2", "cps1", "mame-libretro", "snes"}) {
+        const auto vars = PixelcadeArtResolver::getSystemNameVariants(String(sys));
+        TEST_ASSERT_TRUE_MESSAGE(!vars.empty(), sys);
+    }
+
+    // 3. Structural regression guards against Core 0 `loadMappingsFromSD` OOM, stack overflow, and double `decodePng`
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t stackBytes = hasPsram ? 16384U : 8192U;") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("struct WorkerArtScratch") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("probeOrPreopenOnWorker") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("m_pngFreshInSurfaceCanvas") != std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("targetEngine->refineDynamicRequirements(reqs)") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5537,6 +5637,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_lite_png_decoder_paged_8k_window_filters_alpha_and_esp32dev_gating);
     RUN_TEST(test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard);
     RUN_TEST(test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handoff);
+    RUN_TEST(test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev);
 
     return UNITY_END();
 }

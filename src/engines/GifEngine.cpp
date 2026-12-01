@@ -274,8 +274,20 @@ bool GifEngine::refreshSingleFileOnSurface() {
     if (matrix) allocateShadows(matrix->width() * matrix->height());
     invalidateShadows();
     if (isPng && lastPlayedGif.length() > 0) {
-        if (matrix) matrix->clear(0);
-        decodePng(lastPlayedGif.c_str());
+        if (m_pngFreshInSurfaceCanvas && matrix && matrix->hasCanvas() && matrix->getRotation() == 0) {
+            // `playGif()` already decoded this PNG directly onto the shared surface canvas in the
+            // same transition: avoid walking a 11,300-entry FAT32 directory and decoding twice!
+            m_pngFreshInSurfaceCanvas = false;
+            pngShowStartTime = millis();
+            needsInitialFlip = true;
+            m_lastFrameDrew = true;
+            return true;
+        }
+        m_pngFreshInSurfaceCanvas = false;
+        if (!decodePng(lastPlayedGif.c_str())) {
+            isPlaying = false;
+            return false;
+        }
         pngShowStartTime = millis();
         needsInitialFlip = true;
     } else if (isRaw) {
@@ -331,6 +343,7 @@ void GifEngine::activate() {
 
 void GifEngine::pause() {
     instance = this;
+    m_pngFreshInSurfaceCanvas = false;
     if (!m_hasPsram) {
         stopPreloadTask();
         freePreloadBuffer();
@@ -475,6 +488,7 @@ void GifEngine::onConfigChanged(const EngineConfig* config) {
 
 void GifEngine::onDisplayGeometryChanged(const DisplayGeometry& geometry) {
     instance = this;
+    m_pngFreshInSurfaceCanvas = false;
     if (matrix) {
         size_t matrixPixels = matrix->width() * matrix->height();
         freeCanvasBuffer();
@@ -640,6 +654,18 @@ uint32_t GifEngine::nextFrameDueInMs() const {
     return remaining <= 0 ? 0u : (uint32_t)remaining;
 }
 
+void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
+    // Single static PNG marquee (`playGif("*.png")` with `playlistMode == false`):
+    // `LitePngDecoder` has already decoded the image into the surface canvas and freed
+    // 100% of its working pages, and `AnimatedGIF` (~22.6 KB) is never allocated.
+    // Refining heap thresholds prevents pointless 8/6-bit <-> 4-bit HUB75 DMA teardowns
+    // on every game navigation step on non-PSRAM `esp32dev`.
+    if (isPlaying && !playlistMode && isPng) {
+        reqs.minFreeInternalHeapBytes = 4096;
+        reqs.internalContiguousBytes = 4096;
+    }
+}
+
 uint16_t* GifEngine::allocateCanvasBuffer(size_t matrixPixels) {
     if (matrixPixels == 0) return nullptr;
     uint16_t* buf = nullptr;
@@ -659,7 +685,18 @@ uint16_t* GifEngine::allocateCanvasBuffer(size_t matrixPixels) {
     return buf;
 }
 
-bool GifEngine::playGif(const char* filepath) {
+bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
+    struct PreopenedCleanupGuard {
+        FsFile* f;
+        ~PreopenedCleanupGuard() {
+            if (f && *f) {
+                SdLockGuard g(pdMS_TO_TICKS(500));
+                if (g) f->close();
+            }
+        }
+    } cleanupPreopened = {preopenedFile};
+    (void)cleanupPreopened;
+
     if (!filepath || filepath[0] == '\0') return false;
     String path = String(filepath);
     instance = this;
@@ -671,7 +708,12 @@ bool GifEngine::playGif(const char* filepath) {
     if (path.endsWith(".raw") || path.endsWith(".RAW")) {
         SdLockGuard guard(pdMS_TO_TICKS(1500));
         if (guard) {
-            currentFile = sd.open(path.c_str(), FILE_OPEN_READ);
+            if (preopenedFile && *preopenedFile) {
+                moveFsFile(currentFile, *preopenedFile);
+                currentFile.seek(0);
+            } else {
+                currentFile = sd.open(path.c_str(), FILE_OPEN_READ);
+            }
         }
         if (!currentFile) {
             LOGE("GifEngine", "Failed to open RAW file: %s", path.c_str());
@@ -684,16 +726,12 @@ bool GifEngine::playGif(const char* filepath) {
         rawLastFrameTime = 0;
         return true;
     } else if (path.endsWith(".png") || path.endsWith(".PNG")) {
-        // Clear back buffer before drawing PNG to remove any leftover text
-        if (matrix) {
-            matrix->clear(0);
-        }
-        
-        if (decodePng(path.c_str())) {
+        if (decodePng(path.c_str(), preopenedFile)) {
             lastPlayedGif = path;
             isRaw = false;
             isPng = true;
             isPlaying = true;
+            m_pngFreshInSurfaceCanvas = (matrix && matrix->hasCanvas() && matrix->getRotation() == 0);
             pngShowStartTime = millis();
             needsInitialFlip = true; // Request a flip in the main loop so the drawn PNG becomes visible
             return true;
@@ -706,7 +744,13 @@ bool GifEngine::playGif(const char* filepath) {
             {
                 SdLockGuard guard(pdMS_TO_TICKS(3000));
                 if (guard) {
-                    FsFile f = sd.open(path.c_str(), FILE_OPEN_READ);
+                    FsFile f;
+                    if (preopenedFile && *preopenedFile) {
+                        moveFsFile(f, *preopenedFile);
+                        f.seek(0);
+                    } else {
+                        f = sd.open(path.c_str(), FILE_OPEN_READ);
+                    }
                     if (f) {
                         size_t fileSize = f.size();
                         // Check if we have enough free PSRAM, leave some headroom (e.g. 500KB)
@@ -730,6 +774,8 @@ bool GifEngine::playGif(const char* filepath) {
                                 } else {
                                     freePsramBuffer();
                                 }
+                            } else {
+                                f.close();
                             }
                         } else {
                             f.close();
@@ -772,7 +818,9 @@ bool GifEngine::playGif(const char* filepath) {
             releaseSharedGifDecoderFromOtherOwner();
             SdLockGuard guard(pdMS_TO_TICKS(2000));
             if (guard) {
+                m_pendingPreopenedFile = preopenedFile;
                 streamOpened = gif->open(path.c_str(), GIFOpenFile, GIFCloseFile, GIFReadFile, GIFSeekFile, GIFDraw);
+                m_pendingPreopenedFile = nullptr;
                 if (streamOpened) s_sharedGifDecoderOwner = this;
             }
         }
@@ -959,7 +1007,7 @@ void GifEngine::preloadWorker() {
     }
 }
 
-bool GifEngine::decodePng(const char* filepath) {
+bool GifEngine::decodePng(const char* filepath, FsFile* preopenedFile) {
     instance = this;
     if (!m_hasPsram) {
         stopPreloadTask();
@@ -984,10 +1032,15 @@ bool GifEngine::decodePng(const char* filepath) {
             return false;
         }
 
-        if (pngFile) {
-            pngFile.close();
+        if (preopenedFile && *preopenedFile) {
+            moveFsFile(pngFile, *preopenedFile);
+            pngFile.seek(0);
+        } else {
+            if (pngFile) {
+                pngFile.close();
+            }
+            pngFile = sd.open(filepath, FILE_OPEN_READ);
         }
-        pngFile = sd.open(filepath, FILE_OPEN_READ);
         if (!pngFile) {
             LOGE("GifEngine", "LitePngDecoder failed to open %s", filepath);
             return false;
@@ -1089,7 +1142,9 @@ bool GifEngine::decodePng(const char* filepath) {
 
         // PNGdec has no concept of animation: decode the whole image once, directly onto the
         // matrix (via PNGDrawCallback -> canvasBuffer/matrix), then just leave it on screen.
+        m_pendingPreopenedFile = preopenedFile;
         rc = png->open(filepath, PNGOpenFile, PNGCloseFile, PNGReadFile, PNGSeekFile, PNGDrawCallback);
+        m_pendingPreopenedFile = nullptr;
         if (rc != PNG_SUCCESS) {
             LOGE("GifEngine", "png.open() failed for %s (rc=%d)", filepath, rc);
             if (!m_hasPsram) { delete png; png = nullptr; }
@@ -1719,6 +1774,7 @@ void GifEngine::loadNextFileInPlaylist() {
 }
 
 void GifEngine::stop() {
+    m_pngFreshInSurfaceCanvas = false;
     if (isPlaying) {
         {
             SdLockGuard guard(pdMS_TO_TICKS(500));
@@ -1909,7 +1965,13 @@ bool GifEngine::playRawFrame() {
 void* GifEngine::GIFOpenFile(const char *fname, int32_t *pSize) {
     if (!instance) return nullptr;
     SdLockGuard guard(pdMS_TO_TICKS(500));
-    instance->currentFile = sd.open(fname, FILE_OPEN_READ);
+    if (instance->m_pendingPreopenedFile && *(instance->m_pendingPreopenedFile)) {
+        moveFsFile(instance->currentFile, *(instance->m_pendingPreopenedFile));
+        instance->m_pendingPreopenedFile = nullptr;
+        instance->currentFile.seek(0);
+    } else {
+        instance->currentFile = sd.open(fname, FILE_OPEN_READ);
+    }
     if (instance->currentFile) {
         *pSize = instance->currentFile.size();
         return (void*)&instance->currentFile;
@@ -2149,7 +2211,13 @@ bool GifEngine::litePngRowCallback(int y, int width, const uint16_t* rgb565Row, 
 
 void* GifEngine::PNGOpenFile(const char *fname, int32_t *pSize) {
     if (instance) {
-        instance->pngFile = sd.open(fname, FILE_OPEN_READ);
+        if (instance->m_pendingPreopenedFile && *(instance->m_pendingPreopenedFile)) {
+            moveFsFile(instance->pngFile, *(instance->m_pendingPreopenedFile));
+            instance->m_pendingPreopenedFile = nullptr;
+            instance->pngFile.seek(0);
+        } else {
+            instance->pngFile = sd.open(fname, FILE_OPEN_READ);
+        }
         if (instance->pngFile) {
             *pSize = instance->pngFile.size();
             return (void*)&instance->pngFile;
