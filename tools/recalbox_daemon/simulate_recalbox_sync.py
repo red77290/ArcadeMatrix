@@ -50,8 +50,8 @@ CPS1_GAME_STEPS: List[Tuple[str, str]] = [
 ]
 
 
-def build_simulation_sequence() -> List[Tuple[str, Dict[str, Any]]]:
-    """Return `(human_label, payload_dict)` for all 13 Recalbox wheel navigation steps."""
+def build_simulation_sequence(full_stress: bool = False) -> List[Tuple[str, Dict[str, Any]]]:
+    """Return `(human_label, payload_dict)` for Recalbox wheel navigation steps."""
     sequence: List[Tuple[str, Dict[str, Any]]] = []
     for sys_id in SYSTEM_STEPS:
         sequence.append(
@@ -77,6 +77,72 @@ def build_simulation_sequence() -> List[Tuple[str, Dict[str, Any]]]:
                 },
             )
         )
+    if full_stress:
+        stress_steps: List[Tuple[str, Dict[str, Any]]] = [
+            ("system:snes", {"status": "browsing", "system": "snes", "type": "system"}),
+            (
+                "snes/Chrono Trigger (France)",
+                {
+                    "status": "browsing",
+                    "system": "snes",
+                    "game": "Chrono Trigger (France)",
+                    "title": "Chrono Trigger",
+                    "rom_path": "/recalbox/share/roms/snes/Chrono Trigger (France).sfc",
+                },
+            ),
+            (
+                "snes/The Addams Family (France)",
+                {
+                    "status": "browsing",
+                    "system": "snes",
+                    "game": "The Addams Family (France)",
+                    "title": "The Addams Family",
+                    "rom_path": "/recalbox/share/roms/snes/The Addams Family (France).sfc",
+                },
+            ),
+            (
+                "snes/Chrono Trigger (France) [revisit]",
+                {
+                    "status": "browsing",
+                    "system": "snes",
+                    "game": "Chrono Trigger (France)",
+                    "title": "Chrono Trigger",
+                    "rom_path": "/recalbox/share/roms/snes/Chrono Trigger (France).sfc",
+                },
+            ),
+            ("system:mame", {"status": "browsing", "system": "mame", "type": "system"}),
+            (
+                "mame/zupapa (tail of 11,308-entry mame)",
+                {
+                    "status": "browsing",
+                    "system": "mame",
+                    "game": "zupapa",
+                    "title": "Zupapa!",
+                    "rom_path": "/recalbox/share/roms/mame/zupapa.zip",
+                },
+            ),
+            (
+                "mame/homebrew_missing_rom (miss test)",
+                {
+                    "status": "browsing",
+                    "system": "mame",
+                    "game": "homebrew_missing_rom",
+                    "title": "Homebrew Missing ROM",
+                    "rom_path": "/recalbox/share/roms/mame/homebrew_missing_rom.zip",
+                },
+            ),
+            (
+                "mame/zupapa [revisit after miss]",
+                {
+                    "status": "browsing",
+                    "system": "mame",
+                    "game": "zupapa",
+                    "title": "Zupapa!",
+                    "rom_path": "/recalbox/share/roms/mame/zupapa.zip",
+                },
+            ),
+        ]
+        sequence.extend(stress_steps)
     return sequence
 
 
@@ -487,8 +553,9 @@ def run_simulation(
     include_gameplay: bool = True,
     cards_wait_s: float = DEFAULT_CARDS_WAIT_S,
     celebration_wait_s: float = DEFAULT_CELEBRATION_WAIT_S,
+    full_stress: bool = False,
 ) -> int:
-    wheel_seq = build_simulation_sequence()
+    wheel_seq = build_simulation_sequence(full_stress=full_stress)
     gameplay_seq = (
         build_gameplay_sequence(cards_wait_s=cards_wait_s, celebration_wait_s=celebration_wait_s)
         if include_gameplay
@@ -574,7 +641,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--topic", default=DEFAULT_TOPIC, help=f"MQTT topic (default: {DEFAULT_TOPIC})")
     parser.add_argument("--delay-ms", type=float, default=float(DEFAULT_DELAY_MS), help="Delay between wheel hops in ms (default: 100)")
     parser.add_argument("--loops", type=int, default=1, help="Number of full simulation passes to run (default: 1)")
-    parser.add_argument("--no-gameplay", action="store_true", help="Run only the 13-step wheel navigation without scoring/achievements")
+    parser.add_argument("--no-gameplay", action="store_true", help="Run only the wheel navigation without scoring/achievements")
+    parser.add_argument(
+        "--full-stress",
+        action="store_true",
+        help="Append European SNES titles, 11,308-entry MAME tail/miss probes, and same-game revisits",
+    )
     parser.add_argument("--cards-wait-s", type=float, default=DEFAULT_CARDS_WAIT_S, help=f"Dwell time in s for Hall of Fame + RetroAchievements cards (default: {DEFAULT_CARDS_WAIT_S})")
     parser.add_argument("--celebration-wait-s", type=float, default=DEFAULT_CELEBRATION_WAIT_S, help=f"Dwell time in s for Achievement celebration before High-Score record (default: {DEFAULT_CELEBRATION_WAIT_S})")
     parser.add_argument("--user", default="", help="Optional MQTT username")
@@ -622,6 +694,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             include_gameplay=not args.no_gameplay,
             cards_wait_s=max(0.0, args.cards_wait_s),
             celebration_wait_s=max(0.0, args.celebration_wait_s),
+            full_stress=args.full_stress,
         )
     except Exception as exc:
         print(f"Erreur MQTT ({mqtt_host}:{mqtt_port}) : {exc}", file=sys.stderr)

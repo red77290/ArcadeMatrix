@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.6",
+      latest_version: "v4.3.7",
       posts: [
+        {
+          version: "v4.3.7",
+          date: "2026-12-01",
+          tags: ["PERF", "FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.7",
+          title: {
+            en: "esp32dev Console Sync: Instant Wheel Responsiveness & 100% Reliable Pixelcade Marquees",
+            fr: "Synchro Console esp32dev : Réactivité Instantanée à la Manette & Logos Pixelcade 100 % Fiables",
+            es: "Sincro Consola esp32dev: Respuesta Instantánea al Mando y Logos Pixelcade 100 % Fiables"
+          },
+          summary: {
+            en: "Brings Waveshare ESP32-S3-class wheel responsiveness to classic non-PSRAM esp32dev boards with 25,000+ Pixelcade files on SPI MicroSD: offloads all SD directory lookups from Core 1 (< 2 ms MQTT PUBACKs, zero joystick lag), keeps the Core 0 worker warm for 15 s during active browsing with a lock-free CAS handoff (fixing intermittent text-only fallbacks on the same game), and adds O(log N) binary search on sorted _catalog manifests (< 5 ms even across 11,308 MAME entries).",
+            fr: "Apporte à l'ESP32 standard (esp32dev sans PSRAM, microSD SPI de 25 000+ fichiers) la même fluidité de navigation Recalbox/Batocera que sur ESP32-S3 : zéro accès SD bloquant sur Core 1 (PUBACK MQTT < 2 ms, zéro retard à la manette), maintien du worker Core 0 pendant 15 s avec passage de relais atomique CAS (fini les logos affichés 1 fois sur 2 sur un même jeu) et recherche dichotomique O(log N) dans _catalog (< 5 ms même sur les 11 308 entrées de MAME).",
+            es: "Ofrece en placas esp32dev clásicas sin PSRAM (MicroSD SPI con más de 25.000 archivos) la misma fluidez de navegación Recalbox/Batocera que en ESP32-S3: cero bloqueos SD en Core 1 (PUBACK MQTT < 2 ms, sin retardo al mando), worker Core 0 activo durante 15 s con relevo atómico CAS (elimina logos intermitentes en un mismo juego) y búsqueda binaria O(log N) en _catalog (< 5 ms incluso entre 11.308 entradas de MAME)."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev with a full 25,000-file SPI MicroSD, synchronous Core 1 FAT32 scans, 0 ms Core 0 dispatch on intermediate scroll hops, and 0 ms worker teardown caused joystick lag and intermittent text-only banners on games that had valid logos.",
+              fr: "Sur esp32dev avec les 25 000 fichiers sur microSD SPI, les scans FAT32 sur Core 1, le déclenchement Core 0 à 0 ms sur chaque cran intermédiaire et l'arrêt à 0 ms du worker causaient du retard en navigation et du texte seul 1 fois sur 2 sur un même jeu.",
+              es: "En esp32dev con 25.000 archivos en MicroSD SPI, los escaneos FAT32 en Core 1 y el cierre a 0 ms del worker Core 0 provocaban retardo al navegar y texto intermitente en juegos con logo válido."
+            },
+            after: {
+              en: "0 ms Core 1 SD stalls (< 2 ms MQTT PUBACKs), 80 ms wheel settle + 15 s warm Core 0 worker with lock-free CAS handoff, and < 5 ms O(log N) binary search across sorted _catalog/*.txt manifests.",
+              fr: "0 ms de blocage SD sur Core 1 (PUBACK MQTT < 2 ms), temporisation anti-scroll de 80 ms + worker Core 0 maintenu 15 s avec relais atomique CAS, et recherche binaire O(log N) < 5 ms dans _catalog/*.txt.",
+              "es": "0 ms de bloqueo SD en Core 1 (PUBACK MQTT < 2 ms), ventana de 80 ms al girar la rueda + worker Core 0 mantenido 15 s con relevo CAS, y búsqueda binaria O(log N) < 5 ms en _catalog/*.txt."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF (`esp32dev` Core 1) — Zero synchronous SPI SD directory probes on Core 1 + 80 ms wheel-browsing settle window: 60 FPS title updates and `< 2 ms` QoS-1 `PUBACK`s with zero Recalbox daemon lag.",
+              "FIX (`esp32dev` Core 0 Worker) — `15 s` warm browsing retention + lock-free `seq_cst` CAS exit handoff eliminates lost wakeups (`100%` deterministic logo display on every revisit) while still yielding immediately on OTA or `WebUiSync`.",
+              "PERF (`_catalog` Binary Search) — Added zero-heap $O(\\log_2 N)$ `binarySearchExactCatalogLine` (`< 5 ms` on 11,308-entry `mame.txt`), compact sub-folder priority, single-walk `/pixelcade/mame` open, and `192 B` path buffers (`v4.3.6+` users can update in 1 click via System -> OTA!)."
+            ],
+            fr: [
+              "PERF (`esp32dev` Core 1) — Zéro scan de dossier SPI SD sur Core 1 + fenêtre anti-scroll de `80 ms` : affichage 60 FPS instantané et `PUBACK` MQTT `< 2 ms` sans aucun décalage à la manette.",
+              "FIX (Worker Core 0 `esp32dev`) — Maintien actif `15 s` en navigation + passage de relais atomique CAS sans perte d'événement (`100 %` des logos affichés à chaque passage), avec libération immédiate en cas d'OTA ou `WebUiSync`.",
+              "PERF (Recherche dichotomique `_catalog`) — Recherche binaire $O(\\log_2 N)$ zéro-allocation (`< 5 ms` sur les 11 308 jeux de `mame.txt`), priorité aux sous-dossiers compacts, ouverture unique de `/pixelcade/mame` et chemins portés à `192 o` (mise à jour en 1 clic depuis la `v4.3.6` via Système -> OTA !)."
+            ],
+            es: [
+              "PERF (`esp32dev` Core 1) — Cero escaneos SPI SD síncronos en Core 1 + ventana de `80 ms` al desplazarse: respuesta a 60 FPS y `PUBACK` MQTT `< 2 ms` sin retardo en Recalbox.",
+              "FIX (Worker Core 0 `esp32dev`) — Retención activa de `15 s` + relevo atómico CAS sin pérdida de eventos (`100 %` de logos mostrados en cada visita), cediendo RAM al instante en OTA o `WebUiSync`.",
+              "PERF (Búsqueda binaria `_catalog`) — Búsqueda binaria $O(\\log_2 N)$ sin heap (`< 5 ms` en `mame.txt` de 11.308 juegos), prioridad a subcarpetas compactas y buffers de ruta de `192 B` (¡actualizable en 1 clic desde `v4.3.6` en Sistema -> OTA!)."
+            ]
+          }
+        },
         {
           version: "v4.3.6",
           date: "2026-12-01",

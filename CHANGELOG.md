@@ -4,6 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.7] - 2026-12-01
+
+### Fixed
+- **Zero-Lag Console Sync & 100% Deterministic Marquee Resolution on `esp32dev` SPI MicroSD (`FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - **Eliminated Core 1 SPI SD Directory-Scan Stalls & MQTT `PUBACK` Timeouts**: Offloaded all FAT32 artwork probes onto Core 0 `SyncShowcaseWkr` on non-PSRAM `esp32dev` builds and restored an `80 ms` wheel-browsing settle window (matching the `140 ms` settle window on PSRAM `ESP32-S3`), keeping Core 1 at `60 FPS` and MQTT QoS-1 `PUBACK` latency `< 2 ms` even when scrolling rapidly across thousands of ROMs.
+  - **Eliminated Intermittent "Text-Only Every Second Game" Worker Teardown Race**: Kept `SyncShowcaseWkr` resident for `15 s` of browsing inactivity on `esp32dev` (yielding immediately on OTA or `WebUiSync`) with a lock-free `seq_cst` CAS exit handoff (`m_workerExited` / `m_workerWakeLatch`), preventing rapid scroll wakeups from being orphaned during `0 ms` FreeRTOS task teardown/recreation.
+  - **Added $O(\log_2 N)$ Zero-Heap Binary Search on Sorted `_catalog/*.txt` Manifests**: Added `PixelcadeArtResolver::binarySearchExactCatalogLine()` (~9–12 tiny window reads = `< 5 ms` on `180 KB` `mame.txt` with `11,308` entries, `0 B` heap), prioritized compact arcade sub-system folders before `mame` on Core 0, avoided redundant double FAT32 directory walks on `/pixelcade/mame`, widened marquee path buffers to `192 B` for long No-Intro titles, and added `--full-stress` to `simulate_recalbox_sync.py`.
+
 ## [4.3.6] - 2026-12-01
 
 ### Fixed

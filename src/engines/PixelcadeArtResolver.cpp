@@ -1443,4 +1443,173 @@ uint32_t PixelcadeArtResolver::hashArtKey(const char* folder, const char* name) 
     return (h == 0U) ? 1U : h;
 }
 
+bool PixelcadeArtResolver::binarySearchExactCatalogLine(
+    uint32_t fileSize,
+    CatalogReadAtFn readAt,
+    void* ctx,
+    const char* exactFilename
+) {
+    if (fileSize == 0U || !readAt || !exactFilename || exactFilename[0] == '\0') {
+        return false;
+    }
+    const size_t targetLen = strlen(exactFilename);
+    if (targetLen >= 191U) {
+        return false;
+    }
+
+    auto cmpUnsigned = [](const char* a, const char* b) -> int {
+        const unsigned char* ua = reinterpret_cast<const unsigned char*>(a);
+        const unsigned char* ub = reinterpret_cast<const unsigned char*>(b);
+        while (*ua != '\0' && *ua == *ub) {
+            ++ua;
+            ++ub;
+        }
+        return static_cast<int>(*ua) - static_cast<int>(*ub);
+    };
+
+    // Invariant: `lo` and `hi` are ALWAYS exact line-start / line-end boundaries in [0, fileSize].
+    uint32_t lo = 0U;
+    uint32_t hi = fileSize;
+    uint8_t probe[384];
+    char lineBuf[192];
+
+    for (int iter = 0; iter < 32 && (hi - lo) > 512U; ++iter) {
+        const uint32_t mid = lo + (hi - lo) / 2U;
+        const uint32_t rem = hi - mid;
+        const size_t want = (rem < sizeof(probe)) ? static_cast<size_t>(rem) : sizeof(probe);
+        const size_t nRead = readAt(ctx, mid, probe, want);
+        if (nRead == 0U) {
+            return false;
+        }
+
+        size_t nl1 = nRead;
+        for (size_t i = 0U; i < nRead; ++i) {
+            if (probe[i] == '\n') {
+                nl1 = i;
+                break;
+            }
+        }
+        if (nl1 >= nRead) {
+            break;
+        }
+
+        const uint32_t lineStart = mid + static_cast<uint32_t>(nl1) + 1U;
+        if (lineStart >= hi) {
+            break;
+        }
+
+        const uint8_t* lineSrc = probe + nl1 + 1U;
+        const size_t availAfterNl1 = nRead - (nl1 + 1U);
+        size_t rawLen = 0U;
+        uint32_t nextLineStart = 0U;
+        bool haveFullLine = false;
+
+        for (size_t j = 0U; j < availAfterNl1; ++j) {
+            if (lineSrc[j] == '\n') {
+                rawLen = j;
+                nextLineStart = lineStart + static_cast<uint32_t>(j) + 1U;
+                haveFullLine = true;
+                break;
+            }
+        }
+        if (!haveFullLine && (mid + static_cast<uint32_t>(nRead)) == hi) {
+            rawLen = availAfterNl1;
+            nextLineStart = hi;
+            haveFullLine = true;
+        }
+
+        uint8_t lineFetch[196];
+        if (!haveFullLine) {
+            const uint32_t remLine = hi - lineStart;
+            const size_t want2 = (remLine < sizeof(lineFetch)) ? static_cast<size_t>(remLine) : sizeof(lineFetch);
+            const size_t nRead2 = readAt(ctx, lineStart, lineFetch, want2);
+            if (nRead2 == 0U) {
+                return false;
+            }
+            lineSrc = lineFetch;
+            for (size_t j = 0U; j < nRead2; ++j) {
+                if (lineFetch[j] == '\n') {
+                    rawLen = j;
+                    nextLineStart = lineStart + static_cast<uint32_t>(j) + 1U;
+                    haveFullLine = true;
+                    break;
+                }
+            }
+            if (!haveFullLine && (lineStart + static_cast<uint32_t>(nRead2)) == hi) {
+                rawLen = nRead2;
+                nextLineStart = hi;
+                haveFullLine = true;
+            }
+        }
+
+        if (!haveFullLine || rawLen >= sizeof(lineBuf)) {
+            break;
+        }
+
+        size_t cleanLen = rawLen;
+        if (cleanLen > 0U && lineSrc[cleanLen - 1U] == '\r') {
+            --cleanLen;
+        }
+        memcpy(lineBuf, lineSrc, cleanLen);
+        lineBuf[cleanLen] = '\0';
+
+        const int cmp = cmpUnsigned(lineBuf, exactFilename);
+        if (cmp == 0) {
+            return true;
+        }
+        if (cmp < 0) {
+            lo = nextLineStart;
+        } else {
+            hi = lineStart;
+        }
+    }
+
+    // Bounded terminal scan over [lo, hi) (at most ~512 B in normal operation; chunked with 0 heap).
+    uint32_t curOff = lo;
+    size_t lineLen = 0U;
+    bool overflow = false;
+    while (curOff < hi) {
+        const uint32_t rem = hi - curOff;
+        const size_t want = (rem < sizeof(probe)) ? static_cast<size_t>(rem) : sizeof(probe);
+        const size_t nRead = readAt(ctx, curOff, probe, want);
+        if (nRead == 0U) {
+            break;
+        }
+        curOff += static_cast<uint32_t>(nRead);
+
+        for (size_t i = 0U; i < nRead; ++i) {
+            const char c = static_cast<char>(probe[i]);
+            if (c == '\r') continue;
+            if (c == '\n') {
+                if (!overflow && lineLen > 0U && lineBuf[0] != '#') {
+                    lineBuf[lineLen] = '\0';
+                    const int cmp = cmpUnsigned(lineBuf, exactFilename);
+                    if (cmp == 0) {
+                        return true;
+                    }
+                    if (cmp > 0) {
+                        return false;
+                    }
+                }
+                lineLen = 0U;
+                overflow = false;
+            } else if (!overflow) {
+                if (lineLen + 1U < sizeof(lineBuf)) {
+                    lineBuf[lineLen++] = c;
+                } else {
+                    overflow = true;
+                }
+            }
+        }
+    }
+
+    if (!overflow && lineLen > 0U && lineBuf[0] != '#') {
+        lineBuf[lineLen] = '\0';
+        if (cmpUnsigned(lineBuf, exactFilename) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace engines
