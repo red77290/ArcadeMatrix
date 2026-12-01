@@ -380,39 +380,33 @@ try {
         }
     }
 
-    Write-Host "Extracting artwork directly to $DestFullPath ..."
-    $destRootPrefix = $DestFullPath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
-    $copied = 0
-    foreach ($system in $selectedSystems) {
-        $destSysDir = [System.IO.Path]::GetFullPath((Join-Path $DestFullPath $system))
-        if (-not $destSysDir.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Write-Host "ERROR: refusing unsafe archive path outside destination: $destSysDir" -ForegroundColor Red
-            exit 1
-        }
-        [void][System.IO.Directory]::CreateDirectory($destSysDir)
-
-        $entries = $artworkBySystem[$system]
-        foreach ($entry in $entries) {
-            $norm = $entry.FullName.Replace('\', '/')
-            $leafName = $norm.Substring($norm.LastIndexOf('/') + 1)
-            $targetFile = [System.IO.Path]::GetFullPath((Join-Path $destSysDir $leafName))
-            if (-not $targetFile.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                Write-Host "ERROR: refusing unsafe archive entry outside destination: $targetFile" -ForegroundColor Red
-                exit 1
+    function ConvertTo-LongSafePath([string]$FullPath) {
+        if (([System.IO.Path]::DirectorySeparatorChar -eq '\') -and ($FullPath.Length -ge 240) -and (-not $FullPath.StartsWith('\\?\'))) {
+            if ($FullPath.StartsWith('\\')) {
+                return ('\\?\UNC\' + $FullPath.Substring(2))
             }
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $targetFile, $true)
-            $copied++
+            return ('\\?\' + $FullPath)
         }
+        return $FullPath
     }
 
+    function Extract-EntrySafely($ZipEntry, [string]$TargetPath) {
+        $ioPath = ConvertTo-LongSafePath $TargetPath
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($ZipEntry, $ioPath, $true)
+    }
+
+    Write-Host "Extracting artwork directly to $DestFullPath ..."
+    $destRootPrefix = $DestFullPath.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+
+    # 1. Extract console.csv and _catalog/* FIRST so offline ESP32 catalog resolution is always
+    #    present even if an individual artwork file later hits a filesystem/MAX_PATH constraint.
     if ($null -ne $consoleCsvEntry) {
         $csvTarget = [System.IO.Path]::GetFullPath((Join-Path $DestFullPath "console.csv"))
         if ($csvTarget.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($consoleCsvEntry, $csvTarget, $true)
+            Extract-EntrySafely $consoleCsvEntry $csvTarget
         }
     }
 
-    # Extract _catalog/_folders.txt and _catalog/<system>.txt for offline ESP32 catalog resolution
     $catalogCopied = 0
     if ($catalogEntries.Count -gt 0) {
         $destCatalog = [System.IO.Path]::GetFullPath((Join-Path $DestFullPath "_catalog"))
@@ -420,12 +414,12 @@ try {
             Write-Host "ERROR: refusing unsafe catalog path outside destination: $destCatalog" -ForegroundColor Red
             exit 1
         }
-        [void][System.IO.Directory]::CreateDirectory($destCatalog)
+        [void][System.IO.Directory]::CreateDirectory((ConvertTo-LongSafePath $destCatalog))
 
         if ($catalogEntries.ContainsKey("_folders.txt")) {
             $foldersTarget = [System.IO.Path]::GetFullPath((Join-Path $destCatalog "_folders.txt"))
             if ($foldersTarget.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($catalogEntries["_folders.txt"], $foldersTarget, $true)
+                Extract-EntrySafely $catalogEntries["_folders.txt"] $foldersTarget
             }
         }
         foreach ($system in $selectedSystems) {
@@ -439,14 +433,48 @@ try {
                     Write-Host "ERROR: refusing unsafe catalog entry outside destination: $catTarget" -ForegroundColor Red
                     exit 1
                 }
-                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($catEntry, $catTarget, $true)
+                Extract-EntrySafely $catEntry $catTarget
                 $catalogCopied++
             }
         }
     }
 
+    # 2. Extract system artwork folders (with Windows \\?\ long-path support & per-file fault isolation)
+    $copied = 0
+    $skippedFiles = 0
+    foreach ($system in $selectedSystems) {
+        $destSysDir = [System.IO.Path]::GetFullPath((Join-Path $DestFullPath $system))
+        if (-not $destSysDir.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "ERROR: refusing unsafe archive path outside destination: $destSysDir" -ForegroundColor Red
+            exit 1
+        }
+        [void][System.IO.Directory]::CreateDirectory((ConvertTo-LongSafePath $destSysDir))
+
+        $entries = $artworkBySystem[$system]
+        foreach ($entry in $entries) {
+            $norm = $entry.FullName.Replace('\', '/')
+            $leafName = $norm.Substring($norm.LastIndexOf('/') + 1)
+            $targetFile = [System.IO.Path]::GetFullPath((Join-Path $destSysDir $leafName))
+            if (-not $targetFile.StartsWith($destRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "ERROR: refusing unsafe archive entry outside destination: $targetFile" -ForegroundColor Red
+                exit 1
+            }
+            try {
+                Extract-EntrySafely $entry $targetFile
+                $copied++
+            } catch {
+                $skippedFiles++
+                Write-Host "WARNING: skipped '$system/$leafName' ($($_.Exception.Message))" -ForegroundColor Yellow
+            }
+        }
+    }
+
     Write-Host ""
-    Write-Host "Done. Copied $copied artwork files (+ $catalogCopied catalog manifests) into $DestFullPath" -ForegroundColor Green
+    if ($skippedFiles -gt 0) {
+        Write-Host "Done. Copied $copied artwork files (+ $catalogCopied catalog manifests, $skippedFiles skipped) into $DestFullPath" -ForegroundColor Green
+    } else {
+        Write-Host "Done. Copied $copied artwork files (+ $catalogCopied catalog manifests) into $DestFullPath" -ForegroundColor Green
+    }
     Write-Host "Next step: copy the '$DestFullPath' folder directly to the root of your SD card,"
     Write-Host "so paths look like \pixelcade\mame\pacman.png on the card."
 } finally {

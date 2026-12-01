@@ -2678,8 +2678,8 @@ void WebServerAPI::setupRoutes() {
     server.on("/api/settings", HTTP_GET, handleSystemSettingsGet);
 #endif
 
-    // API: System settings update (POST /api/system)
-    AsyncCallbackJsonWebHandler* sysHandler = new AsyncCallbackJsonWebHandler(AM_CAP_PSRAM_FEATURES ? "/api/system" : "/api/s", [this](AsyncWebServerRequest *request, JsonVariant &json) {
+    // API: System settings update (POST /api/system, plus legacy POST /api/settings alias on non-PSRAM)
+    auto handleSystemSettingsPost = [this](AsyncWebServerRequest *request, JsonVariant &json) {
         if (!checkAuth(request)) return;
         if (!json.is<JsonObject>()) {
             request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
@@ -3039,15 +3039,15 @@ void WebServerAPI::setupRoutes() {
                 ESP.restart();
             }, "config_reboot_task", 2048, NULL, 1, NULL);
         }
-    });
-    sysHandler->setFilter([](AsyncWebServerRequest *request) {
-#if AM_CAP_PSRAM_FEATURES
-        return request->url() == "/api/system";
-#else
-        return request->url() == "/api/system" || request->url() == "/api/settings";
-#endif
-    });
+    };
+    AsyncCallbackJsonWebHandler* sysHandler = new AsyncCallbackJsonWebHandler("/api/system", handleSystemSettingsPost);
+    sysHandler->setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/system"; });
     server.addHandler(sysHandler);
+#if !AM_CAP_PSRAM_FEATURES
+    AsyncCallbackJsonWebHandler* legacySettingsPostHandler = new AsyncCallbackJsonWebHandler("/api/settings", handleSystemSettingsPost);
+    legacySettingsPostHandler->setFilter([](AsyncWebServerRequest *request) { return request->url() == "/api/settings"; });
+    server.addHandler(legacySettingsPostHandler);
+#endif
 
     // API: DMD Media Showcase Live Connection Status & mDNS Resolver (GET /api/showcase/status)
     server.on("/api/showcase/status", HTTP_GET, [this](AsyncWebServerRequest *request) {

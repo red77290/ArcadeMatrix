@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.5",
+      latest_version: "v4.3.6",
       posts: [
+        {
+          version: "v4.3.6",
+          date: "2026-12-01",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.6",
+          title: {
+            en: "esp32dev Hotfix: System Preferences Save Restored, 1-Click Auto-OTA & Windows pixelcade_sync",
+            fr: "Hotfix esp32dev : Sauvegarde Préférences Système, Auto-OTA 1 Clic & pixelcade_sync Windows",
+            es: "Hotfix esp32dev: Guardado de Preferencias del Sistema, Auto-OTA 1 Clic y pixelcade_sync Windows"
+          },
+          summary: {
+            en: "Restores saving System Preferences, Hardware, Night Mode, MQTT & Showcase settings on esp32dev (fixing a v4.3.5 POST /api/system HTTP 404 route match regression), fixes 1-Click Online 'Download & Install' Auto-OTA (eliminating the premature 8 s reconnect check and cross-origin TLS fragmentation on esp32dev), and hardens Windows pixelcade_sync.ps1 against MAX_PATH > 260 character filenames.",
+            fr: "Rétablit l'enregistrement des Préférences Système, Matériel, Mode Nuit, MQTT et Showcase sur esp32dev (correction d'une régression HTTP 404 sur POST /api/system en v4.3.5), fiabilise le bouton 'Télécharger & Installer' OTA en 1 clic (suppression de la course de 8 s et coalescence TLS GitHub -> Azure sur esp32dev) et blinde pixelcade_sync.ps1 sous Windows contre la limite des chemins de 260 caractères.",
+            es: "Restaura el guardado de Preferencias del Sistema, Hardware, Modo Noche, MQTT y Showcase en esp32dev (corrigiendo un HTTP 404 en POST /api/system en v4.3.5), corrige la actualización 'Descargar e Instalar' OTA en 1 clic y refuerza pixelcade_sync.ps1 en Windows frente al límite MAX_PATH de 260 caracteres."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev v4.3.5, saving System -> General / Hardware / MQTT returned HTTP 404 ('Failed to save system preferences'), Online 'Download & Install' exited after 8 s or fragmented TLS DRAM, and long GBA filenames could stop pixelcade_sync.ps1 on Windows before extracting _catalog.",
+              fr: "En v4.3.5 sur esp32dev, enregistrer Système -> Général / Matériel / MQTT renvoyait HTTP 404 ('Échec de l'enregistrement des préférences'), 'Télécharger & Installer' quittait au bout de 8 s ou fragmentait la RAM TLS, et les noms GBA longs pouvaient stopper pixelcade_sync.ps1 sous Windows avant _catalog.",
+              es: "En v4.3.5 sobre esp32dev, guardar Sistema -> General / Hardware / MQTT devolvía HTTP 404, 'Descargar e Instalar' salía tras 8 s o fragmentaba la RAM TLS, y nombres largos de GBA podían detener pixelcade_sync.ps1 en Windows antes de extraer _catalog."
+            },
+            after: {
+              en: "Exact /api/system & /api/settings POST routes on esp32dev, sequential Auto-OTA progress + per-hop TLS coalescing (+37 KB SRAM reclaimed + browser-relay fallback), and _catalog-first + \\\\?\\ long-path extraction in pixelcade_sync.ps1.",
+              fr: "Routes POST /api/system & /api/settings exactes sur esp32dev, suivi Auto-OTA séquentiel + coalescence TLS (+37 Ko SRAM libérés + relais navigateur en secours), et extraction _catalog en premier + support chemins longs \\\\?\\ dans pixelcade_sync.ps1.",
+              es: "Rutas POST /api/system y /api/settings exactas en esp32dev, progreso Auto-OTA secuencial + coalescencia TLS (+37 KB SRAM liberados + relevo por navegador), y extracción prioritaria de _catalog + rutas largas \\\\?\\ en pixelcade_sync.ps1."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (`esp32dev`) — Restored `POST /api/system` & `POST /api/settings` so saving General Preferences, Hardware, Night Mode, MQTT & Showcase works immediately (`esp32dev` users on `v4.3.5` can update wirelessly via Manual `.bin` Upload in the OTA tab).",
+              "FIX (`esp32dev` & WebUI) — Fixed 1-Click Online 'Download & Install' Auto-OTA (wait for download/flash completion before `waitForReconnect()`, scoped per-hop GitHub -> Azure TLS coalescing, `PicoMQTT` & `FighterEngine` SRAM reclamation, plus automatic 1-click browser-relay fallback).",
+              "FIX (Windows `pixelcade_sync.ps1`) — Extracts `_catalog/` & `console.csv` first, enables `\\\\?\\` extended-length paths (`> 260` chars), and isolates per-file errors. ⚠️ Don't forget `fighters_32_esp32.zip` (`/fighters_32/`) on MicroSD for `esp32dev` Fighter Overlays!"
+            ],
+            fr: [
+              "FIX (`esp32dev`) — Rétablit `POST /api/system` & `POST /api/settings` pour l'enregistrement de Système -> Général, Matériel, Mode Nuit, MQTT et Showcase (depuis la `v4.3.5`, mise à jour possible sans câble via Téléversement Manuel `.bin` dans l'onglet OTA).",
+              "FIX (`esp32dev` & WebUI) — Fiabilise le bouton 'Télécharger & Installer' OTA en 1 clic (attente fin téléchargement/flash avant `waitForReconnect()`, coalescence TLS GitHub -> Azure par saut, pause `PicoMQTT`/`FighterEngine` et relais navigateur en secours).",
+              "FIX (`pixelcade_sync.ps1` Windows) — Extrait `_catalog/` et `console.csv` en premier, supporte les chemins longs `\\\\?\\` (`> 260` car.) et isole les erreurs par fichier. ⚠️ Pensez à `fighters_32_esp32.zip` (`/fighters_32/`) sur la MicroSD pour l'overlay combattants !"
+            ],
+            es: [
+              "FIX (`esp32dev`) — Restaura `POST /api/system` y `POST /api/settings` para guardar General, Hardware, Modo Noche, MQTT y Showcase (desde `v4.3.5` se puede actualizar por Wi-Fi mediante Subida Manual `.bin`).",
+              "FIX (`esp32dev` y WebUI) — Corrige 'Descargar e Instalar' OTA en 1 clic (espera al fin de descarga/flasheo antes de `waitForReconnect()`, coalescencia TLS por salto y relevo automático por navegador).",
+              "FIX (`pixelcade_sync.ps1` Windows) — Extrae `_catalog/` y `console.csv` primero y soporta rutas largas `\\\\?\\` (`> 260` caracteres). ⚠️ ¡No olvides `fighters_32_esp32.zip` (`/fighters_32/`) en tu MicroSD!"
+            ]
+          }
+        },
         {
           version: "v4.3.5",
           date: "2026-11-30",
