@@ -4,6 +4,17 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.8] - 2026-12-01
+
+### Fixed
+- **Eliminated `console.csv` `std::map` OOM Reboot (`abort()` on Core 0) & Hardened `SyncShowcaseWkr` Stack on `esp32dev`**:
+  - **Eliminated `loadMappingsFromSD()` Heap Exhaustion on System Navigation**: On non-PSRAM `esp32dev`, `FrontendSyncEngine` previously parsed `/pixelcade/console.csv` (`320` lines) into an internal-SRAM `std::map<String, std::vector<String>>` (`~58 KB` across `~1,000` heap nodes), triggering `operator new` -> `std::terminate()` (`abort()`) on the first system browsing event (`cps3` / `cps2` / `cps1`). `esp32dev` now resolves system variants exclusively from `.rodata` Flash (`BUILTIN_SYSTEM_MAPS`, `0 B` SRAM), while PSRAM builds defer custom mapping loads until after direct `/pixelcade/console/<sys>.*` checks and enforce a `128`-entry / `32 KB` free-heap guard.
+  - **Hardened Core 0 Worker Stack (`8 KB` + Zero-Stack `WorkerArtScratch`)**: Moved `processWorkerArtJob` path/filename buffers to a `std::nothrow` heap scratch struct, removed duplicate seqlock temporary struct copies in `showcaseWorkerLoop`, reused `probe[384]` in `binarySearchExactCatalogLine`, and raised `SyncShowcaseWkr` stack on `esp32dev` from `6 KB` to `8 KB` (`> 5.5 KB` free stack margin).
+- **Eliminated Core 1 FAT32 Directory Walks, Duplicate PNG Decodes & HUB75 `8-bit <-> 4-bit` DMA Teardowns on `esp32dev`**:
+  - **Core 0 Pre-Opened `FsFile` Handoff (`< 5 ms` Core 1 Marquee Load)**: `SyncShowcaseWkr` now opens the matched `.png`/`.gif` `FsFile` once on Core 0 (`probeOrPreopenOnWorker`) and hands the open cluster handle to `GifEngine::playGif()`, completely removing `400–750 ms` `/pixelcade/mame` FAT32 directory walks from Core 1.
+  - **Eliminated Duplicate `decodePng()` on `GifEngine::activate()`**: Added one-shot `m_pngFreshInSurfaceCanvas` tracking in `GifEngine::refreshSingleFileOnSurface()` so `playGif() -> activate()` decodes static PNGs once instead of walking FAT32 and decoding twice back-to-back.
+  - **Zero HUB75 DMA Teardown on Static PNG Marquees (`IEngine::refineDynamicRequirements`)**: Refined `GifEngine` heap admission thresholds (`4,096 B` instead of `AnimatedGIF`'s `24.5 KB`) when displaying an already-decoded single static PNG, keeping HUB75 at `8`/`6` bits with `0` `releasePanel()` teardowns and `0` `OE` blanking flashes during wheel navigation, while reclaiming cold-path Flash via `-Os` on `PixelcadeArtResolver` and `ShowcaseDiscovery` (`ADR-0006`).
+
 ## [4.3.7] - 2026-12-01
 
 ### Fixed

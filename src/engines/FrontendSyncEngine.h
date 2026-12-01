@@ -587,6 +587,9 @@ private:
     bool m_hasPendingNetArt = false;
     uint32_t m_pendingNetArtDueMs = 0;
     ArtDownloadJobSlot m_pendingNetArtJob{};
+    FsFile m_preopenedArtFile{};
+    uint32_t m_preopenedArtReqId = 0U;
+    void closePreopenedArtFile();
 
     void scheduleOrDispatchArtJob(
         const char* primaryFolder,
@@ -600,7 +603,7 @@ private:
         bool immediate
     );
 
-    bool tryPlayMarqueePath(const char* path);
+    bool tryPlayMarqueePath(const char* path, uint32_t reqId = 0U);
     void showCyanTitleBanner(const char* primaryTitle, const String& fallbackName);
     void dispatchAsyncArtJob(
         const char* primaryFolder,

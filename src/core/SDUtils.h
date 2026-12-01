@@ -29,6 +29,13 @@ extern SdFs sd;
 #define FILE_OPEN_APPEND (O_WRITE | O_CREAT | O_APPEND)
 #endif
 
+#include <utility>
+
+inline void moveFsFile(FsFile& dst, FsFile& src) {
+    if (dst) dst.close();
+    dst = std::move(src);
+}
+
 inline bool isDirectory(FsFile& f) {
 #if USE_SD_MMC
     return f.isDirectory();

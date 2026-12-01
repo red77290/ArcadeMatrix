@@ -513,6 +513,9 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     if (reqs.needsTls && targetEngine) {
         reqs.needsTls = targetEngine->needsTlsFetch();
     }
+    if (targetEngine) {
+        targetEngine->refineDynamicRequirements(reqs);
+    }
 
     size_t largestBlock = 0;
     size_t freeInternal = 0;
