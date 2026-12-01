@@ -4,12 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.6] - 2026-12-01
 
 ### Fixed
+- **System Preferences, Hardware, MQTT & Showcase Saving Restored on `esp32dev` (`POST /api/system`)**: Fixed a `v4.3.5` regression on non-PSRAM `esp32dev` builds (`AM_CAP_PSRAM_FEATURES == 0`) where registering `AsyncCallbackJsonWebHandler` with `"/api/s"` caused `ESPAsyncWebServer` segment-boundary matching (`startsWith("/api/s/")`) to reject `POST /api/system` with `HTTP 404` ("Failed to save system preferences"); `POST /api/system` and legacy `POST /api/settings` now register exact route paths sharing a single `handleSystemSettingsPost` closure (`0 B` duplicated code).
 - **1-Click Online "Download & Install" Auto-OTA Fixed on `esp32dev` & WebUI**:
   - **Eliminated Premature 8-Second WebUI Reconnect Race**: Sequenced `btnAutoInstall` (`data/index.html`) into two distinct phases — polling `/api/ota/check` every `2 s` until download and Flash verification complete (`in_progress == false` / `progress == 100` or reboot disconnect) *before* invoking `API.waitForReconnect()`, preventing `waitForReconnect`'s pre-offline grace timer from returning the still-downloading old firmware version after `8 s` (and avoiding concurrent `AsyncTCP` polling during TLS handshakes). Added automatic 1-click CORS browser-relay fallback via `/api/update` when an ESP32 sits on an isolated LAN without direct outbound HTTPS.
   - **Eliminated Cross-Origin Double-TLS Heap Fragmentation on `esp32dev` (`/api/ota/auto-update`)**: Replaced `HTTPUpdate` (`HTTPC_FORCE_FOLLOW_REDIRECTS`) with a per-hop scoped `HTTPClient` + `Update` streamer (`WebServerAPI.cpp`) that completely destroys `WiFiClientSecure` (`~42 KB` mbedTLS buffers) between `github.com` (`302`) and `release-assets.githubusercontent.com` (`200 OK`) so internal SRAM coalesces into a single contiguous block before the second TLS handshake, while pausing the embedded `PicoMQTT` broker (`~25 KB`), retiring `FighterEngine` onto Core 0 (`~12 KB`), validating `0xE9` image magic + exact `Content-Length`, reporting errors on `/api/ota/check`, and saving extra Flash by unlinking `libHTTPUpdate`.
+- **Windows `pixelcade_sync.ps1` `MAX_PATH` (`260` chars) & `_catalog` Extraction Order Hardened**: Extracted `console.csv` and `_catalog/*.txt` manifests *before* system artwork folders, added automatic Windows `\\?\` extended-length path prefixing for long ROM artwork filenames (e.g. `141`-character GBA titles inside deep `Downloads`/`OneDrive` paths), and isolated per-file `ExtractToFile` errors so a single path error never aborts subsequent systems.
 
 ## [4.3.5] - 2026-11-30
 

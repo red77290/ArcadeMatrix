@@ -5316,6 +5316,9 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     const std::string webHtml = readRepoFileForNativeTest("data/index.html");
     TEST_ASSERT_TRUE(webApiCpp.find("#include <HTTPUpdate.h>") == std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("\"/api/s\"") == std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("AsyncCallbackJsonWebHandler(\"/api/system\", handleSystemSettingsPost)") != std::string::npos);
+    TEST_ASSERT_TRUE(webApiCpp.find("AsyncCallbackJsonWebHandler(\"/api/settings\", handleSystemSettingsPost)") != std::string::npos);
     TEST_ASSERT_TRUE(webApiCpp.find("HTTPC_DISABLE_FOLLOW_REDIRECTS") != std::string::npos);
     TEST_ASSERT_TRUE(webApiCpp.find("s_otaChunkBuf[0] != 0xE9") != std::string::npos);
     TEST_ASSERT_TRUE(webApiCpp.find("NetworkBudget::setOtaUpdateActive(true)") != std::string::npos);
