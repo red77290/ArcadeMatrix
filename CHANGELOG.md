@@ -4,7 +4,7 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.3.9] - 2026-12-02
 
 ### Fixed
 - **Zero Retained `FighterEngine` Memory Between Fights, Across Rotation & During FrontendSync (`ESP32` & `ESP32-S3` — `ADR-0004`)**:
@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Decoder-First `GifEngine::activate()` & Safe `8-bit` PNG Heap Floor**: `GifEngine::activate()` now allocates `AnimatedGIF` (`22.6 KB`) before spawning `gif_preload` (`4 KB` stack on `!hasPsram`), and `GifEngine::refineDynamicRequirements()` reserves a `~30 KB` total SRAM floor so `128x32` stays at `8-bit` with zero DMA teardowns while constrained geometries step down cleanly instead of starving `LitePngDecoder` or LwIP TCP RX.
 - **Restored `< 45 ms` Live Intermediate Marquee Logos During `100 ms/step` Wheel Navigation on `esp32dev` (`FrontendSyncEngine`)**:
   - Eliminated the redundant `35 ms` Tier-2 network settle delay on local-SD `!hasPsram` targets, tightened non-PSRAM Tier-1 burst coalescing to `15 ms`, reduced `SyncShowcaseWkr` wake polling to `2 ms` slices, and added stripped `title` stems to `binarySearchCatalogForGameJob()` (`O(log N)` exact lookup for Console titles).
+- **M.U.G.E.N Extractor Palette Fidelity & Non-Body Helper Filtering (`tools/mugen_extractor/mugen_extractor.py`)**:
+  - Decoded reversed Elecbyte `.act` palette tables (`255..0` index convention), chained `SFFv1` shared palettes across sprite groups so character colors never corrupt on secondary frames, and filtered detached helper/projectile sprites when computing character bounding boxes.
 
 ## [4.3.8] - 2026-12-01
 

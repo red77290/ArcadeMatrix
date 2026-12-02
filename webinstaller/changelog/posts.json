@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.8",
+  "latest_version": "v4.3.9",
   "posts": [
+    {
+      "version": "v4.3.9",
+      "date": "2026-12-02",
+      "channel": "stable",
+      "tags": ["FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.9",
+      "title": {
+        "en": "Zero-Retained Fighter Overlay (ESP32 & ESP32-S3), Clock -> GIFs Fix & < 45 ms Console Wheel Sync",
+        "fr": "Overlay Fighters Zéro-RAM au Repos (ESP32 & ESP32-S3), Rotation Horloge -> GIFs & Synchro < 45 ms",
+        "es": "Overlay Fighters Cero-RAM en Reposo (ESP32 y ESP32-S3), Rotación Reloj -> GIFs y Sincro < 45 ms"
+      },
+      "summary": {
+        "en": "Makes FighterEngine strictly ephemeral across both Classic ESP32 (esp32dev) and ESP32-S3 (0 bytes retained between fights, across rotation switches, and during Recalbox/Batocera sync), fixes Clock + Fighters -> GIFs rotation lock-ups and PNG marquee starvation on esp32dev, restores < 45 ms live intermediate logos during 100 ms/step wheel scrolling, and fixes Elecbyte .act / SFFv1 palettes in mugen_extractor.",
+        "fr": "Rend FighterEngine 100 % éphémère sur ESP32 standard (esp32dev) et ESP32-S3 (0 octet gardé en mémoire entre deux combats, aux changements de rotation et pendant la synchro Recalbox/Batocera), corrige le blocage Horloge + Combattants -> GIFs ainsi que la famine RAM des logos PNG sur esp32dev, restaure l'affichage < 45 ms des logos intermédiaires à 100 ms/cran et fiabilise les palettes .act / SFFv1 de mugen_extractor.",
+        "es": "Hace que FighterEngine sea 100 % efímero tanto en ESP32 clásico (esp32dev) como en ESP32-S3 (0 bytes retenidos entre combates, en cambios de rotación y durante la sincronización Recalbox/Batocera), corrige el bloqueo Reloj + Luchadores -> GIFs y la falta de RAM en logos PNG en esp32dev, restaura logos intermedios en < 45 ms al navegar a 100 ms/paso y corrige paletas .act / SFFv1 en mugen_extractor."
+      },
+      "before_after": {
+        "before": {
+          "en": "FighterEngine kept ~22–38 KB of worker stack, roster, and sprite buffers in RAM across rotation switches and Console Sync, causing GifEngine's 22.6 KB decoder or LitePngDecoder to starve on esp32dev while a 35 ms Tier-2 settle wait skipped intermediate logos at 100 ms/step.",
+          "fr": "FighterEngine conservait ~22 à 38 Ko en RAM lors des rotations et de la synchro console, faisant échouer l'allocation du décodeur GIF (rebond sur l'horloge) ou des logos PNG (texte seul + latence) sur esp32dev, tandis qu'un délai de 35 ms sautait les logos intermédiaires à 100 ms/cran.",
+          "es": "FighterEngine retenía ~22–38 KB en RAM entre rotaciones y durante la sincronización de consola, agotando el decodificador GIF de 22,6 KB o LitePngDecoder en esp32dev, mientras una espera de 35 ms omitía logos intermedios a 100 ms/paso."
+        },
+        "after": {
+          "en": "100% of FighterEngine memory is reclaimed on Core 0 after every fight, before incoming rotation modules, and on Console Sync entry — delivering seamless Clock -> GIFs rotation, 100% reliable 8-bit PNG marquees, and < 45 ms live wheel responsiveness.",
+          "fr": "100 % de la mémoire de FighterEngine est libérée sur Core 0 après chaque combat, avant chaque module suivant et dès l'entrée en synchro console : rotation Horloge -> GIFs fluide, logos PNG 8 bits 100 % fiables et réactivité roue < 45 ms.",
+          "es": "El 100 % de la memoria de FighterEngine se libera en Core 0 tras cada combate, antes de cada módulo de rotación y al iniciar la sincronización: rotación Reloj -> GIFs fluida, logos PNG de 8 bits 100 % fiables y respuesta < 45 ms."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX (Zero-Retained `FighterEngine` Overlay — `ADR-0004`) — Destroys `FighterEngine` completely between fights, on rotation switches, and during `FrontendSync` on both `esp32dev` and `ESP32-S3`, with live heap admission checks and decoder-first `GifEngine::activate()`.",
+          "PERF (`< 45 ms` Local-SD Wheel Sync on `esp32dev`) — Restores immediate Core 0 dispatch (`0 ms` Tier-2 wait on local SD), `15 ms` burst coalescing, `2 ms` worker wake slices, and stripped `title` stems in `O(log N)` `_catalog` binary search.",
+          "FIX (`mugen_extractor.py` Palettes) — Decodes reversed Elecbyte `.act` tables, chains `SFFv1` shared palettes, and filters detached helper sprites."
+        ],
+        "fr": [
+          "FIX (Overlay `FighterEngine` Zéro-RAM — `ADR-0004`) — Destruction complète entre deux combats, à chaque rotation et en synchro console sur `esp32dev` et `ESP32-S3`, avec contrôle de marge RAM et allocation prioritaire de `AnimatedGIF`.",
+          "PERF (Synchro Roue `< 45 ms` sur `esp32dev`) — Dispatch immédiat sur microSD locale (`0 ms` d'attente Tier-2), anti-rafale `15 ms`, réveil worker `2 ms` et recherche binaire `O(log N)` étendue aux titres nettoyés.",
+          "FIX (Palettes `mugen_extractor.py`) — Décodage des palettes `.act` inversées Elecbyte, chaînage des palettes partagées `SFFv1` et filtrage des helpers détachés."
+        ],
+        "es": [
+          "FIX (Overlay `FighterEngine` Cero-RAM — `ADR-0004`) — Destrucción completa entre combates, en cambios de rotación y en `FrontendSync` tanto en `esp32dev` como en `ESP32-S3`, con control de margen RAM y prioridad al decodificador `AnimatedGIF`.",
+          "PERF (Sincro `< 45 ms` en `esp32dev`) — Despacho inmediato en MicroSD local (`0 ms` de espera Tier-2), coalescencia `15 ms`, despertar del worker en `2 ms` y búsqueda binaria `O(log N)` con títulos limpios.",
+          "FIX (Paletas `mugen_extractor.py`) — Decodificación de paletas `.act` invertidas Elecbyte, encadenamiento `SFFv1` y filtrado de helpers separados."
+        ]
+      }
+    },
     {
       "version": "v4.3.8",
       "date": "2026-12-01",
