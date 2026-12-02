@@ -239,6 +239,7 @@ void RotationManager::evictAllActiveEnginesForMemory() {
     m_missingClears = 0;
     if (m_displayRuntime) {
         m_displayRuntime->purgeRotationPreemptionEntries();
+        m_displayRuntime->evictOverlaysForMemory();
     }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (retiredAny) {
@@ -334,6 +335,9 @@ void RotationManager::switchToModule(int index) {
   LOGI("RotationManager", "switchToModule(index=%d), total rotation entries: %d", index, (int)guard->rotation.size());
   if (guard->rotation.empty()) {
     LOGW("RotationManager", "switchToModule: rotation is empty!");
+    if (m_displayRuntime) {
+      m_displayRuntime->evictOverlaysForMemory();
+    }
     if (currentActiveInstanceId[0] != '\0') {
       IEngine* oldEngine = findActiveEngine(currentActiveInstanceId);
       if (oldEngine) {
@@ -370,6 +374,13 @@ void RotationManager::switchToModule(int index) {
 
   const bool switchingInstance =
       (currentActiveInstanceId[0] == '\0') || (strcmp(currentActiveInstanceId, newInstanceId) != 0);
+
+  // Destroy any active transverse overlay (e.g. FighterEngine) FIRST across every slot switch
+  // so 100% of its SRAM/PSRAM (task stack, roster, sprite planes) is reclaimed BEFORE the incoming
+  // engine evaluates HUB75 DMA depth or allocates its decoders (e.g. 22.6 KB AnimatedGIF).
+  if (switchingInstance && m_displayRuntime) {
+      m_displayRuntime->evictOverlaysForMemory();
+  }
 
   // Deactivate (or retire on non-PSRAM if large stateless Showcase object) old engine
   if (currentActiveInstanceId[0] != '\0' && strcmp(currentActiveInstanceId, newInstanceId) != 0) {

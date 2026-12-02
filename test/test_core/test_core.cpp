@@ -885,7 +885,7 @@ void test_rotation_overlay_combinations(void) {
 }
 
 /**
- * @brief Tests lazy allocation and heap preservation of overlay instances to prevent heap fragmentation.
+ * @brief Tests on-demand allocation and complete eviction of overlay instances when disabled (zero retained memory).
  */
 void test_overlay_manager_lifecycle_and_heap_preservation(void) {
     ConfigLoader cfg;
@@ -895,24 +895,24 @@ void test_overlay_manager_lifecycle_and_heap_preservation(void) {
     overlay.initialize(nullptr, &cfg);
     TEST_ASSERT_FALSE(overlay.hasInstantiatedFighter());
 
-    // First time ON -> lazy allocation
+    // First time ON -> on-demand allocation
     overlay.configure(OverlayConfig{true});
     TEST_ASSERT_TRUE(overlay.isActive());
     TEST_ASSERT_TRUE(overlay.hasInstantiatedFighter());
 
-    // Switch to OFF -> inactive but instance PRESERVED in heap (prevents fragmentation)
+    // Switch to OFF -> inactive and instance completely evicted from heap (zero retained RAM)
     overlay.configure(OverlayConfig{false});
     TEST_ASSERT_FALSE(overlay.isActive());
-    TEST_ASSERT_TRUE(overlay.hasInstantiatedFighter());
+    TEST_ASSERT_FALSE(overlay.hasInstantiatedFighter());
 
-    // Switch back to ON -> re-activates without re-allocating
+    // Switch back to ON -> cleanly re-instantiates on demand
     overlay.configure(OverlayConfig{true});
     TEST_ASSERT_TRUE(overlay.isActive());
     TEST_ASSERT_TRUE(overlay.hasInstantiatedFighter());
 }
 
 /**
- * @brief Tests overlay suppression when priority sources (Marquee / Alert) preempt baseline rotation.
+ * @brief Tests overlay eviction when priority sources (Marquee / Alert) preempt baseline rotation.
  */
 void test_overlay_preemption_by_arbiter(void) {
     ConfigLoader cfg;
@@ -924,14 +924,17 @@ void test_overlay_preemption_by_arbiter(void) {
     // 1. Rotation active with Fighter ON
     overlay.configure(OverlayConfig{true});
     TEST_ASSERT_TRUE(overlay.isActive());
+    TEST_ASSERT_TRUE(overlay.hasInstantiatedFighter());
 
-    // 2. Preempted by priority source (Arbiter selects MARQUEE/MQTT -> passes empty OverlayConfig{})
-    overlay.configure(OverlayConfig{});
+    // 2. Preempted by priority source -> deactivate() evicts FighterEngine completely
+    overlay.deactivate();
     TEST_ASSERT_FALSE(overlay.isActive());
+    TEST_ASSERT_FALSE(overlay.hasInstantiatedFighter());
 
-    // 3. Resumed back to Rotation with Fighter ON
+    // 3. Resumed back to Rotation with Fighter ON -> re-instantiates cleanly
     overlay.configure(OverlayConfig{true});
     TEST_ASSERT_TRUE(overlay.isActive());
+    TEST_ASSERT_TRUE(overlay.hasInstantiatedFighter());
 }
 
 /**

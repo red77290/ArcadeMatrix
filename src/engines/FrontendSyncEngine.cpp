@@ -1690,9 +1690,13 @@ bool FrontendSyncEngine::loop() {
              pendingPayload.indexOf("\"status\":\"stopped\"") != -1 ||
              pendingPayload.indexOf("\"status\": \"stopped\"") != -1);
         const unsigned long nowMs = millis();
-        const unsigned long debounceMs = (!hasReceivedAnyEvent || isPlayingOrStopped) ? 0UL : 40UL;
+        const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+        const unsigned long debounceMs = (!hasReceivedAnyEvent || isPlayingOrStopped)
+            ? 0UL
+            : (hasPsram ? 40UL : 15UL);
+        const unsigned long maxCoalesceMs = hasPsram ? 80UL : 35UL;
         if ((nowMs - pendingEventTime) >= debounceMs ||
-            (nowMs - m_pendingBatchStartMs) >= 80UL) {
+            (nowMs - m_pendingBatchStartMs) >= maxCoalesceMs) {
             hasPendingEvent = false;
             uint32_t reqId = currentRequestId;
             handleGameEvent(pendingPayload, reqId);
@@ -2855,7 +2859,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
             }
         }
 
-        for (int slice = 0; slice < 4; ++slice) {
+        for (int slice = 0; slice < 20; ++slice) {
             if (m_workerStopRequested.load(std::memory_order_acquire)) {
                 break;
             }
@@ -2863,7 +2867,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                 lastWorkerBusyMs = millis() == 0U ? 1U : millis();
                 break;
             }
-            vTaskDelay(pdMS_TO_TICKS(10));
+            vTaskDelay(pdMS_TO_TICKS(2));
         }
     }
 
@@ -3125,11 +3129,9 @@ void FrontendSyncEngine::scheduleOrDispatchArtJob(
     bool immediate
 ) {
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
-    // Immediate dispatch on game launch ("playing").
-    // During wheel browsing, wait 35 ms after the 40 ms Tier-1 debounce (75 ms total) on local-SD
-    // `esp32dev` (140 ms on HTTPS PSRAM boards) so 100 ms/step navigation renders live logos while
-    // turbo wheel spinning coalesces cleanly.
-    if (immediate) {
+    // Immediate dispatch on game launch ("playing") or on local-SD non-PSRAM boards (`esp32dev`, 0 HTTPS/TLS).
+    // On PSRAM boards, wait 140 ms during rapid wheel browsing before firing remote HTTPS GETs.
+    if (immediate || !hasPsram) {
         m_hasPendingNetArt = false;
         dispatchAsyncArtJob(primaryFolder, secondaryFolder, query, title, localStem, reqId, negHash, isSystem);
         return;
@@ -3144,7 +3146,7 @@ void FrontendSyncEngine::scheduleOrDispatchArtJob(
     m_pendingNetArtJob.negHash = negHash;
     m_pendingNetArtJob.isSystem = isSystem;
     m_pendingNetArtJob.active = true;
-    m_pendingNetArtDueMs = millis() + (hasPsram ? 140U : 35U);
+    m_pendingNetArtDueMs = millis() + 140U;
     m_hasPendingNetArt = true;
 }
 
@@ -4172,7 +4174,16 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!catalogPath || catalogPath[0] == '\0' || job.isSystem) return false;
 
-    const char* stems[3] = {
+    char cleanTitleStripped[128] = "";
+    if (job.title[0] != '\0') {
+        engines::PixelcadeArtResolver::stripRomOrArtExtensionAndTags(
+            job.title,
+            cleanTitleStripped,
+            sizeof(cleanTitleStripped)
+        );
+    }
+
+    const char* stems[4] = {
         job.localStem[0] != '\0' ? job.localStem : nullptr,
         (cleanGameStripped && cleanGameStripped[0] != '\0' && strcmp(cleanGameStripped, job.localStem) != 0)
             ? cleanGameStripped
@@ -4181,6 +4192,12 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
          strcmp(job.query, job.localStem) != 0 &&
          (!cleanGameStripped || strcmp(job.query, cleanGameStripped) != 0))
             ? job.query
+            : nullptr,
+        (cleanTitleStripped[0] != '\0' &&
+         strcmp(cleanTitleStripped, job.localStem) != 0 &&
+         (!cleanGameStripped || strcmp(cleanTitleStripped, cleanGameStripped) != 0) &&
+         strcmp(cleanTitleStripped, job.query) != 0)
+            ? cleanTitleStripped
             : nullptr
     };
     const char* exts[2] = { ".png", ".gif" };
@@ -4204,7 +4221,7 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
         } slice{reinterpret_cast<const uint8_t*>(m_cachedCatalogPsram), static_cast<uint32_t>(m_cachedCatalogLen)};
 
         for (size_t ei = 0U; ei < 2U; ++ei) {
-            for (size_t si = 0U; si < 3U; ++si) {
+            for (size_t si = 0U; si < 4U; ++si) {
                 const char* st = stems[si];
                 if (!st || st[0] == '\0') continue;
                 char cand[160];
@@ -4249,7 +4266,7 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
 
     bool found = false;
     for (size_t ei = 0U; ei < 2U && !found; ++ei) {
-        for (size_t si = 0U; si < 3U && !found; ++si) {
+        for (size_t si = 0U; si < 4U && !found; ++si) {
             const char* st = stems[si];
             if (!st || st[0] == '\0') continue;
             if (m_workerStopRequested.load(std::memory_order_acquire) ||

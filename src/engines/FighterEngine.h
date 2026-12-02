@@ -143,8 +143,22 @@ public:
      */
     bool isActive() const { return active; }
 
+    bool shouldRetireForCooldown() const {
+        return m_readyForEphemeralRetire.load(std::memory_order_acquire);
+    }
+
+    static uint32_t peekNextFightCooldownEndMs() {
+        return s_nextFightCooldownEndMs.load(std::memory_order_acquire);
+    }
+
+    static void clampNextFightCooldownEndMs(uint32_t clampedEndMs) {
+        const uint32_t safeEnd = (clampedEndMs == 0U) ? 1U : clampedEndMs;
+        s_nextFightCooldownEndMs.store(safeEnd, std::memory_order_release);
+    }
+
 private:
-    static FighterEngine* s_lastInstance;   ///< most recently initialised overlay, for debugStatusJson()
+    static std::atomic<FighterEngine*> s_lastInstance;   ///< active live overlay instance, cleared atomically before retirement
+    static std::atomic<uint32_t> s_nextFightCooldownEndMs; ///< 4-byte .bss timestamp preserving idle_fighter_interval across ephemeral evictions
     const char* m_lastNote = nullptr;       ///< last warning/error this engine logged (zero-allocation string literal)
 
     Adafruit_GFX* matrix; ///< Display surface/matrix instance
@@ -155,20 +169,21 @@ private:
 
     // Background Preloader & Non-PSRAM Scanline Streamer (Core 0 FreeRTOS task).
     //
-    // The loader task is created ONCE and kept alive for the engine's whole
-    // lifetime (mirrors GoogleCastEngine's CastPoll / DashboardDataProvider's
-    // DashFetch: a single long-lived worker parked on a task notification,
-    // never torn down and recreated). On non-PSRAM targets (`esp32dev`), the same
-    // Core 0 worker also streams visible cropped `/fighters_32` scanlines into a
-    // compact double-buffered RGB565 overlay plane during active ~4s fights,
-    // keeping Core 1 100% free of SD I/O, mutexes, and heap allocations.
+    // FighterEngine is strictly ephemeral: OverlayManager destroys the entire instance
+    // (freeing 100% of task stack, roster, and sprite buffers on both ESP32 and ESP32-S3)
+    // after each fight (during cooldown), across every rotation switch, and on FrontendSync.
     FighterPlayer nextP1;
     FighterPlayer nextP2;
     std::atomic<bool> isNextReady{false};
+    std::atomic<bool> m_rosterLoaded{false};
+    std::atomic<bool> m_readyForEphemeralRetire{false};
+    std::atomic<bool> m_shutdownSignaled{false};
+    std::atomic<bool> m_shutdownNotified{false};
     volatile bool isPreloading = false;
     volatile bool m_taskShouldExit = false;
     std::atomic<bool> m_loaderStopped{false};
     TaskHandle_t loaderTaskHandle = nullptr;
+    void signalLoaderStopOnce();
 
     struct StreamPlayerCmd {
         char filepath[64];

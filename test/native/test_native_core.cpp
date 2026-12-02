@@ -5416,7 +5416,7 @@ void test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handof
 
     // 2. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync & CAS worker handoff
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
-    TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") == std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("NON_PSRAM_WORKER_IDLE_MS = 15000U") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_workerExited.compare_exchange_strong") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("binarySearchCatalogForGameJob") != std::string::npos);
@@ -5520,6 +5520,77 @@ void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {
     TEST_ASSERT_TRUE(syncCpp.find("probeOrPreopenOnWorker") != std::string::npos);
     TEST_ASSERT_TRUE(gifCpp.find("m_pngFreshInSurfaceCanvas") != std::string::npos);
     TEST_ASSERT_TRUE(dispCpp.find("targetEngine->refineDynamicRequirements(reqs)") != std::string::npos);
+}
+
+void test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync(void) {
+    // 1. Low-heap safety floor on static PNG marquees: healthy `128x32` (~75 KB free) stays at 8-bit,
+    //    whereas a starved heap (22 KB free < 30 KB floor) steps down to 4-bit so LitePngDecoder + LwIP never fail!
+    EngineRequirements starvReqs;
+    starvReqs.minFreeInternalHeapBytes = 18432;
+    starvReqs.internalContiguousBytes = 10240;
+    const uint8_t steppedDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/0,
+        /*dynamicDepth=*/true,
+        /*totalWidth=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        starvReqs,
+        /*currentDepth=*/8,
+        /*largestBlock=*/11000U,
+        /*freeInternal=*/22000U,
+        /*freeDma=*/18000U,
+        /*isDoubleBuffered=*/false,
+        /*hasCanvas=*/true
+    );
+    TEST_ASSERT_EQUAL_UINT8(4U, steppedDepth);
+
+    // 2. Structural & ordering invariants across OverlayManager, DisplayRuntime, RotationManager, FighterEngine, GifEngine & FrontendSyncEngine
+    const std::string overlayHdr = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    const std::string rotCpp = readRepoFileForNativeTest("src/core/RotationManager.cpp");
+    const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+
+    // OverlayManager always retires FighterEngine when disabled/deactivated/evicted/between-fights (both PSRAM & non-PSRAM) and gates admission by heap
+    TEST_ASSERT_TRUE(overlayHdr.find("void evictForMemory()") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("canAdmitFighterOverlay(") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("shouldRetireForCooldown()") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("retireFighterOverlay(true)") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("if (!globalEnabled && _fighterOverlay)") == std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("void FighterEngine::signalLoaderStopOnce()") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("m_readyForEphemeralRetire.store(true") != std::string::npos);
+
+    // DisplayRuntime never enables FighterEngine on FrontendSync (`MQTT` / `MARQUEE`) and evicts overlays before priority sessions
+    TEST_ASSERT_TRUE(dispCpp.find("decision.sourceId == DisplaySourceId::MQTT || decision.sourceId == DisplaySourceId::MARQUEE") == std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("decision.sourceId == DisplaySourceId::ROTATION") != std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("evictOverlaysForMemory();") != std::string::npos);
+
+    // RotationManager::switchToModule() evicts overlays BEFORE `maybeReconfigurePipelineFor` and `newEngine->activate()`
+    const size_t evictPos = rotCpp.find("if (switchingInstance && m_displayRuntime)");
+    const size_t getOrCreatePos = rotCpp.find("IEngine* newEngine = getOrCreateEngine(newInstanceId);", evictPos);
+    TEST_ASSERT_TRUE(evictPos != std::string::npos);
+    TEST_ASSERT_TRUE(getOrCreatePos != std::string::npos && evictPos < getOrCreatePos);
+
+    // FighterEngine loads `index.txt` on Core 0 (`loaderTaskFunc`), not in `initialize(EngineContext*, ...)` on Core 1
+    const size_t initCtxPos = fighterCpp.find("EngineError FighterEngine::initialize(EngineContext*");
+    const size_t activatePos = fighterCpp.find("void FighterEngine::activate()", initCtxPos);
+    TEST_ASSERT_TRUE(initCtxPos != std::string::npos && activatePos != std::string::npos);
+    const std::string initBody = fighterCpp.substr(initCtxPos, activatePos - initCtxPos);
+    TEST_ASSERT_TRUE(initBody.find("initialize();") == std::string::npos);
+    TEST_ASSERT_TRUE(initBody.find("\n    loadRoster();") == std::string::npos);
+
+    // GifEngine::activate() allocates `ensureGifDecoder()` (22.6 KB contiguous) BEFORE `startPreloadTask()`
+    const size_t gifActPos = gifCpp.find("void GifEngine::activate()");
+    const size_t gifDecPos = gifCpp.find("ensureGifDecoder();", gifActPos);
+    const size_t gifPrePos = gifCpp.find("startPreloadTask();", gifActPos);
+    TEST_ASSERT_TRUE(gifActPos != std::string::npos && gifDecPos != std::string::npos && gifPrePos != std::string::npos);
+    TEST_ASSERT_TRUE(gifDecPos < gifPrePos);
+    TEST_ASSERT_TRUE(gifCpp.find("const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 4096U;") != std::string::npos);
+
+    // FrontendSyncEngine dispatches `!hasPsram` local-SD jobs without Tier-2 delay and wakes worker within <= 2 ms
+    TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("vTaskDelay(pdMS_TO_TICKS(2));") != std::string::npos);
 }
 
 // =========================================================================
@@ -5638,6 +5709,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard);
     RUN_TEST(test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handoff);
     RUN_TEST(test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev);
+    RUN_TEST(test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync);
 
     return UNITY_END();
 }

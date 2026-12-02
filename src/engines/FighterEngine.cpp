@@ -27,19 +27,28 @@ FighterEngine::FighterEngine() : matrix(nullptr) {
 }
 
 EngineError FighterEngine::initialize(EngineContext* context, const EngineConfig* config) {
+    (void)config;
     matrix = context ? (context->getSurface() ? static_cast<Adafruit_GFX*>(context->getSurface()) : static_cast<Adafruit_GFX*>(context->getMatrix())) : nullptr;
     m_hasPsram = context ? context->hasPsram() : false;
-    s_lastInstance = this;
-    initialize();
+    retryDelayEnd = s_nextFightCooldownEndMs.load(std::memory_order_acquire);
+    s_lastInstance.store(this, std::memory_order_release);
+    // Keep Core 1 100% free of SD I/O and roster heap allocations: `loadRoster()` runs on Core 0 inside `FgtLoader`.
     return EngineError::OK;
 }
 
 void FighterEngine::activate() {
-    startLoaderTaskIfNeeded();
-    startFight();
+    retryDelayEnd = s_nextFightCooldownEndMs.load(std::memory_order_acquire);
+    s_lastInstance.store(this, std::memory_order_release);
+#if !defined(UNIT_TEST)
+    if (matrix != nullptr) {
+        startLoaderTaskIfNeeded();
+        startFight();
+    }
+#endif
 }
 
 void FighterEngine::update(EngineContext* context) {
+    (void)context;
     loop();
 }
 
@@ -50,56 +59,82 @@ void FighterEngine::render(EngineContext* context) {
     draw();
 }
 
+void FighterEngine::signalLoaderStopOnce() {
+    if (!m_shutdownSignaled.exchange(true, std::memory_order_acq_rel)) {
+        m_taskShouldExit = true;
+        if (loaderTaskHandle) {
+            xTaskNotifyGive(loaderTaskHandle);
+        }
+        m_shutdownNotified.store(true, std::memory_order_release);
+    } else {
+        m_taskShouldExit = true;
+    }
+}
+
 void FighterEngine::deactivate() {
     // Non-blocking state-only transition on Core 1: zero allocation, zero mutex.
-    // Keep FgtLoader parked across rotation switches (preventing stack heap churn),
-    // while advancing m_fightEpoch to even so Core 0 immediately releases stream planes & SD files.
+    // Clear `s_lastInstance` before `OverlayManager` hands ownership to `Core0LifecycleDispatcher`
+    // so `/api/fighter/status` never dereferences a retiring instance.
+    FighterEngine* expected = this;
+    s_lastInstance.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
     active = false;
     endFightEpochOnCore1();
+    signalLoaderStopOnce();
 }
 
 void FighterEngine::onConfigChanged(const EngineConfig* engineConfig) {
+    (void)engineConfig;
     // Config now comes from global config.system
 }
 
 bool FighterEngine::shutdownForDestruction() {
+    FighterEngine* expected = this;
+    s_lastInstance.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
     active = false;
     endFightEpochOnCore1();
+    signalLoaderStopOnce();
     // 1. Core 0 cooperative worker task shutdown
     if (loaderTaskHandle) {
-        m_taskShouldExit = true;
-        xTaskNotifyGive(loaderTaskHandle);
         uint32_t start = millis();
-        while (!m_loaderStopped.load(std::memory_order_acquire) && (millis() - start < 300)) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+        while (!m_loaderStopped.load(std::memory_order_acquire) && (millis() - start < 800U)) {
+            vTaskDelay(pdMS_TO_TICKS(5));
         }
         if (!m_loaderStopped.load(std::memory_order_acquire)) {
-            LOGE("FighterEngine", "CRITICAL: FgtLoader task failed to stop within 300ms!");
-            m_lastNote = "CRITICAL: FgtLoader task failed to stop within 300ms!";
+            LOGE("FighterEngine", "CRITICAL: FgtLoader task failed to stop within 800ms!");
+            m_lastNote = "CRITICAL: FgtLoader task failed to stop within 800ms!";
             return false; // Quarantined: do not delete object, no UAF
         }
+        vTaskDelay(1);
+        loaderTaskHandle = nullptr;
     }
 
-    // 2. Safe resource cleanup on Core 0 (closes SD file handles and frees frame buffers)
-    if (s_lastInstance == this) {
-        s_lastInstance = nullptr;
-    }
+    // 2. Safe 100% resource cleanup on Core 0 (closes SD file handles, frees stream planes, roster, and all fighter buffers)
     stop();
+    freeFighter(nextP1);
+    freeFighter(nextP2);
+    if (m_roster) {
+        if (esp_ptr_external_ram(m_roster)) {
+            heap_caps_free(m_roster);
+        } else {
+            free(m_roster);
+        }
+        m_roster = nullptr;
+    }
+    numAvailableFighters = 0;
     return true;
 }
 
 FighterEngine::~FighterEngine() {
     active = false;
     endFightEpochOnCore1();
-    if (s_lastInstance == this) {
-        s_lastInstance = nullptr;
-    }
-    if (loaderTaskHandle && !m_loaderStopped.load(std::memory_order_acquire)) {
-        m_taskShouldExit = true;
-        xTaskNotifyGive(loaderTaskHandle);
+    FighterEngine* expected = this;
+    s_lastInstance.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    signalLoaderStopOnce();
+    if (loaderTaskHandle) {
         while (!m_loaderStopped.load(std::memory_order_acquire)) {
-            vTaskDelay(pdMS_TO_TICKS(10));
+            vTaskDelay(pdMS_TO_TICKS(5));
         }
+        vTaskDelay(1);
         loaderTaskHandle = nullptr;
     }
     releaseStreamResourcesOnCore0();
@@ -154,6 +189,7 @@ String FighterEngine::getFightersDir() {
 }
 
 void FighterEngine::loadRoster() {
+    if (m_taskShouldExit) return;
     if (m_roster) {
         if (esp_ptr_external_ram(m_roster)) heap_caps_free(m_roster);
         else free(m_roster);
@@ -161,18 +197,21 @@ void FighterEngine::loadRoster() {
     }
     numAvailableFighters = 0;
     String indexPath = getFightersDir() + "/index.txt";
+    if (m_taskShouldExit) return;
     
-    SdLockGuard guard(pdMS_TO_TICKS(3000));
+    SdLockGuard guard(pdMS_TO_TICKS(1500));
     if (!guard) {
         LOGW("FighterEngine", "Could not acquire sdMutex to load roster.");
         m_lastNote = "Could not acquire sdMutex to load roster.";
         return;
     }
+    if (m_taskShouldExit) return;
 
     FsFile f = sd.open(indexPath.c_str(), FILE_OPEN_READ);
     if (!f) {
         LOGW("FighterEngine", "No index.txt found or failed to open at %s!", indexPath.c_str());
         m_lastNote = "No index.txt found at";
+        m_rosterLoaded.store(true, std::memory_order_release);
         return;
     }
 
@@ -181,6 +220,7 @@ void FighterEngine::loadRoster() {
         LOGW("FighterEngine", "Invalid index.txt size: %u", (unsigned)fileSize);
         m_lastNote = "Invalid index.txt size";
         f.close();
+        m_rosterLoaded.store(true, std::memory_order_release);
         return;
     }
 
@@ -203,6 +243,12 @@ void FighterEngine::loadRoster() {
     size_t bytesRead = f.read((uint8_t*)rawBuf, fileSize);
     f.close();
     guard.unlock(); // SD access complete in ~15ms!
+
+    if (m_taskShouldExit) {
+        if (esp_ptr_external_ram(rawBuf)) heap_caps_free(rawBuf);
+        else free(rawBuf);
+        return;
+    }
 
     if (bytesRead != fileSize) {
         LOGE("FighterEngine", "Short read on index.txt: %u of %u bytes.", (unsigned)bytesRead, (unsigned)fileSize);
@@ -279,6 +325,7 @@ void FighterEngine::loadRoster() {
             numAvailableFighters = 0;
         }
     }
+    m_rosterLoaded.store(true, std::memory_order_release);
 
     LOGI("FighterEngine", "Loaded %d fighters (Fast PSRAM Roster: %u bytes %s)",
          numAvailableFighters, (unsigned)(numAvailableFighters * sizeof(FighterMeta)),
@@ -541,22 +588,25 @@ void FighterEngine::freeFighter(FighterPlayer& p) {
 }
 
 void FighterEngine::startLoaderTaskIfNeeded() {
-    if (loaderTaskHandle) return;
-    if (numAvailableFighters < 2) return;
+    if (loaderTaskHandle || m_taskShouldExit) return;
+    if (m_rosterLoaded.load(std::memory_order_acquire) && numAvailableFighters < 2) return;
 
-    m_taskShouldExit = false;
+    m_shutdownSignaled.store(false, std::memory_order_release);
+    m_shutdownNotified.store(false, std::memory_order_release);
     m_loaderStopped.store(false, std::memory_order_release);
     const size_t stackSize = m_hasPsram ? 16384 : 6144;
     if (xTaskCreatePinnedToCore(loaderTaskFunc, "FgtLoader", stackSize, this, 1, &loaderTaskHandle, 0) != pdPASS) {
         LOGE("FighterEngine", "Failed to spawn preload worker task.");
         m_lastNote = "Failed to spawn preload worker task.";
         loaderTaskHandle = nullptr;
+        m_loaderStopped.store(true, std::memory_order_release);
     }
 }
 
 void FighterEngine::triggerBackgroundPreload() {
-    if (millis() < retryDelayEnd) return;
-    if (isNextReady.load(std::memory_order_acquire) || isPreloading || numAvailableFighters < 2) return;
+    if (m_taskShouldExit || (retryDelayEnd != 0U && static_cast<int32_t>(retryDelayEnd - millis()) > 0)) return;
+    if (isNextReady.load(std::memory_order_acquire) || isPreloading) return;
+    if (m_rosterLoaded.load(std::memory_order_acquire) && numAvailableFighters < 2) return;
     startLoaderTaskIfNeeded();
     if (!loaderTaskHandle) return; // Worker failed to start; nothing to notify.
 
@@ -861,7 +911,36 @@ void FighterEngine::loaderTaskFunc(void* param) {
     FighterEngine* self = (FighterEngine*)param;
     uint32_t lastComposedSeq = 0U;
     uint32_t lastComposedEpoch = 0U;
+    if (!self->m_taskShouldExit && !self->m_rosterLoaded.load(std::memory_order_acquire)) {
+        self->loadRoster();
+    }
+    if (!self->m_taskShouldExit &&
+        self->m_rosterLoaded.load(std::memory_order_acquire) &&
+        self->numAvailableFighters < 2) {
+        self->isPreloading = false;
+        uint32_t nextTry = millis() + 30000U;
+        if (nextTry == 0U) nextTry = 1U;
+        s_nextFightCooldownEndMs.store(nextTry, std::memory_order_release);
+        self->m_readyForEphemeralRetire.store(true, std::memory_order_release);
+    }
     while (!self->m_taskShouldExit) {
+        if (!self->m_rosterLoaded.load(std::memory_order_acquire)) {
+            self->loadRoster();
+            if (self->m_taskShouldExit) break;
+            if (self->m_rosterLoaded.load(std::memory_order_acquire) && self->numAvailableFighters < 2) {
+                self->isPreloading = false;
+                uint32_t nextTry = millis() + 30000U;
+                if (nextTry == 0U) nextTry = 1U;
+                s_nextFightCooldownEndMs.store(nextTry, std::memory_order_release);
+                self->m_readyForEphemeralRetire.store(true, std::memory_order_release);
+            }
+        }
+        if (self->isPreloading && !self->m_taskShouldExit &&
+            self->numAvailableFighters >= 2 &&
+            (!self->m_hasPsram ? ((self->m_fightEpoch.load(std::memory_order_acquire) & 1U) == 0U) : true)) {
+            self->runBackgroundPreload();
+            if (self->m_taskShouldExit) break;
+        }
         const bool streamActive = !self->m_hasPsram &&
             ((self->m_fightEpoch.load(std::memory_order_acquire) & 1U) != 0U);
         const TickType_t waitTicks = streamActive ? pdMS_TO_TICKS(15) : portMAX_DELAY;
@@ -871,7 +950,8 @@ void FighterEngine::loaderTaskFunc(void* param) {
         if (!self->m_hasPsram) {
             if (NetworkBudget::isOtaUpdateActive()) {
                 self->releaseStreamResourcesOnCore0();
-                break;
+                self->m_readyForEphemeralRetire.store(true, std::memory_order_release);
+                continue;
             }
             const uint32_t ep = self->m_fightEpoch.load(std::memory_order_acquire);
             if ((ep & 1U) != 0U) {
@@ -883,20 +963,24 @@ void FighterEngine::loaderTaskFunc(void* param) {
             }
         }
 
-        if (self->isPreloading) {
+        if (self->isPreloading && self->numAvailableFighters >= 2) {
             self->runBackgroundPreload();
         }
     }
+    self->isPreloading = false;
     if (!self->m_hasPsram) {
         self->releaseStreamResourcesOnCore0();
     }
-    self->loaderTaskHandle = nullptr;
+    while (!self->m_shutdownNotified.load(std::memory_order_acquire)) {
+        vTaskDelay(1);
+    }
+    // Last touch of `self`: once `m_loaderStopped` is released, Core 0 lifecycle may delete `self`.
     self->m_loaderStopped.store(true, std::memory_order_release);
     vTaskDelete(NULL);
 }
 
 void FighterEngine::runBackgroundPreload() {
-    if (m_taskShouldExit || millis() < retryDelayEnd) {
+    if (m_taskShouldExit || (retryDelayEnd != 0U && static_cast<int32_t>(retryDelayEnd - millis()) > 0)) {
         isPreloading = false;
         return;
     }
@@ -943,7 +1027,9 @@ void FighterEngine::runBackgroundPreload() {
             return false;
         }
         bool res = loadFighterAnim(anim, path.c_str());
-        vTaskDelay(pdMS_TO_TICKS(10)); // Yield SD bus and CPU to Core 1 rendering
+        if (!m_taskShouldExit) {
+            vTaskDelay(pdMS_TO_TICKS(10)); // Yield SD bus and CPU to Core 1 rendering
+        }
         return res;
     };
 
@@ -1076,8 +1162,20 @@ void FighterEngine::runBackgroundPreload() {
         }
         loadAnimThreadSafe(nextP2.animFall, dir + "/" + nextP2.name + "/fall.fgt");
 
+        if (m_taskShouldExit) {
+            freeFighter(nextP1);
+            freeFighter(nextP2);
+            break;
+        }
         computeStandBounds(nextP1);
-        computeStandBounds(nextP2);
+        if (!m_taskShouldExit) {
+            computeStandBounds(nextP2);
+        }
+        if (m_taskShouldExit) {
+            freeFighter(nextP1);
+            freeFighter(nextP2);
+            break;
+        }
         isNextReady.store(true, std::memory_order_release);
         LOGI("FighterEngine", "Background preload completed on Core 0: %s (front:%d, back:%d) vs %s (front:%d, back:%d)",
              nextP1.name.c_str(), nextP1.frontExtent, nextP1.backExtent,
@@ -1087,17 +1185,24 @@ void FighterEngine::runBackgroundPreload() {
     }
 
     if (!matchFoundAndLoaded) {
-        LOGW("FighterEngine", "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...");
-        m_lastNote = "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...";
+        if (!m_taskShouldExit) {
+            LOGW("FighterEngine", "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...");
+            m_lastNote = "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...";
+            uint32_t nextTry = millis() + 10000U;
+            if (nextTry == 0U) nextTry = 1U;
+            retryDelayEnd = nextTry;
+            s_nextFightCooldownEndMs.store(nextTry, std::memory_order_release);
+            m_readyForEphemeralRetire.store(true, std::memory_order_release);
+        }
         freeFighter(nextP1);
         freeFighter(nextP2);
-        retryDelayEnd = millis() + 10000;
     }
 
     isPreloading = false;
 }
 
 void FighterEngine::computeStandBounds(FighterPlayer& p) {
+    if (m_taskShouldExit) return;
     int h = p.height > 0 ? p.height : 32;
     p.frontExtent = max(6, (h * 35) / 100);
     p.backExtent = max(6, (h * 25) / 100);
@@ -1129,16 +1234,16 @@ void FighterEngine::computeStandBounds(FighterPlayer& p) {
 #endif
     {
         String path = anim.filepath;
-        if (path.length() > 0) {
-            SdLockGuard guard(pdMS_TO_TICKS(1500));
-            if (guard && sd.exists(path.c_str())) {
+        if (path.length() > 0 && !m_taskShouldExit) {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard && !m_taskShouldExit && sd.exists(path.c_str())) {
                 FsFile f = sd.open(path.c_str(), FILE_OPEN_READ);
                 if (f) {
                     f.seek(anim.pixelsOffset);
                     int minX = anim.width;
                     int maxX = -1;
                     uint8_t lineBuf[512];
-                    for (int y = 0; y < anim.height; y++) {
+                    for (int y = 0; y < anim.height && !m_taskShouldExit; y++) {
                         int toRead = min((int)sizeof(lineBuf), (int)(anim.width * 2));
                         int n = f.read(lineBuf, toRead);
                         for (int x = 0; x < n / 2; x++) {
@@ -1286,13 +1391,12 @@ void FighterEngine::onDisplayGeometryChanged(const DisplayGeometry& geometry) {
 }
 
 void FighterEngine::startFight() {
-    if (millis() < retryDelayEnd) return;
-    if (numAvailableFighters < 2) return;
+    if (m_taskShouldExit || m_readyForEphemeralRetire.load(std::memory_order_acquire)) return;
+    if (retryDelayEnd != 0U && static_cast<int32_t>(retryDelayEnd - millis()) > 0) return;
+    if (m_rosterLoaded.load(std::memory_order_acquire) && numAvailableFighters < 2) return;
     
     if (isNextReady.load(std::memory_order_acquire)) {
         endFightEpochOnCore1();
-        freeFighter(p1);
-        freeFighter(p2);
 
         movePlayer(p1, nextP1);
         movePlayer(p2, nextP2);
@@ -1377,7 +1481,28 @@ void FighterEngine::setPlayerState(FighterPlayer& p, FighterState newState) {
 }
 
 bool FighterEngine::loop() {
-    if (millis() < retryDelayEnd) return true;
+    if (m_readyForEphemeralRetire.load(std::memory_order_acquire)) return true;
+    const uint32_t nowEarly = millis();
+    extern ConfigLoader config;
+    uint32_t speed = 100;
+    uint32_t intervalMs = 60000U;
+    {
+        ConfigSnapshotGuard guard = config.acquireSnapshot();
+        uint32_t cfgSpeed = guard.get().system.idle_fighter_speed;
+        if (cfgSpeed >= 25 && cfgSpeed <= 200) speed = cfgSpeed;
+        int cfgIntervalSec = guard.get().system.idle_fighter_interval;
+        if (cfgIntervalSec < 1) cfgIntervalSec = 1;
+        intervalMs = static_cast<uint32_t>(cfgIntervalSec) * 1000U;
+    }
+    if (retryDelayEnd != 0U) {
+        if (static_cast<int32_t>(retryDelayEnd - nowEarly) > static_cast<int32_t>(intervalMs)) {
+            uint32_t clamped = nowEarly + intervalMs;
+            if (clamped == 0U) clamped = 1U;
+            retryDelayEnd = clamped;
+            s_nextFightCooldownEndMs.store(clamped, std::memory_order_release);
+        }
+        if (static_cast<int32_t>(retryDelayEnd - nowEarly) > 0) return true;
+    }
     
     if (millis() < hitStopUntilMillis) return true;
     
@@ -1387,13 +1512,6 @@ bool FighterEngine::loop() {
     }
     
     uint32_t now = millis();
-    extern ConfigLoader config;
-    uint32_t speed = 100;
-    {
-        ConfigSnapshotGuard guard = config.acquireSnapshot();
-        uint32_t cfgSpeed = guard.get().system.idle_fighter_speed;
-        if (cfgSpeed >= 25 && cfgSpeed <= 200) speed = cfgSpeed;
-    }
     
     // Update frames
     FgtAnimation* anim1 = nullptr;
@@ -1574,12 +1692,11 @@ bool FighterEngine::loop() {
     if (fightEndTime > 0 && now - fightEndTime > 1200) {
         active = false;
         endFightEpochOnCore1();
-        freeFighter(p1);
-        freeFighter(p2);
-        extern ConfigLoader config;
-        ConfigSnapshotGuard guard = config.acquireSnapshot();
-        retryDelayEnd = now + (guard->system.idle_fighter_interval * 1000);
-        triggerBackgroundPreload();
+        uint32_t nextEnd = now + intervalMs;
+        if (nextEnd == 0U) nextEnd = 1U;
+        retryDelayEnd = nextEnd;
+        s_nextFightCooldownEndMs.store(nextEnd, std::memory_order_release);
+        m_readyForEphemeralRetire.store(true, std::memory_order_release);
         return true;
     }
 
@@ -1757,10 +1874,11 @@ void FighterEngine::draw() {
 }
 
 
-FighterEngine* FighterEngine::s_lastInstance = nullptr;
+std::atomic<FighterEngine*> FighterEngine::s_lastInstance{nullptr};
+std::atomic<uint32_t> FighterEngine::s_nextFightCooldownEndMs{0U};
 
 String FighterEngine::debugStatusJson() {
-    FighterEngine* f = s_lastInstance;
+    FighterEngine* f = s_lastInstance.load(std::memory_order_acquire);
     String j = "{";
     if (!f) { j += "\"instantiated\":false}"; return j; }
     uint32_t now = millis();

@@ -4,6 +4,18 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.9] - 2026-12-02
+
+### Fixed
+- **Zero Retained `FighterEngine` Memory Between Fights, Across Rotation & During FrontendSync (`ESP32` & `ESP32-S3` — `ADR-0004`)**:
+  - **Eliminated `Clock + Fighters -> GIFs` Rotation Lock-Up & FrontendSync PNG Starvation on `esp32dev`**: `OverlayManager` now destroys `FighterEngine` completely via `Core0LifecycleDispatcher` after each fight (`0 B` retained during the inter-fight cooldown), across every rotation slot switch, deactivation, and FrontendSync preemption (`0 B` retained heap/PSRAM when inactive on both `esp32dev` and `ESP32-S3`), and `RotationManager::switchToModule()` / `evictAllActiveEnginesForMemory()` synchronously wait for Core 0 reclamation *before* evaluating HUB75 DMA depth or allocating `AnimatedGIF` (`22.6 KB` contiguous).
+  - **Strictly Rotation-Scoped Overlays, SMP-Safe Worker Handshake & Live Heap Admission Gate**: Removed `FighterEngine` activation from FrontendSync (`MQTT` / `MARQUEE`), moved `FighterEngine::loadRoster()` and post-fight `freeFighter()` off Core 1 onto Core 0 (`FgtLoader` / `Core0Lifecycle`), added a single-notify `signalLoaderStopOnce()` handshake, made `s_lastInstance` atomic, preserved `idle_fighter_interval` across ephemeral evictions in a rollover-safe `4 B` `.bss` timestamp, and gated `OverlayManager` instantiation on live free internal SRAM / PSRAM headroom.
+  - **Decoder-First `GifEngine::activate()` & Safe `8-bit` PNG Heap Floor**: `GifEngine::activate()` now allocates `AnimatedGIF` (`22.6 KB`) before spawning `gif_preload` (`4 KB` stack on `!hasPsram`), and `GifEngine::refineDynamicRequirements()` reserves a `~30 KB` total SRAM floor so `128x32` stays at `8-bit` with zero DMA teardowns while constrained geometries step down cleanly instead of starving `LitePngDecoder` or LwIP TCP RX.
+- **Restored `< 45 ms` Live Intermediate Marquee Logos During `100 ms/step` Wheel Navigation on `esp32dev` (`FrontendSyncEngine`)**:
+  - Eliminated the redundant `35 ms` Tier-2 network settle delay on local-SD `!hasPsram` targets, tightened non-PSRAM Tier-1 burst coalescing to `15 ms`, reduced `SyncShowcaseWkr` wake polling to `2 ms` slices, and added stripped `title` stems to `binarySearchCatalogForGameJob()` (`O(log N)` exact lookup for Console titles).
+- **M.U.G.E.N Extractor Palette Fidelity & Non-Body Helper Filtering (`tools/mugen_extractor/mugen_extractor.py`)**:
+  - Decoded reversed Elecbyte `.act` palette tables (`255..0` index convention), chained `SFFv1` shared palettes across sprite groups so character colors never corrupt on secondary frames, and filtered detached helper/projectile sprites when computing character bounding boxes.
+
 ## [4.3.8] - 2026-12-01
 
 ### Fixed

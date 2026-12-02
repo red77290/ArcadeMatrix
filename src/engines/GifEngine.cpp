@@ -313,9 +313,11 @@ void GifEngine::activate() {
     instance = this;
     if (refreshSingleFileOnSurface()) return;
 
-    startPreloadTask();
+    // Allocate the 22.6 KB contiguous `AnimatedGIF` decoder and any rotated canvas buffer FIRST
+    // so the `gif_preload` FreeRTOS task stack never fragments the largest free internal SRAM block.
     ensureGifDecoder();
     ensureCanvasBuffer();
+    startPreloadTask();
     if (matrix) {
         allocateShadows(matrix->width() * matrix->height());
     }
@@ -658,11 +660,12 @@ void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
     // Single static PNG marquee (`playGif("*.png")` with `playlistMode == false`):
     // `LitePngDecoder` has already decoded the image into the surface canvas and freed
     // 100% of its working pages, and `AnimatedGIF` (~22.6 KB) is never allocated.
-    // Refining heap thresholds prevents pointless 8/6-bit <-> 4-bit HUB75 DMA teardowns
-    // on every game navigation step on non-PSRAM `esp32dev`.
+    // Reserve ~18 KB engine headroom (plus 12 KB OS floor = ~30 KB free SRAM) so `128x32` (~75 KB free)
+    // stays at 8-bit with zero DMA teardowns, while extreme low-RAM configurations step down cleanly
+    // so the next `LitePngDecoder` pass and LwIP TCP RX never starve.
     if (isPlaying && !playlistMode && isPng) {
-        reqs.minFreeInternalHeapBytes = 4096;
-        reqs.internalContiguousBytes = 4096;
+        reqs.minFreeInternalHeapBytes = 18432;
+        reqs.internalContiguousBytes = 10240;
     }
 }
 
@@ -895,7 +898,8 @@ void GifEngine::startPreloadTask() {
     }
     m_stopPreload.store(false, std::memory_order_release);
     m_preloadExited.store(false, std::memory_order_release);
-    if (xTaskCreatePinnedToCore(preloadTaskEntry, "gif_preload", 8192, this, 1, &m_preloadTask, 0) != pdPASS) {
+    const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 4096U;
+    if (xTaskCreatePinnedToCore(preloadTaskEntry, "gif_preload", preloadStackBytes, this, 1, &m_preloadTask, 0) != pdPASS) {
         m_preloadTask = nullptr;
         m_preloadExited.store(true, std::memory_order_release);
         LOGW("GifEngine", "Failed to start gif_preload task on Core 0");

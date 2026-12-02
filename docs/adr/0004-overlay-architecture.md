@@ -14,16 +14,15 @@ In early firmware iterations, the M.U.G.E.N `FighterEngine` was treated as a sel
    - `DisplayArbiter`: Selects the primary display source (e.g. `MQTT` > `VISUALIZER` > `MARQUEE` > `GIF` > `ROTATION`).
    - `EngineRegistry`: Contains only primary selectable display sources (`clock`, `date`, `weather`, `gifs`, `crypto`, `stock`, `audiovisualizer`, `decibelMeter`, `temp`, `message`, `google_cast`, `spotify`, `system_info`, `music_player`, `dashboard`, `gnews`, `marquee`, `mqttdata`).
    - `OverlayManager`: Manages transverse overlays (`FighterEngine`).
-2. **User-Driven Per-Rotation Configuration:**
-   - Overlays are enabled per rotation slot via `"overlays": { "fighter": true }` (migrated from legacy `"fighter_overlay"`).
-   - Combined with global master switch: `isActive = global_enabled && rotation_entry.overlays.fighter`.
-   - Zero engine-specific exceptions: `GIF + Fighter` is completely supported.
+2. **User-Driven Per-Rotation Configuration & Engine Gating:**
+   - Overlays are enabled per rotation slot via `"overlays": { "fighter": true }` (migrated from legacy `"fighter_overlay"`), combined with the global master switch: `isActive = global_enabled && rotation_entry.overlays.fighter`.
+   - Full-frame media engines (`GifEngine`, `allowsOverlay() == false`) and non-rotation priority sessions (`FrontendSync` `MQTT` / `MARQUEE` / `GIF` / `INGAME_SHOWCASE`, `VISUALIZER`, `WEBUI_SYNC`) suppress overlays completely.
 3. **Additive Invariant:**
    - Overlays compose additively over existing framebuffers and must never call `matrix.clear()`.
-4. **Heap Preservation on ESP32:**
-   - `OverlayManager` lazily instantiates `FighterEngine` on first demand and preserves the instance in heap across rotation cycles.
+4. **Zero Retained Memory When Inactive or Between Fights (ESP32 & ESP32-S3):**
+   - `OverlayManager` instantiates `FighterEngine` strictly on demand after the active rotation engine is admitted, cooldown has elapsed, and heap headroom is verified, and destroys the entire `FighterEngine` instance via `Core0LifecycleDispatcher` after each fight (holding `0 B` during inter-fight cooldown), across every rotation slot switch, deactivation, or FrontendSync preemption — reclaiming 100% of worker stacks, rosters, and sprite buffers before the incoming engine evaluates pipeline depth or allocates decoders.
 
 ## Consequences
 - Clean, extensible layering architecture where overlays are independent of primary engine types.
 - Zero visual flicker through additive compositing.
-- Zero heap fragmentation on ESP32.
+- Zero residual overlay SRAM or PSRAM footprint during `GifEngine` playlists and `FrontendSync` marquee sessions.

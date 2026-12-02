@@ -176,6 +176,12 @@ void DisplayRuntime::purgeRotationPreemptionEntries() {
     }
 }
 
+void DisplayRuntime::evictOverlaysForMemory() {
+    if (m_overlayManager) {
+        m_overlayManager->evictForMemory();
+    }
+}
+
 void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // PHASE 1: Resolve target engine
     IEngine* targetEngine = resolveEngine(decision.engineHandle, decision.sourceId);
 
@@ -294,6 +300,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
         if (oldEngine && !sameEngine) {
             oldEngine->pause();
         }
+        evictOverlaysForMemory();
         if (m_rotationManager && m_rotationManager->getActiveEngineCount() > 0) {
             m_rotationManager->evictAllActiveEnginesForMemory();
         }
@@ -332,6 +339,9 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
     // CASE 4: REPLACE
     const bool isInternalRotationSwitch = (decision.sourceId == DisplaySourceId::ROTATION && m_session.sourceId == DisplaySourceId::ROTATION);
 
+    if (decision.sourceId != DisplaySourceId::ROTATION) {
+        evictOverlaysForMemory();
+    }
     if (evictManagedRotation) {
         m_rotationManager->evictAllActiveEnginesForMemory();
         oldEngine = nullptr;
@@ -436,19 +446,18 @@ FrameRenderResult DisplayRuntime::render(const DisplayDecision& decision, AppEng
         result.nextDueInMs = activeEngine->nextFrameDueInMs();
     }
 
-    // Render Overlays (Fighter etc.) if enabled by decision and active rotation slot
-    if (m_overlayManager && decision.allowsOverlay && (!activeEngine || activeEngine->allowsOverlay())) {
-        OverlayConfig activeOverlayConfig;
-        if (decision.sourceId == DisplaySourceId::ROTATION && m_rotationManager) {
-            activeOverlayConfig = m_rotationManager->getCurrentOverlays();
-        } else if (decision.sourceId == DisplaySourceId::MQTT || decision.sourceId == DisplaySourceId::MARQUEE) {
-            activeOverlayConfig.fighter = FighterOverride::Enabled;
-        }
-        m_overlayManager->configure(activeOverlayConfig);
+    // Transverse overlays (FighterEngine) are strictly scoped to ROTATION slots whose primary
+    // engine permits overlays (never active on FrontendSync MQTT/MARQUEE/GIF or GifEngine playlists).
+    if (m_overlayManager &&
+        decision.sourceId == DisplaySourceId::ROTATION &&
+        m_rotationManager != nullptr &&
+        decision.allowsOverlay &&
+        (!activeEngine || activeEngine->allowsOverlay())) {
+        m_overlayManager->configure(m_rotationManager->getCurrentOverlays());
         m_overlayManager->update();
         m_overlayManager->render();
-        // An active overlay draws over the engine's frame; a dirty-pixel engine must repaint under it.
-        if (m_overlayManager->isActive()) matrixEngine.markExternalDraw();
+        // An active combat pass draws over the engine's frame; a dirty-pixel engine must repaint under it.
+        if (m_overlayManager->isRenderingCombat()) matrixEngine.markExternalDraw();
     } else if (m_overlayManager) {
         m_overlayManager->deactivate();
     }
