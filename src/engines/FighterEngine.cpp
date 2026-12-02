@@ -97,9 +97,6 @@ bool FighterEngine::shutdownForDestruction() {
     if (loaderTaskHandle) {
         uint32_t start = millis();
         while (!m_loaderStopped.load(std::memory_order_acquire) && (millis() - start < 800U)) {
-#if defined(ESP32) && !defined(UNIT_TEST)
-            esp_task_wdt_reset();
-#endif
             vTaskDelay(pdMS_TO_TICKS(5));
         }
         if (!m_loaderStopped.load(std::memory_order_acquire)) {
