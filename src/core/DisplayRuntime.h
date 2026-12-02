@@ -110,6 +110,7 @@ public:
      */
     void purgeEngineReferences(IEngine* engine, const char* instanceId);
     void purgeRotationPreemptionEntries();
+    void evictOverlaysForMemory();
 
     /**
      * @brief Reset the Adafruit_GFX text state (font, size, wrap) shared through the panel object.

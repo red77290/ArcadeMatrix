@@ -66,6 +66,7 @@ public:
 
     size_t getQuarantineCount() const { return _quarantineCount; }
     bool hasPending() const { return _activeRetirements.load(std::memory_order_acquire) > 0 || !_retireQueue.isEmpty(); }
+    bool hasWorkerTask() const { return _lifecycleTaskHandle != nullptr; }
 
 private:
     Core0LifecycleDispatcher() = default;
