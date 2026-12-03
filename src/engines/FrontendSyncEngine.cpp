@@ -34,7 +34,7 @@ extern ConfigLoader config;
 namespace {
 
 void copySafeCStr(char* dst, size_t cap, const char* src) {
-    if (!dst || cap == 0U) return;
+    if (!dst || cap == 0U || dst == src) return;
     if (!src) {
         dst[0] = '\0';
         return;
@@ -1315,6 +1315,7 @@ void FrontendSyncEngine::begin() {
     m_activeMarqueePath[0] = '\0';
     m_activeBannerTitle[0] = '\0';
     m_activeBannerFallback[0] = '\0';
+    m_bannerDeferral.reset();
     m_wasShowingInGame = false;
     m_remoteSyncDispatched = false;
     lastReconnectAttempt = 0;
@@ -1413,6 +1414,7 @@ void FrontendSyncEngine::stop() {
     m_activeMarqueePath[0] = '\0';
     m_activeBannerTitle[0] = '\0';
     m_activeBannerFallback[0] = '\0';
+    m_bannerDeferral.reset();
     m_wasShowingInGame = false;
     m_wasExternalConnected = false;
 
@@ -1475,6 +1477,7 @@ bool FrontendSyncEngine::loop() {
     if (!hardwareHAL.capabilities().hasPsram && NetworkBudget::isOtaUpdateActive()) {
         m_workerStopRequested.store(true, std::memory_order_release);
         m_hasPendingNetArt = false;
+        m_bannerDeferral.reset();
         closePreopenedArtFile();
         if (internalBroker || m_transportConfigured) {
             stopReconnectTask();
@@ -1514,12 +1517,24 @@ bool FrontendSyncEngine::loop() {
             if (res.missingHash != 0U) {
                 recordMissingArtHash(res.missingHash);
             }
-            if (res.downloaded && res.savedPath[0] != '\0' &&
-                res.reqId == currentRequestId && isGamePlaying) {
-                LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
-                evictHostRotationBeforeSync();
-                if (!tryPlayMarqueePath(res.savedPath, res.reqId)) {
-                    showCyanTitleBanner(m_activeBannerTitle, String(m_activeBannerFallback));
+            if (res.reqId == currentRequestId && isGamePlaying) {
+                const bool revealDeferredBanner = m_bannerDeferral.onWorkerResultForCurrentReq(
+                    res.reqId,
+                    res.downloaded && res.savedPath[0] != '\0'
+                );
+                if (res.downloaded && res.savedPath[0] != '\0') {
+                    LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
+                    evictHostRotationBeforeSync();
+                    if (!tryPlayMarqueePath(res.savedPath, res.reqId)) {
+                        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                    }
+                } else {
+                    if (m_preopenedArtReqId != 0U) {
+                        closePreopenedArtFile();
+                    }
+                    if (revealDeferredBanner) {
+                        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                    }
                 }
             } else if (m_preopenedArtReqId != 0U) {
                 closePreopenedArtFile();
@@ -1708,6 +1723,10 @@ bool FrontendSyncEngine::loop() {
         MessageConfig cfg = { "WAITING FOR MARQUEE", 0xFFFF, waitSize, "none", 40, 0, 0 };
         message->displayMessage(cfg);
         LOGI("RetroFrontend", "MQTT Enabled: Displaying WAITING FOR MARQUEE on DMD.");
+    }
+
+    if (m_bannerDeferral.shouldRevealOnTick(currentRequestId, isGamePlaying, millis())) {
+        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
     }
 
     // Tier 2: Wheel-browsing settle window (80 ms local SD on esp32dev, 140 ms HTTPS on PSRAM S3)
@@ -3077,25 +3096,27 @@ bool FrontendSyncEngine::tryPlayMarqueePath(const char* path, uint32_t reqId) {
         return false;
     }
     copySafeCStr(m_activeMarqueePath, sizeof(m_activeMarqueePath), path);
+    m_bannerDeferral.onMarqueeDisplayed();
     if (message) {
         message->deactivate();
     }
     return true;
 }
 
-void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const String& fallbackName) {
+void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const char* fallbackName) {
     copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), primaryTitle ? primaryTitle : "");
-    copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), fallbackName.c_str());
+    copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), fallbackName ? fallbackName : "");
+    m_activeMarqueePath[0] = '\0';
 
     if (gif) {
         gif->stop();
     }
     if (!message) return;
 
-    String titleSource = (primaryTitle && primaryTitle[0] != '\0') ? String(primaryTitle) : fallbackName;
-    String clean = formatDisplayTitle(titleSource);
-    if (clean.length() == 0) {
-        clean = formatDisplayTitle(fallbackName);
+    const char* src = (m_activeBannerTitle[0] != '\0') ? m_activeBannerTitle : m_activeBannerFallback;
+    String clean = formatDisplayTitle(String(src));
+    if (clean.length() == 0 && m_activeBannerFallback[0] != '\0' && src != m_activeBannerFallback) {
+        clean = formatDisplayTitle(String(m_activeBannerFallback));
     }
     if (clean.length() == 0) {
         clean = "Unknown";
@@ -3115,6 +3136,37 @@ void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const Str
     String textToShow = needsScroll ? (clean + "   ") : clean;
     MessageConfig cfg = { textToShow, 0x07FF, sz, needsScroll ? "rtl" : "none", 40, 0, 0 };
     message->displayMessage(cfg);
+}
+
+void FrontendSyncEngine::prepareOrDeferCyanTitleBanner(
+    const char* primaryTitle,
+    const char* fallbackName,
+    uint32_t reqId,
+    bool forceImmediate
+) {
+    copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), primaryTitle ? primaryTitle : "");
+    copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), fallbackName ? fallbackName : "");
+
+    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasActivePresenter = (gif && gif->isActive()) || (message && message->isActive());
+    bool workerBlocked = false;
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (!hasPsram) {
+        workerBlocked = WebUiSyncEngine::isRequested() ||
+                        WebUiSyncEngine::isReadyForServing() ||
+                        NetworkBudget::isOtaUpdateActive();
+    }
+#endif
+
+    if (m_bannerDeferral.shouldShowImmediateOnEvent(
+            reqId,
+            millis(),
+            hasPsram,
+            forceImmediate,
+            hasActivePresenter,
+            workerBlocked)) {
+        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+    }
 }
 
 void FrontendSyncEngine::scheduleOrDispatchArtJob(
@@ -3281,7 +3333,6 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
 
     isGamePlaying = true;
     waitingDisplayed = false;
-    m_activeMarqueePath[0] = '\0';
 
     if (isPlaying && gameRaw[0] != '\0') {
         resetSyncCardCycle();
@@ -3368,22 +3419,16 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         return;
     }
 
-    // Immediate non-blocking cyan banner on Core 1 so HUB75 renders on the very next frame!
-    showCyanTitleBanner(titleRaw, game);
-
     const bool primaryEmpty = isKnownEmptyPixelcadeFolder(primaryFolder.c_str());
     const bool secondaryEmpty = secondaryFolder.isEmpty() || isKnownEmptyPixelcadeFolder(secondaryFolder.c_str());
-    if (primaryEmpty && secondaryEmpty) {
-        LOGD("RetroFrontend", "System folder '%s' has no Pixelcade catalog; keeping cyan game banner.", primaryFolder.c_str());
-        return;
-    }
-
     const char* effectivePrimary = !primaryEmpty ? primaryFolder.c_str() : secondaryFolder.c_str();
     const char* effectiveSecondary = (!primaryEmpty && !secondaryEmpty) ? secondaryFolder.c_str() : "";
+    const char* artStem = localStemBuf[0] != '\0' ? localStemBuf : game.c_str();
+    const uint32_t negHash = (primaryEmpty && secondaryEmpty) ? 0U : hashArtKey(effectivePrimary, artStem);
+    const bool knownNoArt = (primaryEmpty && secondaryEmpty) || isMissingArtHashCached(negHash);
 
-    const uint32_t negHash = hashArtKey(effectivePrimary, localStemBuf[0] != '\0' ? localStemBuf : game.c_str());
-    if (isMissingArtHashCached(negHash)) {
-        LOGD("RetroFrontend", "Game marquee %s/%s in negative cache; keeping cyan banner.", effectivePrimary, game.c_str());
+    prepareOrDeferCyanTitleBanner(titleRaw, game.c_str(), reqId, /*forceImmediate=*/knownNoArt);
+    if (knownNoArt) {
         return;
     }
 
@@ -3392,7 +3437,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         effectiveSecondary,
         gameRaw,
         titleRaw,
-        localStemBuf[0] != '\0' ? localStemBuf : game.c_str(),
+        artStem,
         reqId,
         negHash,
         false,
@@ -3404,7 +3449,6 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
     evictHostRotationBeforeSync();
     isGamePlaying = true;
     waitingDisplayed = false;
-    m_activeMarqueePath[0] = '\0';
 
     char sysStem[96] = "";
     String cleanedSys = cleanSystemName(systemId);
@@ -3464,12 +3508,11 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
         return;
     }
 
-    // Immediate non-blocking cyan system title banner on Core 1
-    showCyanTitleBanner(nullptr, systemId);
-
     const uint32_t negHash = hashArtKey("console", canonicalStem[0] != '\0' ? canonicalStem : systemId.c_str());
-    if (isMissingArtHashCached(negHash)) {
-        LOGD("RetroFrontend", "System logo console/%s in negative cache; keeping cyan banner.", systemId.c_str());
+    const bool knownNoArt = isMissingArtHashCached(negHash);
+
+    prepareOrDeferCyanTitleBanner(nullptr, systemId.c_str(), reqId, /*forceImmediate=*/knownNoArt);
+    if (knownNoArt) {
         return;
     }
 

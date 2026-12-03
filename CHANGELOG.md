@@ -4,6 +4,13 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.10] - 2026-12-03
+
+### Fixed
+- **Direct Marquee-to-Marquee Transitions Without Intermediate Cyan Text Flash on `esp32dev` (`FrontendSyncEngine` + `SyncBannerDeferralState`)**:
+  - **Zero Pre-Marquee Text Flash on Normal Navigation**: On non-PSRAM `esp32dev` boards, `FrontendSyncEngine` previously rendered the cyan title banner immediately on Core 1 while Core 0 pre-opened the next `.png`/`.gif` marquee on SPI MicroSD (`30–180 ms`), producing a brief text flash before every marquee. Normal `1–2` step navigation now keeps the active marquee cleanly on screen until the next marquee is ready (revealing the cyan fallback title only when Core 0 confirms no marquee exists on SD, immediately on negative-cache hits, or after a `650 ms` SPI SD stall guard).
+  - **Hybrid Live Title Streaming During Sustained Fast Wheel Scrolls**: When holding the joystick continuously (`>= 3` consecutive unsettled hops within `<= 250 ms`/hop spanning `>= 180 ms`), live cyan game titles automatically stream in real time so rapid wheel sweeps across large libraries (`mame`) remain responsive, snapping cleanly to the graphical marquee as soon as scrolling stops.
+
 ## [4.3.9] - 2026-12-02
 
 ### Fixed

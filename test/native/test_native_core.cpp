@@ -5593,6 +5593,93 @@ void test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync(void) 
     TEST_ASSERT_TRUE(syncCpp.find("vTaskDelay(pdMS_TO_TICKS(2));") != std::string::npos);
 }
 
+void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void) {
+    engines::SyncBannerDeferralState state;
+
+    // 1. Cold start with NO active presenter (`hasActivePresenter == false`): must show immediately so
+    //    `DisplayPriority::MQTT` is acquired on frame 0 and `RotationManager` never sneaks in.
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/1U, /*nowMs=*/100U, /*hasPsram=*/false,
+        /*forceImmediate=*/false, /*hasActivePresenter=*/false, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_EQUAL_UINT32(0U, state.pendingReqId);
+
+    // 2. PSRAM boards (`Waveshare S3` / `N16R8`) preserve immediate fallback banner on SD cache miss
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/2U, /*nowMs=*/200U, /*hasPsram=*/true,
+        /*forceImmediate=*/false, /*hasActivePresenter=*/true, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_EQUAL_UINT32(0U, state.pendingReqId);
+
+    // 3. Normal step-by-step browsing on `esp32dev` (`!hasPsram`, active marquee on screen):
+    //    - Defers cyan text (`false`), keeps previous marquee cleanly on screen up to 650 ms (covers `mame` 11k SPI SD),
+    //    - Cancels deferred banner cleanly when Core 0 resolves and plays the new marquee (`downloaded == true`).
+    state.reset();
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/10U, /*nowMs=*/1000U, /*hasPsram=*/false,
+        /*forceImmediate=*/false, /*hasActivePresenter=*/true, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_EQUAL_UINT32(10U, state.pendingReqId);
+    TEST_ASSERT_FALSE(state.shouldRevealOnTick(/*currentReqId=*/10U, /*isPlaying=*/true, /*nowMs=*/1250U));
+    TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(/*reqId=*/10U, /*downloaded=*/true));
+    state.onMarqueeDisplayed();
+    TEST_ASSERT_EQUAL_UINT32(0U, state.pendingReqId);
+    TEST_ASSERT_EQUAL_UINT8(0U, state.unsettledStreak);
+
+    // 4. Missing marquee on `esp32dev` (`downloaded == false` from Core 0): reveals deferred cyan banner immediately
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/11U, /*nowMs=*/2000U, /*hasPsram=*/false,
+        /*forceImmediate=*/false, /*hasActivePresenter=*/true, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_TRUE(state.onWorkerResultForCurrentReq(/*reqId=*/11U, /*downloaded=*/false));
+    TEST_ASSERT_EQUAL_UINT32(0U, state.pendingReqId);
+
+    // 5. Negative-cache / known-empty folder hit (`forceImmediate == true`): shows immediately in 0 ms,
+    //    and a single normal step > 250 ms later still transitions without cyan flash!
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/12U, /*nowMs=*/2500U, /*hasPsram=*/false,
+        /*forceImmediate=*/true, /*hasActivePresenter=*/true, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(
+        /*reqId=*/13U, /*nowMs=*/2900U, /*hasPsram=*/false,
+        /*forceImmediate=*/false, /*hasActivePresenter=*/true, /*workerBlocked=*/false
+    ));
+    TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(/*reqId=*/13U, /*downloaded=*/true));
+    state.onMarqueeDisplayed();
+
+    // 6. Sustained rapid wheel scroll (`>= 3` consecutive unsettled hops within `<= 250 ms` spanning `>= 180 ms`):
+    //    - Hops #1 (`t=3000`), #2 (`t=3060`), #3 (`t=3120 < 3180`): zero cyan flash (covers quick double/triple taps)
+    //    - Tick at `t=3185` (`>= 180 ms` into 3-hop burst) and Hop #4 (`t=3240`), #5 (`t=3300` negative cache), #6 (`t=3360`):
+    //      stream live cyan titles smoothly while stick is held, then reset cleanly once settled marquee plays!
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(21U, 3000U, false, false, true, false));
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(22U, 3060U, false, false, true, false));
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(23U, 3120U, false, false, true, false));
+    // Stale pendingReqId mismatch (e.g. while next hop is in 15 ms debounce) never flashes old title
+    TEST_ASSERT_FALSE(state.shouldRevealOnTick(/*currentReqId=*/24U, /*isPlaying=*/true, /*nowMs=*/3190U));
+    TEST_ASSERT_TRUE(state.shouldRevealOnTick(/*currentReqId=*/23U, /*isPlaying=*/true, /*nowMs=*/3185U));
+    // Subsequent hops in same held burst show immediately (even across a negative-cache hop #5)
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(24U, 3240U, false, false, true, false));
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(25U, 3300U, false, true, true, false));
+    TEST_ASSERT_TRUE(state.shouldShowImmediateOnEvent(26U, 3360U, false, false, true, false));
+    // User releases stick on #26 -> Core 0 resolves marquee -> resets streak to 0 for next single hop
+    TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(26U, true));
+    state.onMarqueeDisplayed();
+    TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(27U, 4000U, false, false, true, false));
+
+    // 7. Single-hop safety guard (`650 ms`): if SPI SD ever stalls > 650 ms on a single hop, fallback banner still reveals
+    TEST_ASSERT_FALSE(state.shouldRevealOnTick(27U, true, 4640U));
+    TEST_ASSERT_TRUE(state.shouldRevealOnTick(27U, true, 4655U));
+    // And when Core 0 later finishes `!downloaded` after banner was already revealed, it does not re-trigger/reset scroll
+    TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(27U, false));
+
+    // 8. Structural wiring verification in FrontendSyncEngine
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("prepareOrDeferCyanTitleBanner(titleRaw, game.c_str(), reqId, /*forceImmediate=*/knownNoArt);") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("prepareOrDeferCyanTitleBanner(nullptr, systemId.c_str(), reqId, /*forceImmediate=*/knownNoArt);") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.shouldRevealOnTick(currentRequestId, isGamePlaying, millis())") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.onWorkerResultForCurrentReq(") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5710,6 +5797,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handoff);
     RUN_TEST(test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev);
     RUN_TEST(test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync);
+    RUN_TEST(test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner);
 
     return UNITY_END();
 }

@@ -2024,8 +2024,51 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.9",
+      latest_version: "v4.3.10",
       posts: [
+        {
+          version: "v4.3.10",
+          date: "2026-12-03",
+          tags: ["FIX", "UX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.10",
+          title: {
+            en: "Direct Marquee-to-Marquee Transitions on esp32dev & Hybrid Fast-Scroll Titles",
+            fr: "Transitions Directes Marquee -> Marquee sur esp32dev & Défilement Rapide Hybride",
+            es: "Transiciones Directas Marquee -> Marquee en esp32dev y Desplazamiento Rápido Híbrido"
+          },
+          summary: {
+            en: "Eliminates the brief cyan text flash shown before every marquee on Classic ESP32 (esp32dev) during normal step-by-step console navigation while keeping live real-time title streaming during sustained rapid joystick scrolling and instant fallback titles for games without artwork.",
+            fr: "Supprime le bref flash d'écriture cyan affiché avant chaque marquee sur ESP32 standard (esp32dev) en navigation normale, tout en conservant le défilement des titres en direct lorsque le stick est maintenu à pleine vitesse ainsi que l'affichage du titre de secours si aucun marquee n'existe sur la carte SD.",
+            es: "Elimina el breve destello de texto cian mostrado antes de cada marquee en ESP32 clásico (esp32dev) durante la navegación normal, manteniendo los títulos en vivo al mantener pulsado el joystick a gran velocidad y el título de respaldo cuando no existe marquee en la MicroSD."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev, Core 1 drew the cyan title banner immediately at t = 0 ms while Core 0 pre-opened the marquee on SPI MicroSD (30–180 ms), flashing text before every marquee change.",
+              fr: "Sur esp32dev, le Core 1 affichait systématiquement le titre cyan à t = 0 ms pendant que le Core 0 pré-ouvrait le marquee sur la microSD SPI (30 à 180 ms), créant un flash d'écriture avant chaque logo.",
+              es: "En esp32dev, el Core 1 dibujaba el título cian en t = 0 ms mientras el Core 0 abría el marquee en la MicroSD SPI (30–180 ms), mostrando texto fugazmente antes de cada logo."
+            },
+            after: {
+              en: "Normal navigation transitions directly from marquee to marquee with zero text flash, missing artworks still show their fallback title cleanly, and sustained fast wheel scrolls (>= 3 rapid hops over 180 ms) stream live titles until you stop.",
+              fr: "La navigation normale passe directement d'un marquee à l'autre sans flash de texte, les jeux sans visuel affichent toujours leur titre de secours, et un maintien rapide du stick (>= 3 sauts sur 180 ms) fait défiler les titres en direct jusqu'à l'arrêt.",
+              es: "La navegación normal pasa directamente de un marquee al siguiente sin destellos de texto, los juegos sin imagen conservan su título de respaldo y el avance rápido continuo (>= 3 saltos en 180 ms) muestra títulos en vivo hasta detenerse."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Zero Pre-Marquee Text Flash on `esp32dev`) — Keeps the active marquee on screen while Core 0 pre-opens the next SPI SD asset, revealing the cyan fallback banner only when no marquee exists on SD (or on negative-cache hit).",
+              "UX (Hybrid Fast-Scroll Streaming) — Automatically engages live cyan title updates during sustained rapid wheel bursts (`>= 3` unsettled hops within `<= 250 ms` over `180 ms`) and snaps to the marquee on release."
+            ],
+            fr: [
+              "FIX (Zéro Flash Texte Avant Marquee sur `esp32dev`) — Maintient le marquee actif à l'écran pendant la pré-ouverture SD sur Core 0 et n'affiche le titre cyan que si le visuel est absent de la SD.",
+              "UX (Défilement Rapide Hybride) — Active automatiquement le suivi des titres en direct lors d'un maintien continu du stick (`>= 3` sauts rapprochés sur `180 ms`), puis affiche le marquee dès l'arrêt."
+            ],
+            es: [
+              "FIX (Cero Destello de Texto Antes del Marquee en `esp32dev`) — Mantiene el marquee actual mientras Core 0 abre el siguiente archivo en MicroSD SPI y muestra el título cian solo si falta el arte.",
+              "UX (Desplazamiento Rápido Híbrido) — Activa automáticamente títulos en vivo al mantener el joystick (`>= 3` saltos seguidos en `180 ms`) y muestra el marquee al soltarlo."
+            ]
+          }
+        },
         {
           version: "v4.3.9",
           date: "2026-12-02",

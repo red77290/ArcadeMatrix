@@ -94,4 +94,115 @@ public:
     );
 };
 
+/**
+ * @struct SyncBannerDeferralState
+ * @brief Zero-allocation state machine governing cyan fallback title timing on non-PSRAM `esp32dev`.
+ *
+ * - Step-by-step / normal browsing (`1..2` hops): keeps the current marquee cleanly on screen
+ *   with zero intermediate cyan text flash while Core 0 pre-opens the next marquee on SPI SD,
+ *   revealing the cyan title only if Core 0 confirms no marquee exists (or after a `650 ms` SD stall guard).
+ * - Sustained rapid wheel scroll (`>= 3` consecutive unsettled hops within `<= 250 ms`/hop spanning
+ *   `>= 180 ms`): streams live cyan titles while the joystick is held down, then snaps to the settled marquee.
+ */
+struct SyncBannerDeferralState {
+    enum : uint32_t {
+        kRapidHopGapMaxMs = 250U,
+        kBurstRevealAfterMs = 180U,
+        kSingleHopSafetyMs = 650U,
+        kBurstHopThreshold = 3U
+    };
+
+    uint32_t pendingReqId = 0U;
+    uint32_t armedAtMs = 0U;
+    uint32_t lastEventMs = 0U;
+    uint8_t unsettledStreak = 0U;
+
+    void reset() {
+        pendingReqId = 0U;
+        armedAtMs = 0U;
+        lastEventMs = 0U;
+        unsettledStreak = 0U;
+    }
+
+    void onMarqueeDisplayed() {
+        pendingReqId = 0U;
+        armedAtMs = 0U;
+        unsettledStreak = 0U;
+    }
+
+    bool shouldShowImmediateOnEvent(
+        uint32_t reqId,
+        uint32_t nowMs,
+        bool hasPsram,
+        bool forceImmediate,
+        bool hasActivePresenter,
+        bool workerBlocked
+    ) {
+        const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+        const bool isRapidContinuation =
+            (lastEventMs != 0U) && ((effNow - lastEventMs) <= kRapidHopGapMaxMs);
+        lastEventMs = effNow;
+
+        if (hasPsram || workerBlocked || !hasActivePresenter) {
+            pendingReqId = 0U;
+            armedAtMs = 0U;
+            unsettledStreak = 0U;
+            return true;
+        }
+
+        if (!isRapidContinuation || unsettledStreak == 0U) {
+            unsettledStreak = 0U;
+            armedAtMs = effNow;
+        }
+
+        if (forceImmediate) {
+            pendingReqId = 0U;
+            return true;
+        }
+
+        if (unsettledStreak < 255U) {
+            ++unsettledStreak;
+        }
+
+        if (unsettledStreak >= kBurstHopThreshold && (effNow - armedAtMs) >= kBurstRevealAfterMs) {
+            pendingReqId = 0U;
+            return true;
+        }
+
+        pendingReqId = reqId;
+        return false;
+    }
+
+    bool shouldRevealOnTick(uint32_t currentReqId, bool isPlaying, uint32_t nowMs) {
+        if (pendingReqId == 0U) {
+            return false;
+        }
+        if (!isPlaying) {
+            pendingReqId = 0U;
+            return false;
+        }
+        if (pendingReqId != currentReqId) {
+            return false;
+        }
+        const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+        const uint32_t revealAfterMs = (unsettledStreak >= kBurstHopThreshold)
+            ? static_cast<uint32_t>(kBurstRevealAfterMs)
+            : static_cast<uint32_t>(kSingleHopSafetyMs);
+        if ((effNow - armedAtMs) >= revealAfterMs) {
+            pendingReqId = 0U;
+            return true;
+        }
+        return false;
+    }
+
+    bool onWorkerResultForCurrentReq(uint32_t reqId, bool downloaded) {
+        const bool wasDeferredForReq = (pendingReqId == reqId);
+        pendingReqId = 0U;
+        armedAtMs = 0U;
+        unsettledStreak = 0U;
+        return (!downloaded && wasDeferredForReq);
+    }
+};
+
 } // namespace engines
+

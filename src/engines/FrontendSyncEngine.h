@@ -603,8 +603,16 @@ private:
         bool immediate
     );
 
+    engines::SyncBannerDeferralState m_bannerDeferral{};
+
     bool tryPlayMarqueePath(const char* path, uint32_t reqId = 0U);
-    void showCyanTitleBanner(const char* primaryTitle, const String& fallbackName);
+    void showCyanTitleBanner(const char* primaryTitle, const char* fallbackName);
+    void prepareOrDeferCyanTitleBanner(
+        const char* primaryTitle,
+        const char* fallbackName,
+        uint32_t reqId,
+        bool forceImmediate
+    );
     void dispatchAsyncArtJob(
         const char* primaryFolder,
         const char* secondaryFolder,
