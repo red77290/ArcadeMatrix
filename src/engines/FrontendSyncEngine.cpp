@@ -1343,7 +1343,9 @@ void FrontendSyncEngine::begin() {
     writeSharedBrokerState(false, mqttConfig.broker.c_str(), static_cast<uint16_t>(mqttConfig.port), false);
 
     // Core 0 worker exclusively loads and owns `systemMappings` lazily on PSRAM boards (zero cross-core String race).
+#if AM_CAP_PSRAM_FEATURES
     systemMappings.clear();
+#endif
     m_mappingsLoaded = false;
 
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
@@ -1437,7 +1439,9 @@ void FrontendSyncEngine::stop() {
     }
 #endif
     closePreopenedArtFile();
+#if AM_CAP_PSRAM_FEATURES
     systemMappings.clear();
+#endif
     m_mappingsLoaded = false;
     freeCatalogPsramCache();
     freeStreamBuffersSafely();
@@ -4898,11 +4902,13 @@ std::vector<FrontendSyncEngine::SystemVariant> FrontendSyncEngine::getSystemName
     return engines::PixelcadeArtResolver::getSystemNameVariants(rawSystem);
 }
 
+#if AM_CAP_PSRAM_FEATURES
 std::vector<FrontendSyncEngine::SystemVariant> FrontendSyncEngine::getSystemNameVariantsMapped(
     const std::map<String, std::vector<String>>& mappings,
     const String& rawSystem) {
     return engines::PixelcadeArtResolver::getSystemNameVariantsMapped(mappings, rawSystem);
 }
+#endif
 
 String FrontendSyncEngine::mapSystemToPixelcadeFolder(const String& systemId) {
     return engines::PixelcadeArtResolver::mapSystemToPixelcadeFolder(systemId);
@@ -4982,9 +4988,9 @@ void FrontendSyncEngine::recordMissingCatalogHash(uint32_t needle) {
     m_missingCatalogWriteIdx = static_cast<uint8_t>((m_missingCatalogWriteIdx + 1U) % MISSING_CATALOG_CACHE_SIZE);
 }
 
+#if AM_CAP_PSRAM_FEATURES
 std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
     std::map<String, std::vector<String>> mappings;
-#if AM_CAP_PSRAM_FEATURES
     if (!hardwareHAL.capabilities().hasPsram) {
         return mappings;
     }
@@ -5074,6 +5080,6 @@ std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
             }
         }
     }
-#endif
     return mappings;
 }
+#endif

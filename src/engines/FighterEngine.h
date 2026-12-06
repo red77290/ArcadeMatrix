@@ -11,6 +11,7 @@
 #include <Arduino.h>
 #include <vector>
 #include <atomic>
+#include "../hal/BuildCapabilities.h"
 #include "../core/SDUtils.h"
 #include "FS.h"
 
@@ -282,7 +283,11 @@ private:
     String loadDir;
     String cachedFightersDir;
     int cachedScaleClass = 0;
+#if AM_CAP_PSRAM_FEATURES
     bool m_hasPsram = false;
+#else
+    enum : bool { m_hasPsram = false };
+#endif
 };
 
 #endif

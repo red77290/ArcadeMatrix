@@ -417,6 +417,15 @@ size_t FastMatrixPanel::getDmaAllocatedBytes() const {
 }
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(SPIRAM_DMA_BUFFER)
+void FastMatrixPanel::invalidateShadow() noexcept {
+    m_shadowGen.fetch_add(1U, std::memory_order_acq_rel);
+}
+
+void FastMatrixPanel::invalidateFastEncodeState() noexcept {
+    m_templateGen.fetch_add(1U, std::memory_order_acq_rel);
+    m_shadowGen.fetch_add(1U, std::memory_order_acq_rel);
+}
+
 struct FastMatrixPanel::SramEncodeScratch {
     alignas(32) uint16_t srcTop[256];
     alignas(32) uint16_t srcBot[256];
@@ -564,6 +573,10 @@ bool FastMatrixPanel::tryFastEncodeCanvas(
     m_dirtyRows[m_back] = 0;
     outEncodeUs = micros() - tStart;
     return true;
+}
+#else
+void FastMatrixPanel::invalidateShadow() noexcept {
+    ++m_shadowGen;
 }
 #endif
 
@@ -774,8 +787,8 @@ void FastMatrixPanel::initLuts(uint8_t depth) {
     if (m_sramScratch && depth == 8U) {
         Hub75BulkEncoder::generateSpreadLuts64(m_lut_r, m_lut_g, m_lut_b, m_sramScratch->luts64);
     }
-    invalidateShadow();
 #endif
+    invalidateShadow();
 }
 
 void FastMatrixPanel::drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) {
@@ -894,6 +907,8 @@ void FastMatrixPanel::blitCanvas565(const uint16_t* src, int canvasWidth, int ca
     auto& targetFb = frame_buffer[m_back];
     if ((int)targetFb.rowBits.size() < rpf) return;
 
+    invalidateShadow();
+
     Hub75EncodingParams params;
     params.colorDepth = m_depth;
     params.rowsPerFrame = rpf;
@@ -914,11 +929,8 @@ void FastMatrixPanel::blitCanvas565(const uint16_t* src, int canvasWidth, int ca
 #endif
 
     auto rowAccessor = [](void* ctx, uint8_t row, uint8_t plane) -> uint16_t* {
-        auto* fb = static_cast<decltype(&targetFb)>(ctx);
-        if (row < fb->rowBits.size()) {
-            return fb->rowBits[row]->getDataPtr(plane);
-        }
-        return nullptr;
+        auto* self = static_cast<FastMatrixPanel*>(ctx);
+        return self ? self->getBackbufferRowPlane(row, plane) : nullptr;
     };
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -946,6 +958,6 @@ void FastMatrixPanel::blitCanvas565(const uint16_t* src, int canvasWidth, int ca
     }
 #endif
 
-    Hub75BulkEncoder::encode(src, w, rowAccessor, &targetFb, params);
+    Hub75BulkEncoder::encode(src, w, rowAccessor, this, params);
     m_dirtyRows[m_back] = 0;
 }

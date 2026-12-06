@@ -19,6 +19,7 @@
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
 #include <PNGdec.h>
 #endif
+#include "../hal/BuildCapabilities.h"
 class IDrawingSurface;
 #ifdef FILE_READ
 #undef FILE_READ
@@ -306,7 +307,11 @@ private:
     static int PNGDrawCallback(PNGDRAW *pDraw);
 #endif
 
+#if AM_CAP_PSRAM_FEATURES
     bool m_hasPsram = false;
+#else
+    enum : bool { m_hasPsram = false };
+#endif
     bool m_lastFrameDrew = true;
     bool m_borrowedSurfaceCanvas = false;
     String m_fitMode = "fit";

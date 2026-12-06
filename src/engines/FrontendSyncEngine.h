@@ -3,7 +3,10 @@
 #include <WiFi.h>
 #include <PicoMQTT.h>
 #include <atomic>
+#include "../hal/BuildCapabilities.h"
+#if AM_CAP_PSRAM_FEATURES
 #include <map>
+#endif
 #include <memory>
 #include <vector>
 #include "../core/net/RawMqttSocket.h"
@@ -350,8 +353,10 @@ public:
     static String cleanSystemName(const String& rawSystem);
     static String formatDisplayTitle(const String& rawName);
     static std::vector<SystemVariant> getSystemNameVariants(const String& systemId);
+#if AM_CAP_PSRAM_FEATURES
     static std::vector<SystemVariant> getSystemNameVariantsMapped(const std::map<String, std::vector<String>>& mappings, const String& systemId);
     static std::map<String, std::vector<String>> loadMappingsFromSD();
+#endif
     static String mapSystemToPixelcadeFolder(const String& systemId);
     static String getSecondaryPixelcadeFolder(const String& systemId);
     static bool isKnownEmptyPixelcadeFolder(const char* folder);
@@ -388,7 +393,9 @@ private:
     bool m_mqttPingOutstanding = false;
     std::atomic<bool> m_externalMqttConnected{false};
     PicoMQTT::Server* internalBroker = nullptr;
+#if AM_CAP_PSRAM_FEATURES
     std::map<String, std::vector<String>> systemMappings;
+#endif
 
     unsigned long lastReconnectAttempt = 0;
     unsigned long m_beginMs = 0;

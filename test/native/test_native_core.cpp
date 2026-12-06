@@ -5680,6 +5680,139 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.onWorkerResultForCurrentReq(") != std::string::npos);
 }
 
+void test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract(void) {
+    // 1. Exhaustive bit-exactness across all 65,536 RGB565 colors (4 x 256x64 slices),
+    //    all BCM depths 2..8 (specifically 4-bit, 8-bit, and generic depths), and rotations 0 / 180,
+    //    preserving non-RGB control bits (bits 6..15: LAT, OE, ABCDE).
+    constexpr uint16_t kW = 256U;
+    constexpr uint16_t kH = 64U;
+    constexpr uint8_t kRpf = 32U;
+
+    std::vector<uint16_t> canvas(static_cast<size_t>(kW) * kH);
+
+    for (uint8_t depth = 2U; depth <= 8U; ++depth) {
+        uint8_t lutR[32] = {};
+        uint8_t lutG[64] = {};
+        uint8_t lutB[32] = {};
+        Hub75BulkEncoder::generateLuts(depth, lutR, lutG, lutB);
+
+        for (uint32_t slice = 0U; slice < 4U; ++slice) {
+            const uint32_t baseColor = slice * (static_cast<uint32_t>(kW) * kH);
+            for (size_t i = 0; i < canvas.size(); ++i) {
+                canvas[i] = static_cast<uint16_t>((baseColor + i) & 0xFFFFU);
+            }
+
+            for (int rotIdx = 0; rotIdx < 2; ++rotIdx) {
+                const bool rot180 = (rotIdx == 1);
+                std::vector<uint16_t> actualFb(static_cast<size_t>(kRpf) * depth * kW);
+                for (size_t i = 0; i < actualFb.size(); ++i) {
+                    actualFb[i] = static_cast<uint16_t>(((i * 251U) << 6U) & HUB75_BITMASK_RGB12_CLEAR);
+                }
+                const std::vector<uint16_t> ctrlSnapshot = actualFb;
+
+                struct AccCtx {
+                    uint16_t* base;
+                    uint8_t depth;
+                    uint16_t width;
+                } ctx{actualFb.data(), depth, kW};
+
+                auto accessor = [](void* raw, uint8_t row, uint8_t plane) -> uint16_t* {
+                    auto* c = static_cast<AccCtx*>(raw);
+                    return c->base + (static_cast<size_t>(row) * c->depth + plane) * c->width;
+                };
+
+                Hub75EncodingParams params;
+                params.colorDepth = depth;
+                params.rowsPerFrame = kRpf;
+                params.width = kW;
+                params.height = kH;
+                params.lutR = lutR;
+                params.lutG = lutG;
+                params.lutB = lutB;
+                params.rotation = rot180 ? 2U : 0U;
+
+                Hub75BulkEncoder::encode(canvas.data(), kW, accessor, &ctx, params);
+
+                for (uint8_t y = 0; y < kRpf; ++y) {
+                    const uint16_t* sTop = rot180
+                        ? (canvas.data() + static_cast<size_t>(kH - 1U - y) * kW)
+                        : (canvas.data() + static_cast<size_t>(y) * kW);
+                    const uint16_t* sBot = rot180
+                        ? (canvas.data() + static_cast<size_t>(kH - 1U - (y + kRpf)) * kW)
+                        : (canvas.data() + static_cast<size_t>(y + kRpf) * kW);
+
+                    for (uint16_t x = 0; x < kW; ++x) {
+                        const uint16_t sx = rot180 ? static_cast<uint16_t>(kW - 1U - x) : x;
+                        const uint16_t c1 = sTop[sx];
+                        const uint16_t c2 = sBot[sx];
+                        const uint8_t r1 = lutR[(c1 >> 11) & 0x1FU];
+                        const uint8_t g1 = lutG[(c1 >> 5) & 0x3FU];
+                        const uint8_t b1 = lutB[c1 & 0x1FU];
+                        const uint8_t r2 = lutR[(c2 >> 11) & 0x1FU];
+                        const uint8_t g2 = lutG[(c2 >> 5) & 0x3FU];
+                        const uint8_t b2 = lutB[c2 & 0x1FU];
+                        const uint16_t ax = static_cast<uint16_t>(MATRIX_TX_ADJUST(x));
+
+                        for (uint8_t p = 0; p < depth; ++p) {
+                            const size_t idx = (static_cast<size_t>(y) * depth + p) * kW + ax;
+                            const uint16_t expectedRgb =
+                                static_cast<uint16_t>((r1 >> p) & 1U) |
+                                (static_cast<uint16_t>((g1 >> p) & 1U) << 1U) |
+                                (static_cast<uint16_t>((b1 >> p) & 1U) << 2U) |
+                                (static_cast<uint16_t>((r2 >> p) & 1U) << 3U) |
+                                (static_cast<uint16_t>((g2 >> p) & 1U) << 4U) |
+                                (static_cast<uint16_t>((b2 >> p) & 1U) << 5U);
+                            const uint16_t expectedWord =
+                                static_cast<uint16_t>((ctrlSnapshot[idx] & HUB75_BITMASK_RGB12_CLEAR) | expectedRgb);
+                            TEST_ASSERT_EQUAL_HEX16(expectedWord, actualFb[idx]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Verify constant-time 64-bit byte-to-planes bit spreading across all 256 byte values (0x00..0xFF)
+    for (uint32_t base = 0U; base < 256U; base += 64U) {
+        uint8_t probeR[32] = {};
+        uint8_t probeG[64] = {};
+        uint8_t probeB[32] = {};
+        for (uint32_t i = 0U; i < 64U; ++i) {
+            probeG[i] = static_cast<uint8_t>(base + i);
+        }
+        for (uint32_t i = 0U; i < 32U; ++i) {
+            probeR[i] = static_cast<uint8_t>(base + i);
+            probeB[i] = static_cast<uint8_t>(base + 32U + i);
+        }
+        Hub75SpreadLuts64 spread{};
+        Hub75BulkEncoder::generateSpreadLuts64(probeR, probeG, probeB, spread);
+        for (uint32_t i = 0U; i < 64U; ++i) {
+            const uint8_t v = probeG[i];
+            uint64_t expectedG = 0ULL;
+            for (uint8_t p = 0U; p < 8U; ++p) {
+                expectedG |= static_cast<uint64_t>((v >> p) & 1U) << (p * 8U + 1U);
+            }
+            TEST_ASSERT_EQUAL_UINT64(expectedG, spread.g[i]);
+        }
+    }
+
+    // 3. Structural contract: AM_CAP_HOT_IRAM, universal dirtyScanRows, and shadowGen invalidation guard
+    const std::string buildCaps = readRepoFileForNativeTest("src/hal/BuildCapabilities.h");
+    const std::string hubHdr = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.h");
+    const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
+    const std::string surfCpp = readRepoFileForNativeTest("src/core/drawing/CanvasBufferedSurface.cpp");
+    const std::string backendCpp = readRepoFileForNativeTest("src/core/drawing/Hub75PresentationBackend.cpp");
+    const std::string dmdzCpp = readRepoFileForNativeTest("src/core/drawing/DmdzStreamDecoder.cpp");
+
+    TEST_ASSERT_TRUE(buildCaps.find("#define AM_HOT_IRAM IRAM_ATTR") != std::string::npos);
+    TEST_ASSERT_TRUE(buildCaps.find("#define AM_HOT_DRAM DRAM_ATTR") != std::string::npos);
+    TEST_ASSERT_TRUE(hubHdr.find("static AM_HOT_IRAM uint32_t encode(") != std::string::npos);
+    TEST_ASSERT_TRUE(hubCpp.find("spreadNibblePlanes24") != std::string::npos);
+    TEST_ASSERT_TRUE(surfCpp.find("CONFIG_IDF_TARGET_ESP32S3") == std::string::npos);
+    TEST_ASSERT_TRUE(backendCpp.find("curPanel->shadowGen()") != std::string::npos);
+    TEST_ASSERT_TRUE(dmdzCpp.find("AM_HOT_DRAM const int8_t kTDiffVecs") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5798,6 +5931,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev);
     RUN_TEST(test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync);
     RUN_TEST(test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner);
+    RUN_TEST(test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract);
 
     return UNITY_END();
 }

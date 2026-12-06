@@ -232,7 +232,9 @@ EngineError GifEngine::initialize(EngineContext* context, const EngineConfig* co
     if (!context || !context->getSurface()) return EngineError::InitializationFailed;
     m_context = context;
     m_instanceConfig = config;
+#if AM_CAP_PSRAM_FEATURES
     m_hasPsram = context->hasPsram();
+#endif
 
     if (BoardProfile::currentMemoryTier() == MemoryTier::EXPANDED && psramFound()) {
         if (!recentHashes) {
@@ -380,10 +382,13 @@ void GifEngine::resume() {
     if (isPlaying && playlistMode && !isPng && !isRaw) {
         ensureGifDecoder();
         if (s_sharedGifDecoderOwner != this) {
+#if AM_CAP_PSRAM_FEATURES
             if (psramBuffer && psramBufferSize > 0 && gif && gif->open(psramBuffer, psramBufferSize, GIFDraw)) {
                 s_sharedGifDecoderOwner = this;
                 updateFitGeometry(gif->getCanvasWidth(), gif->getCanvasHeight());
-            } else {
+            } else
+#endif
+            {
                 isPlaying = false;
             }
         }
@@ -530,6 +535,7 @@ bool GifEngine::begin(IDrawingSurface* display) {
 
 void GifEngine::allocateShadows(size_t matrixPixels) {
     freeShadows();
+#if AM_CAP_PSRAM_FEATURES
     if (matrixPixels == 0) return;
     if (matrix && matrix->hasCanvas() && matrix->getRotation() == 0) {
         return; // Zero-copy canvas borrowing does not require a shadow mirror
@@ -543,6 +549,9 @@ void GifEngine::allocateShadows(size_t matrixPixels) {
         LOGW("GifEngine", "Shadow buffer allocation failed (%u bytes); frames will be repainted in full.", (unsigned)(matrixPixels * 2));
     }
     invalidateShadows();
+#else
+    (void)matrixPixels;
+#endif
 }
 
 void GifEngine::freeShadows() {
@@ -583,6 +592,12 @@ bool GifEngine::blitCanvas() {
     const int h = matrix->height();
     const size_t n = (size_t)w * h;
 
+    uint32_t t0 = micros();
+    size_t written = 0;
+#if !AM_CAP_PSRAM_FEATURES
+    matrix->blit565(canvasBuffer, 0, 0, w, h);
+    written = n;
+#else
     uint32_t gen = matrix->externalDrawGeneration();
     if (gen != m_shadowGeneration) {
         m_shadowGeneration = gen;
@@ -592,8 +607,6 @@ bool GifEngine::blitCanvas() {
     bool full = (shadow == nullptr) || !m_diffShadowValid;
 
     // Only pixels that differ from the shadow are written to minimize per-pixel draw costs.
-    uint32_t t0 = micros();
-    size_t written = 0;
     if (full) {
         matrix->blit565(canvasBuffer, 0, 0, w, h);
         if (shadow) {
@@ -641,6 +654,7 @@ bool GifEngine::blitCanvas() {
             }
         }
     }
+#endif
     matrix->markExternalDraw();
     g_renderStats.gifBlitMicros += micros() - t0;
     g_renderStats.gifPixelsWritten += (uint32_t)written;

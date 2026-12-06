@@ -29,7 +29,9 @@ FighterEngine::FighterEngine() : matrix(nullptr) {
 EngineError FighterEngine::initialize(EngineContext* context, const EngineConfig* config) {
     (void)config;
     matrix = context ? (context->getSurface() ? static_cast<Adafruit_GFX*>(context->getSurface()) : static_cast<Adafruit_GFX*>(context->getMatrix())) : nullptr;
+#if AM_CAP_PSRAM_FEATURES
     m_hasPsram = context ? context->hasPsram() : false;
+#endif
     retryDelayEnd = s_nextFightCooldownEndMs.load(std::memory_order_acquire);
     s_lastInstance.store(this, std::memory_order_release);
     // Keep Core 1 100% free of SD I/O and roster heap allocations: `loadRoster()` runs on Core 0 inside `FgtLoader`.

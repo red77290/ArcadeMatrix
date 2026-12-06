@@ -602,7 +602,9 @@ bool MediaShowcaseBase::allocateBuffers() {
     m_posterAliasesFrame = false;
 
 #if defined(ESP32)
+#if AM_CAP_PSRAM_FEATURES
     m_hasPsram = hardwareHAL.capabilities().hasPsram;
+#endif
 #if SHOWCASE_SUPPORT_PSRAM_PRELOAD
     if (m_hasPsram) {
         m_poster565 = static_cast<uint16_t*>(heap_caps_malloc(posterBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -643,7 +645,9 @@ bool MediaShowcaseBase::allocateBuffers() {
         m_poster565 = static_cast<uint16_t*>(malloc(posterBytes));
     }
 #else
+#if AM_CAP_PSRAM_FEATURES
     m_hasPsram = true;
+#endif
     m_poster565 = static_cast<uint16_t*>(malloc(posterBytes));
     m_ioScratch = static_cast<char*>(malloc(PSRAM_IO_SCRATCH_BYTES));
     m_ioScratchCap = m_ioScratch ? PSRAM_IO_SCRATCH_BYTES : 0U;
@@ -1062,10 +1066,12 @@ void MediaShowcaseBase::activate() {
         m_rotationSlotCount.store(static_cast<uint8_t>(guard.get().rotation.size()), std::memory_order_relaxed);
     }
 
+#if AM_CAP_PSRAM_FEATURES
 #if defined(ESP32)
     m_hasPsram = hardwareHAL.capabilities().hasPsram;
 #else
     m_hasPsram = true;
+#endif
 #endif
     probeZeroCopyCanvasEligibility();
 

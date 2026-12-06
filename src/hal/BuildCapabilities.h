@@ -111,6 +111,28 @@
 #endif
 
 /**
+ * Place latency-critical Core 1 60 FPS bitplane encoding, surface blitting, and stream decoding
+ * inner loops in internal IRAM (and tiny constant lookup tables in internal DRAM) on ESP32/ESP32-S3
+ * firmware builds to eliminate SPI-Flash cache-miss stalls under concurrent Core 0 Wi-Fi/SD/HTTP load.
+ */
+#ifndef AM_CAP_HOT_IRAM
+#if (defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32) || defined(ESP32)) && !defined(UNIT_TEST)
+#define AM_CAP_HOT_IRAM 1
+#else
+#define AM_CAP_HOT_IRAM 0
+#endif
+#endif
+
+#if AM_CAP_HOT_IRAM
+#include <esp_attr.h>
+#define AM_HOT_IRAM IRAM_ATTR
+#define AM_HOT_DRAM DRAM_ATTR
+#else
+#define AM_HOT_IRAM
+#define AM_HOT_DRAM
+#endif
+
+/**
  * Declarative `EngineDescriptor::factory` helper: binds `new EngineType()` when `cap_flag` is enabled,
  * or `nullptr` when pruned at compile time while preserving 100% of `EngineDescriptor` metadata/schemas
  * for `/api/engines`, WebUI, and `CompatibilityEvaluator`.

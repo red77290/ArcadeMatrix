@@ -199,18 +199,30 @@ void appendPrefixedVariant(std::vector<String>& out, const char* prefix, const S
     pushUniqueString(out, s);
 }
 
+#if AM_CAP_PSRAM_FEATURES
+using CustomSystemMap = std::map<String, std::vector<String>>;
+#else
+using CustomSystemMap = void;
+#endif
+
 void appendTargetsFromMappingsOrBuiltin(
-    const std::map<String, std::vector<String>>& mappings,
+    const CustomSystemMap* mappings,
     const String& key,
     std::vector<String>& out) {
     if (key.length() == 0) return;
 
-    auto it = mappings.find(key);
-    if (it != mappings.end()) {
-        for (const auto& target : it->second) {
-            pushUniqueString(out, target);
+#if AM_CAP_PSRAM_FEATURES
+    if (mappings) {
+        auto it = mappings->find(key);
+        if (it != mappings->end()) {
+            for (const auto& target : it->second) {
+                pushUniqueString(out, target);
+            }
         }
     }
+#else
+    (void)mappings;
+#endif
 
     for (size_t i = 0; BUILTIN_SYSTEM_MAPS[i].key != nullptr; i++) {
         if (key.equalsIgnoreCase(BUILTIN_SYSTEM_MAPS[i].key)) {
@@ -318,15 +330,27 @@ String PixelcadeArtResolver::formatDisplayTitle(const String& rawName) {
     return out;
 }
 
+static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
+    const CustomSystemMap* mappings,
+    const String& rawSystem
+);
+
 std::vector<PixelcadeSystemVariant> PixelcadeArtResolver::getSystemNameVariants(const String& rawSystem) {
-    std::map<String, std::vector<String>> emptyMap;
-    return getSystemNameVariantsMapped(emptyMap, rawSystem);
+    return buildSystemNameVariantsImpl(nullptr, rawSystem);
 }
 
+#if AM_CAP_PSRAM_FEATURES
 std::vector<PixelcadeSystemVariant> PixelcadeArtResolver::getSystemNameVariantsMapped(
     const std::map<String, std::vector<String>>& mappings,
     const String& rawSystem) {
-    String clean = cleanSystemName(rawSystem);
+    return buildSystemNameVariantsImpl(&mappings, rawSystem);
+}
+#endif
+
+static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
+    const CustomSystemMap* mappings,
+    const String& rawSystem) {
+    String clean = PixelcadeArtResolver::cleanSystemName(rawSystem);
     String rawLower = rawSystem;
     rawLower.trim();
     rawLower.toLowerCase();

@@ -39,6 +39,13 @@ public:
                strEqConst(tag, "AppRuntime");
     }
 
+    static constexpr bool isCompactInfoTag(const char* tag) {
+        return strEqConst(tag, "System") ||
+               strEqConst(tag, "WiFi") ||
+               strEqConst(tag, "SD") ||
+               strEqConst(tag, "AppRuntime");
+    }
+
     static void error(const char* tag, const char* format, ...) {
         if (currentLevel < LOG_LEVEL_ERROR) return;
         va_list args;
@@ -100,7 +107,7 @@ private:
 #if AM_CAP_COMPACT_LOGGING
 #define LOGE(tag, fmt, ...) Logger::error(tag, fmt, ##__VA_ARGS__)
 #define LOGW(tag, fmt, ...) do { if (Logger::isOperationalTag(tag)) { Logger::warn(tag, fmt, ##__VA_ARGS__); } } while (0)
-#define LOGI(tag, fmt, ...) do { if (Logger::isOperationalTag(tag)) { Logger::info(tag, fmt, ##__VA_ARGS__); } } while (0)
+#define LOGI(tag, fmt, ...) do { if (Logger::isCompactInfoTag(tag)) { Logger::info(tag, fmt, ##__VA_ARGS__); } } while (0)
 #define LOGD(tag, fmt, ...) do { if (false) { Logger::debug(tag, fmt, ##__VA_ARGS__); } } while (0)
 #define LOGV(tag, fmt, ...) do { if (false) { Logger::verbose(tag, fmt, ##__VA_ARGS__); } } while (0)
 #else

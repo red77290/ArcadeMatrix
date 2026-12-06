@@ -1,8 +1,11 @@
 #pragma once
 #include <Arduino.h>
+#include "../hal/BuildCapabilities.h"
 #include <cstddef>
 #include <cstdint>
+#if AM_CAP_PSRAM_FEATURES
 #include <map>
+#endif
 #include <vector>
 
 namespace engines {
@@ -42,10 +45,12 @@ public:
     static String formatDisplayTitle(const String& rawName);
 
     static std::vector<PixelcadeSystemVariant> getSystemNameVariants(const String& systemId);
+#if AM_CAP_PSRAM_FEATURES
     static std::vector<PixelcadeSystemVariant> getSystemNameVariantsMapped(
         const std::map<String, std::vector<String>>& mappings,
         const String& systemId
     );
+#endif
 
     static String mapSystemToPixelcadeFolder(const String& systemId);
     static String getSecondaryPixelcadeFolder(const String& systemId);
