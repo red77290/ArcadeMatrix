@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.10",
+  "latest_version": "v4.3.11",
   "posts": [
+    {
+      "version": "v4.3.11",
+      "date": "2026-12-06",
+      "channel": "stable",
+      "tags": ["FEAT", "PERF", "FIX"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.11",
+      "title": {
+        "en": "Offline SD Showcase GIFs, esp32dev Fighter Overlay Stability & HUB75 IRAM/LUT Acceleration",
+        "fr": "Showcase GIF Hors-Ligne sur Carte SD, Stabilité Combattants esp32dev & Accélération HUB75 IRAM/LUT",
+        "es": "Showcase GIF Sin PC en MicroSD, Estabilidad de Luchadores en esp32dev y Aceleración HUB75 IRAM/LUT"
+      },
+      "summary": {
+        "en": "Adds PC-free offline Showcase GIF playback directly from SD:/showcase/<console>/<game>.gif during console FrontendSync, eliminates Classic ESP32 (esp32dev) clock-loop watchdog/stack reboots with compact clipped fighter sprite tiles, and accelerates Core 1 HUB75/DMDZ hot paths via IRAM placement and 24-bit spread LUTs.",
+        "fr": "Ajoute la lecture hors-ligne des fiches Showcase animées depuis SD:/showcase/<console>/<jeu>.gif sans laisser de PC allumé, élimine les reboots et gels de l'horloge en boucle avec combattants sur ESP32 classique (esp32dev) grâce aux mini-tuiles sprites clippées, et accélère l'encodage HUB75/DMDZ sur Core 1 en IRAM.",
+        "es": "Añade reproducción sin PC de fichas Showcase animadas desde SD:/showcase/<consola>/<juego>.gif durante FrontendSync, elimina los reinicios y bloqueos del reloj en bucle con luchadores en ESP32 clásico (esp32dev) mediante mini-mosaicos recortados, y acelera las rutas críticas HUB75/DMDZ en IRAM."
+      },
+      "before_after": {
+        "before": {
+          "en": "Showcase cards during console gameplay required a PC running dmd_media_showcase on the LAN, and FighterEngine on Classic ESP32 could trigger Core 0 watchdog/stack reboots or allocate full-screen stream planes during clock loops.",
+          "fr": "Les fiches Showcase en jeu nécessitaient un PC faisant tourner dmd_media_showcase sur le réseau, et les combattants sur ESP32 classique pouvaient provoquer un reboot Watchdog/pile ou saturer la SRAM en rotation d'horloges.",
+          "es": "Las fichas Showcase en juego requerían un PC ejecutando dmd_media_showcase en red, y los luchadores en ESP32 clásico podían causar reinicios por Watchdog/pila al rotar relojes."
+        },
+        "after": {
+          "en": "Pre-exported SD:/showcase/ GIFs play autonomously without a PC, Classic ESP32 streams clipped sprite tiles (~4.6–12 KB) with zero-heap index.txt sampling and guaranteed IDLE0 watchdog yields across all clocks, and Core 1 HUB75 encoding runs lock-free from IRAM.",
+          "fr": "Les GIFs pré-exportés dans SD:/showcase/ s'affichent en totale autonomie sans PC, l'ESP32 classique streame des mini-tuiles clippées (~4,6 à 12 Ko) sans allocation index.txt ni famine Watchdog sur toutes les horloges, et le Core 1 HUB75 tourne en IRAM.",
+          "es": "Los GIFs preexportados en SD:/showcase/ se reproducen sin PC, el ESP32 clásico transmite mini-mosaicos (~4,6–12 KB) sin uso de heap para index.txt ni bloqueos de Watchdog en todos los relojes, y el Core 1 HUB75 corre desde IRAM."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FEAT (Offline MicroSD Showcase GIFs) — Plays `SD:/showcase/<console>/<game>.gif` (and `SD:/showcase_tate/` in TATE) automatically during `FrontendSync` (`once` or `cycle` modes) with no PC required.",
+          "FIX (Classic `esp32dev` Fighter Stability & Clipped Tiles) — Feeds `IDLE0` TWDT after every SPI SD composition, raises `Lifecycle0` stack to `4.5 KB`, streams `index.txt` with `0 B` heap, rejects accidental `> 32px` packs cleanly, and shrinks sprite buffers to clipped tiles.",
+          "PERF (Core 1 `IRAM` & 24-Bit Spread LUTs) — Places HUB75 & DMDZ hot loops in `IRAM` on PSRAM targets, adds constant-time 24-bit nibble spread LUTs for `2..7`-bit depths, and tracks dirty scan rows universally."
+        ],
+        "fr": [
+          "FEAT (Showcase GIF Hors-Ligne sur MicroSD) — Lit automatiquement `SD:/showcase/<console>/<jeu>.gif` (et `SD:/showcase_tate/` en TATE) en `FrontendSync` (modes `once` ou `cycle`) sans PC allumé.",
+          "FIX (Stabilité Combattants `esp32dev` & Mini-Tuiles) — Nourrit le Watchdog `IDLE0` après chaque lecture SD, porte la pile `Lifecycle0` à `4,5 Ko`, parcourt `index.txt` avec `0 o` de heap, filtre les packs `> 32px` copiés par erreur et réduit les tampons aux boîtes des sprites.",
+          "PERF (`IRAM` Core 1 & LUTs 24-bit) — Place l'encodage HUB75 et DMDZ en `IRAM` sur ESP32-S3, ajoute des LUTs 24-bit en temps constant (`2..7` bits) et généralise le suivi des lignes sales."
+        ],
+        "es": [
+          "FEAT (Showcase GIF Sin PC en MicroSD) — Reproduce automáticamente `SD:/showcase/<consola>/<juego>.gif` (y `SD:/showcase_tate/` en TATE) durante `FrontendSync` (modos `once` o `cycle`) sin PC encendido.",
+          "FIX (Estabilidad de Luchadores `esp32dev` y Mini-Mosaicos) — Alimenta el Watchdog `IDLE0` tras cada lectura SD, amplía la pila `Lifecycle0` a `4,5 KB`, lee `index.txt` con `0 B` de heap, filtra paquetes `> 32px` erróneos y reduce los búferes al área visible.",
+          "PERF (`IRAM` Core 1 y LUTs de 24 bits) — Sitúa la codificación HUB75 y DMDZ en `IRAM` en ESP32-S3, añade LUTs de 24 bits en tiempo constante (`2..7` bits) y generaliza el seguimiento de filas modificadas."
+        ]
+      }
+    },
     {
       "version": "v4.3.10",
       "date": "2026-12-03",

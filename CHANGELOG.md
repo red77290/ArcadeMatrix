@@ -4,6 +4,23 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.11] - 2026-12-06
+
+### Added
+- **Offline MicroSD Showcase GIF Synchronization (`FrontendSyncEngine` + `PixelcadeArtResolver` + `GifEngine`)**:
+  - **Zero-PC Local Showcase Cards (`SD:/showcase/<console>/<game>.gif` & `SD:/showcase_tate/`)**: Automatically plays pre-exported Showcase `.gif` cards from MicroSD during `FrontendSync` (`once` or `cycle` modes after the marquee display window) whenever no live `dmd_media_showcase` HTTP stream is active, with Core 0 asynchronous SD probing on non-PSRAM `esp32dev` and in-place HUB75 DMA depth re-evaluation (`DisplayRuntime::consumePipelineReevalRequest`) between static 8-bit PNG marquees and animated GIFs.
+  - **Trilingual `EN` / `FR` / `ES` Offline Export Guides**: Documented the `gamelist.xml` -> `dmd_media_showcase` offline SD export workflow across `README*`, `BEGINNER_GUIDE*`, and `ASSET_PIPELINE*`.
+
+### Changed
+- **Core 1 HUB75 & DMDZ Hot-Path `IRAM` Placement & 24-Bit Spread LUTs (`Hub75BulkEncoder` + `DmdzStreamDecoder` + `Hub75PresentationBackend`)**:
+  - Placed Core 1 HUB75 BCM plane encoders and `DMDZ` decompression hot loops in `IRAM` (`AM_HOT_IRAM` / `AM_HOT_DRAM`) on PSRAM targets so Core 0 Flash XIP cache stalls never jitter Core 1 scanout, replaced generic `2..7`-bit per-bit plane loops with constant-time 24-bit nibble-pair spread LUTs (`spreadNibblePlanes24`), and enabled universal `_dirtyScanRows` tracking across all color depths with `shadowGen()` invalidation guards across buffer swaps, rotation, and brightness changes.
+
+### Fixed
+- **Eliminated Classic ESP32 (`esp32dev`) Clock-Loop Reboots & Freezes With M.U.G.E.N Fighter Overlays (`FighterEngine` + `FighterStreamUtils` + `Core0Lifecycle` + `OverlayManager`)**:
+  - **Core 0 Task Watchdog (`IDLE0` / 5s TWDT) & `Lifecycle0` Stack Headroom**: Added a mandatory `vTaskDelay(1)` yield after `composeStreamFrameOnCore0()` in `FgtLoader` so `IDLE0` always runs during 20 ms walk steps over SPI SD, raised `Lifecycle0` stack from `3,072 B` to `4,608 B` (`SdFat::close` + logging headroom), bounded TLS/SD lock waits to cooperative `60 ms` slices (`SdLockGuard::reacquire`), and blocked duplicate instantiation if `getQuarantineCount() > 0`.
+  - **Zero-Heap `index.txt` Streaming & Clipped Sprite Tile Buffers**: Replaced `rawBuf` + `std::vector` + retained `m_roster` on `!hasPsram` with two-pass `256 B` reservoir sampling (`FighterStreamUtils::selectFighterPairFromIndexStream`, `0 B` heap), replaced `String filepath` in `FgtAnimation` with `char filepath[64]`, filtered accidental `> 32px` (`fighters_64`) packs on non-PSRAM boards while preserving 100% of `fighters_32` and chibi packs, and sized double-buffered stream planes to `min(slot0Cap + slot1Cap, screenW * screenH)` (`~4.6 KB` chibi, `~12 KB` standard `32px`) with clean mid-fight abort if internal heap drops below a `16 KB` Wi-Fi/DMA reserve.
+- **WebUI & OpenAPI Polish (`data/index.html` + `docs/openapi.yaml`)**: Removed duplicate button emojis, aligned toggle switch pill CSS, and fixed indentation in `docs/openapi.yaml`.
+
 ## [4.3.10] - 2026-12-03
 
 ### Fixed
