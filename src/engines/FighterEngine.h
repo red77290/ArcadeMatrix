@@ -35,19 +35,31 @@ enum FighterState {
  * @brief Holds metadata and frame data for a specific animation sequence.
  */
 struct FgtAnimation {
-    String filepath;          ///< SD Card path to the raw animation file
-    bool loaded = false;      ///< True if metadata has been parsed successfully
+    char filepath[64];        ///< SD Card path to the raw animation file (zero heap allocation)
+    bool loaded;              ///< True if metadata has been parsed successfully
     uint16_t width;           ///< Width of the sprite
     uint16_t height;          ///< Height of the sprite
     uint16_t numFrames;       ///< Total number of frames in this animation
     uint16_t transparentColor;///< RGB565 color to treat as transparent
-    uint16_t* frameDelays = nullptr; ///< Array of millisecond delays per frame
-    uint32_t pixelsOffset = 0;///< Byte offset in the file where pixel data begins
-    
-    int cachedFrameIndex = -1;///< Used for frame caching optimization
-    
-    uint8_t* psramBuffer = nullptr; ///< Complete animation cached in PSRAM (if available)
-    uint32_t totalPixelsSize = 0;   ///< Total size of pixel data in bytes
+    uint16_t* frameDelays;    ///< Array of millisecond delays per frame
+    uint32_t pixelsOffset;    ///< Byte offset in the file where pixel data begins
+    int cachedFrameIndex;     ///< Used for frame caching optimization
+    uint8_t* psramBuffer;     ///< Complete animation cached in PSRAM (if available)
+    uint32_t totalPixelsSize; ///< Total size of pixel data in bytes
+
+    FgtAnimation()
+        : loaded(false),
+          width(0),
+          height(0),
+          numFrames(0),
+          transparentColor(0),
+          frameDelays(nullptr),
+          pixelsOffset(0),
+          cachedFrameIndex(-1),
+          psramBuffer(nullptr),
+          totalPixelsSize(0) {
+        filepath[0] = '\0';
+    }
 };
 
 /**
@@ -93,9 +105,15 @@ struct FighterPlayer {
  */
 #include "../../include/core/EngineContract.h"
 #include "../core/AppEngineContext.h"
+#include "FighterStreamUtils.h"
 
 class FighterEngine : public IEngine {
 public:
+    typedef FighterStreamUtils::FighterMeta FighterMeta;
+    typedef FighterStreamUtils::StreamSpriteBox StreamSpriteBox;
+
+    static uint16_t maxPlayerTilePixels(const FighterPlayer& p, int screenW, int screenH, int scale);
+
     /// JSON snapshot of the overlay's state for GET /api/fighter/status: roster, loader, players,
     /// memory floors and the last notable event. The fighter has no other observable state over the
     /// network, and its failures are otherwise only visible on the serial console.
@@ -205,6 +223,8 @@ private:
         uint32_t fightEpoch;
         uint16_t screenW;
         uint16_t screenH;
+        uint16_t slot0CapPixels;
+        uint16_t slot1CapPixels;
         uint8_t scale;
         bool p1First;
         StreamPlayerCmd p1;
@@ -215,7 +235,9 @@ private:
     std::atomic<uint32_t> m_fightEpoch{0};            ///< Odd = active fight, even = idle
     std::atomic<uint32_t> m_streamCmdSeq{0};          ///< Seqlock counter (odd = writing, even = committed)
     StreamComposeCmd m_streamCmd;                     ///< Latest frame composition command from Core 1
-    uint16_t* m_streamPlanes[2] = {nullptr, nullptr}; ///< Core 0 double-buffered RGB565 planes (!m_hasPsram)
+    uint16_t* m_streamPlanes[2] = {nullptr, nullptr}; ///< Core 0 double-buffered compact RGB565 sprite tiles (!m_hasPsram)
+    StreamSpriteBox m_streamBoxes[2][2];              ///< Clipped screen boxes for [planeIdx][drawOrder 0..1]
+    uint32_t m_streamPlaneCapPixels = 0;
     uint16_t m_streamPlaneW = 0;
     uint16_t m_streamPlaneH = 0;
     std::atomic<uint32_t> m_publishedStreamState{0};  ///< (fightEpoch << 2) | (validBit << 1) | planeIdx
@@ -241,28 +263,22 @@ private:
     static const FgtAnimation* activeAnimForPlayer(const FighterPlayer& p);
     static void fillStreamPlayerCmd(StreamPlayerCmd& dst, const FighterPlayer& p);
     void endFightEpochOnCore1();
+    void abortActiveFightFromCore0(const char* note);
     void publishStreamComposeCmd(bool force);
     void composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastEpoch);
     bool streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cachedFile, char* cachedPath,
-                             uint16_t* plane, int screenW, int screenH, int scale);
+                             uint16_t* dstBuf, int dstStride, int dstOriginX, int dstOriginY,
+                             int dstW, int dstH, int visY0, int visY1, int scale);
     void releaseStreamResourcesOnCore0();
 
-    struct FighterMeta {
-        char name[32];
-        int16_t height;
-        int16_t ground_y;
-        int16_t head_y;
-        int16_t origin_x;
-        int16_t width_px;
-    };
-
-    int numAvailableFighters = 0;   ///< Number of total indexed fighters in PSRAM roster
-    FighterMeta* m_roster = nullptr; ///< Fast roster cache stored in PSRAM (or DRAM)
+    int numAvailableFighters = 0;   ///< Number of total indexed fighters
+    FighterMeta* m_roster = nullptr; ///< Fast roster cache stored in PSRAM on PSRAM targets
     uint32_t retryDelayEnd = 0;     ///< Delay timer for retry logic
     uint32_t lastMoveTime = 0;      ///< Timer for horizontal movement pacing
     
     String getFightersDir();
     bool getRandomFighter(FighterPlayer& p);
+    bool pickPairFromIndexOnSd(const char* indexPath, FighterMeta& outP1, FighterMeta& outP2);
     
     void loadRoster();
     bool loadFighterAnim(FgtAnimation& anim, const char* filepath);

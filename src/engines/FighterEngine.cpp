@@ -22,6 +22,7 @@ static inline constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
 
 FighterEngine::FighterEngine() : matrix(nullptr) {
     memset(&m_streamCmd, 0, sizeof(m_streamCmd));
+    memset(m_streamBoxes, 0, sizeof(m_streamBoxes));
     m_streamOpenPathP1[0] = '\0';
     m_streamOpenPathP2[0] = '\0';
 }
@@ -114,6 +115,7 @@ bool FighterEngine::shutdownForDestruction() {
     stop();
     freeFighter(nextP1);
     freeFighter(nextP2);
+#if AM_CAP_PSRAM_FEATURES
     if (m_roster) {
         if (esp_ptr_external_ram(m_roster)) {
             heap_caps_free(m_roster);
@@ -122,6 +124,7 @@ bool FighterEngine::shutdownForDestruction() {
         }
         m_roster = nullptr;
     }
+#endif
     numAvailableFighters = 0;
     return true;
 }
@@ -140,6 +143,7 @@ FighterEngine::~FighterEngine() {
         loaderTaskHandle = nullptr;
     }
     releaseStreamResourcesOnCore0();
+#if AM_CAP_PSRAM_FEATURES
     if (m_roster) {
         if (esp_ptr_external_ram(m_roster)) {
             heap_caps_free(m_roster);
@@ -148,6 +152,7 @@ FighterEngine::~FighterEngine() {
         }
         m_roster = nullptr;
     }
+#endif
     freeFighter(p1);
     freeFighter(p2);
     freeFighter(nextP1);
@@ -190,17 +195,108 @@ String FighterEngine::getFightersDir() {
     return cachedFightersDir;
 }
 
+namespace {
+
+uint32_t defaultEspRandomCb(void*) {
+    return esp_random();
+}
+
+struct SdIndexStreamCtx {
+    FsFile* file;
+    static int read(void* raw, uint8_t* dst, size_t len) {
+        SdIndexStreamCtx* c = static_cast<SdIndexStreamCtx*>(raw);
+        if (!c || !c->file || !*(c->file)) return 0;
+        return c->file->read(dst, len);
+    }
+    static bool seek(void* raw, uint32_t off) {
+        SdIndexStreamCtx* c = static_cast<SdIndexStreamCtx*>(raw);
+        return c && c->file && *(c->file) && c->file->seek(off);
+    }
+};
+
+} // namespace
+
+bool FighterEngine::pickPairFromIndexOnSd(const char* indexPath, FighterMeta& outP1, FighterMeta& outP2) {
+    if (!indexPath || indexPath[0] == '\0' || m_taskShouldExit) return false;
+    for (int slice = 0; slice < 6 && !m_taskShouldExit; ++slice) {
+        SdLockGuard guard(pdMS_TO_TICKS(60));
+        if (!guard) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (m_taskShouldExit) return false;
+        FsFile f = sd.open(indexPath, FILE_OPEN_READ);
+        if (!f) {
+            numAvailableFighters = 0;
+            m_lastNote = "No index.txt found at";
+            return false;
+        }
+        const size_t fileSize = f.size();
+        if (fileSize == 0U || fileSize > 256U * 1024U) {
+            f.close();
+            numAvailableFighters = 0;
+            m_lastNote = "Invalid index.txt size";
+            return false;
+        }
+        SdIndexStreamCtx ioCtx{&f};
+        int count = 0;
+        int rejectedOversize = 0;
+        const int maxStandHeight = m_hasPsram ? 0 : 48;
+        const bool ok = FighterStreamUtils::selectFighterPairFromIndexStream(
+            &SdIndexStreamCtx::read,
+            &SdIndexStreamCtx::seek,
+            &defaultEspRandomCb,
+            &ioCtx,
+            nullptr,
+            outP1,
+            outP2,
+            count,
+            &m_taskShouldExit,
+            maxStandHeight,
+            &rejectedOversize
+        );
+        f.close();
+        guard.unlock();
+        numAvailableFighters = count;
+        if (count < 2 && rejectedOversize > 0) {
+            LOGW("FighterEngine", "Rejected %d >32px fighters in %s on classic ESP32 (install fighters_32)",
+                 rejectedOversize, indexPath);
+            m_lastNote = "Skip >32px sprites on classic ESP32 (use fighters_32)";
+        }
+        if (!m_taskShouldExit) {
+            vTaskDelay(1);
+        }
+        return ok;
+    }
+    m_lastNote = "Could not acquire sdMutex to read index.txt";
+    return false;
+}
+
 void FighterEngine::loadRoster() {
     if (m_taskShouldExit) return;
+#if AM_CAP_PSRAM_FEATURES
     if (m_roster) {
         if (esp_ptr_external_ram(m_roster)) heap_caps_free(m_roster);
         else free(m_roster);
         m_roster = nullptr;
     }
+#endif
     numAvailableFighters = 0;
     String indexPath = getFightersDir() + "/index.txt";
     if (m_taskShouldExit) return;
-    
+
+    if (!m_hasPsram) {
+        // Classic ESP32 (no PSRAM): count & validate `index.txt` via 256-byte streaming chunks
+        // with ZERO `rawBuf`, ZERO `std::vector<FighterMeta>`, and ZERO retained `m_roster` heap!
+        FighterMeta dummyP1, dummyP2;
+        (void)pickPairFromIndexOnSd(indexPath.c_str(), dummyP1, dummyP2);
+        if (!m_taskShouldExit) {
+            m_rosterLoaded.store(true, std::memory_order_release);
+        }
+        return;
+    }
+
+#if AM_CAP_PSRAM_FEATURES
     SdLockGuard guard(pdMS_TO_TICKS(1500));
     if (!guard) {
         LOGW("FighterEngine", "Could not acquire sdMutex to load roster.");
@@ -227,10 +323,7 @@ void FighterEngine::loadRoster() {
     }
 
     // Allocate temporary read buffer in PSRAM if available, or internal DRAM
-    char* rawBuf = nullptr;
-    if (m_hasPsram) {
-        rawBuf = (char*)heap_caps_malloc(fileSize + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
+    char* rawBuf = (char*)heap_caps_malloc(fileSize + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!rawBuf) {
         rawBuf = (char*)malloc(fileSize + 1);
     }
@@ -277,32 +370,9 @@ void FighterEngine::loadRoster() {
         char* cr = strchr(line, '\r');
         if (cr) *cr = '\0';
 
-        while (*line == ' ' || *line == '\t') line++;
-
-        if (*line != '\0' && *line != '.') {
-            char* c1 = strchr(line, ',');
-            if (c1) {
-                *c1 = '\0';
-                char* c2 = strchr(c1 + 1, ',');
-                if (c2) *c2 = '\0';
-                char* c3 = c2 ? strchr(c2 + 1, ',') : nullptr;
-                if (c3) *c3 = '\0';
-                char* c4 = c3 ? strchr(c3 + 1, ',') : nullptr;
-                if (c4) *c4 = '\0';
-                char* c5 = c4 ? strchr(c4 + 1, ',') : nullptr;
-                if (c5) *c5 = '\0';
-
-                FighterMeta entry;
-                strncpy(entry.name, line, sizeof(entry.name) - 1);
-                entry.name[sizeof(entry.name) - 1] = '\0';
-                entry.height = atoi(c1 + 1);
-                entry.ground_y = c2 ? atoi(c2 + 1) : 0;
-                entry.origin_x = c3 ? atoi(c3 + 1) : 0;
-                entry.width_px = c4 ? atoi(c4 + 1) : 32;
-                entry.head_y = c5 ? atoi(c5 + 1) : 0;
-
-                parsed.push_back(entry);
-            }
+        FighterMeta entry;
+        if (FighterStreamUtils::parseFighterIndexCsvLine(line, entry)) {
+            parsed.push_back(entry);
         }
 
         if (!nextLine) break;
@@ -315,9 +385,7 @@ void FighterEngine::loadRoster() {
     numAvailableFighters = (int)parsed.size();
     if (numAvailableFighters > 0) {
         size_t rosterBytes = numAvailableFighters * sizeof(FighterMeta);
-        if (m_hasPsram) {
-            m_roster = (FighterMeta*)heap_caps_malloc(rosterBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        }
+        m_roster = (FighterMeta*)heap_caps_malloc(rosterBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!m_roster) {
             m_roster = (FighterMeta*)malloc(rosterBytes);
         }
@@ -332,11 +400,12 @@ void FighterEngine::loadRoster() {
     LOGI("FighterEngine", "Loaded %d fighters (Fast PSRAM Roster: %u bytes %s)",
          numAvailableFighters, (unsigned)(numAvailableFighters * sizeof(FighterMeta)),
          (m_roster && esp_ptr_external_ram(m_roster)) ? "PSRAM" : "internal DRAM");
+#endif
 }
 
 bool FighterEngine::getRandomFighter(FighterPlayer& p) {
+#if AM_CAP_PSRAM_FEATURES
     if (numAvailableFighters == 0 || !m_roster) return false;
-    
     int target = esp_random() % numAvailableFighters;
     const FighterMeta& meta = m_roster[target];
     p.name = meta.name;
@@ -346,40 +415,65 @@ bool FighterEngine::getRandomFighter(FighterPlayer& p) {
     p.width_px = meta.width_px;
     p.head_y = meta.head_y;
     return true;
+#else
+    (void)p;
+    return false;
+#endif
 }
 
 bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
-    if (m_taskShouldExit) return false;
-    if (ESP.getFreeHeap() < 32768) {
+    if (m_taskShouldExit || !filepath || filepath[0] == '\0') return false;
+    const size_t minFreeHeap = m_hasPsram ? 32768U : 26624U;
+    const size_t minFreeDma = m_hasPsram ? 18432U : 12288U;
+    if (ESP.getFreeHeap() < minFreeHeap) {
         LOGW("FighterEngine", "Skip anim %s: low heap %u", filepath, (unsigned)ESP.getFreeHeap());
         m_lastNote = "Skip anim";
         return false;
     }
-    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < 18432) {
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < minFreeDma) {
         LOGW("FighterEngine", "Skip anim %s: low DMA heap %u", filepath, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
         m_lastNote = "Skip anim";
         return false;
     }
-    if (m_hasPsram && ESP.getFreePsram() < 1048576) {
+    if (m_hasPsram && ESP.getFreePsram() < 1048576U) {
         LOGW("FighterEngine", "Skip anim %s: low PSRAM %u", filepath, (unsigned)ESP.getFreePsram());
         m_lastNote = "Skip anim";
         return false;
     }
 
-    // Do not stress SD bus / memory while another task on Core 0 is performing a heavy TLS handshake
+    // Never block >60ms per slice on TLS or SD mutexes so `shutdownForDestruction()` (800ms budget) never quarantines.
     if (NetworkBudget::getTlsHandshakeMutex()) {
-        if (xSemaphoreTake(NetworkBudget::getTlsHandshakeMutex(), pdMS_TO_TICKS(2000)) == pdTRUE) {
-            xSemaphoreGive(NetworkBudget::getTlsHandshakeMutex());
-        } else {
-            LOGD("FighterEngine", "Waiting for TLS handshake before loading %s (timeout)", filepath);
+        const TickType_t tlsWait = m_hasPsram ? pdMS_TO_TICKS(50) : 0;
+        bool tlsClear = false;
+        const int maxTlsSlices = m_hasPsram ? 20 : 1;
+        for (int s = 0; s < maxTlsSlices && !m_taskShouldExit; ++s) {
+            if (xSemaphoreTake(NetworkBudget::getTlsHandshakeMutex(), tlsWait) == pdTRUE) {
+                xSemaphoreGive(NetworkBudget::getTlsHandshakeMutex());
+                tlsClear = true;
+                break;
+            }
+            if (!m_hasPsram) break;
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (!tlsClear || m_taskShouldExit) {
+            LOGD("FighterEngine", "Deferring %s while TLS handshake is active", filepath);
+            m_lastNote = "Deferred during TLS handshake";
             return false;
         }
     }
 
-    SdLockGuard sdGuard(pdMS_TO_TICKS(3000));
-    if (!sdGuard) {
-        LOGW("FighterEngine", "Could not acquire sdMutex for %s (timeout 3s)", filepath);
-        m_lastNote = "Could not acquire sdMutex for";
+    SdLockGuard sdGuard(pdMS_TO_TICKS(60));
+    for (int s = 0; !sdGuard && s < (m_hasPsram ? 25 : 6) && !m_taskShouldExit; ++s) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (!m_taskShouldExit) {
+            sdGuard.reacquire(pdMS_TO_TICKS(60));
+        }
+    }
+    if (!sdGuard || m_taskShouldExit) {
+        if (!m_taskShouldExit) {
+            LOGW("FighterEngine", "Could not acquire sdMutex for %s", filepath);
+            m_lastNote = "Could not acquire sdMutex for";
+        }
         return false;
     }
 
@@ -447,7 +541,8 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
         f.seek(f.position() + (fileNumFrames - anim.numFrames) * 2);
     }
     
-    anim.filepath = String(filepath);
+    strncpy(anim.filepath, filepath, sizeof(anim.filepath) - 1U);
+    anim.filepath[sizeof(anim.filepath) - 1U] = '\0';
     anim.pixelsOffset = f.position();
     anim.cachedFrameIndex = -1;
     
@@ -457,6 +552,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
     if (frameSize > maxFrameSize) {
         LOGE("FighterEngine", "Frame too big! %d bytes for %s", frameSize, filepath);
         m_lastNote = "Frame too big!";
+        anim.filepath[0] = '\0';
         free(anim.frameDelays);
         anim.frameDelays = nullptr;
         f.close();
@@ -467,6 +563,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
     if (fileSize < anim.pixelsOffset + anim.totalPixelsSize) {
         LOGW("FighterEngine", "Corrupt/truncated animation %s: size %u < expected %u", filepath, (uint32_t)fileSize, (uint32_t)(anim.pixelsOffset + anim.totalPixelsSize));
         m_lastNote = "Corrupt/truncated animation";
+        anim.filepath[0] = '\0';
         free(anim.frameDelays);
         anim.frameDelays = nullptr;
         f.close();
@@ -480,6 +577,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
         if (freePsram <= safetyHeadroom || anim.totalPixelsSize > (freePsram - safetyHeadroom)) {
             LOGW("FighterEngine", "Animation too large (%d bytes, free PSRAM: %u) for %s", anim.totalPixelsSize, (uint32_t)freePsram, filepath);
             m_lastNote = "Animation too large";
+            anim.filepath[0] = '\0';
             free(anim.frameDelays);
             anim.frameDelays = nullptr;
             f.close();
@@ -509,6 +607,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
             if (!bounce.ptr) {
                 LOGW("FighterEngine", "Failed to allocate internal DMA bounce buffer for %s", filepath);
                 m_lastNote = "Failed to allocate bounce buffer";
+                anim.filepath[0] = '\0';
                 heap_caps_free(anim.psramBuffer);
                 anim.psramBuffer = nullptr;
                 free(anim.frameDelays);
@@ -540,6 +639,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
             if (toRead > 0) {
                 LOGW("FighterEngine", "Incomplete read for %s (%u remaining)", filepath, (uint32_t)toRead);
                 m_lastNote = "Incomplete read for";
+                anim.filepath[0] = '\0';
                 heap_caps_free(anim.psramBuffer);
                 anim.psramBuffer = nullptr;
                 free(anim.frameDelays);
@@ -550,6 +650,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
         } else {
             LOGW("FighterEngine", "PSRAM alloc failed for %d bytes (%s). Skipping fighter.", anim.totalPixelsSize, filepath);
             m_lastNote = "PSRAM alloc failed for";
+            anim.filepath[0] = '\0';
             free(anim.frameDelays);
             anim.frameDelays = nullptr;
             f.close();
@@ -573,6 +674,7 @@ void FighterEngine::freeAnim(FgtAnimation& anim) {
         heap_caps_free(anim.psramBuffer);
         anim.psramBuffer = nullptr;
     }
+    anim.filepath[0] = '\0';
     anim.loaded = false;
     anim.cachedFrameIndex = -1;
     anim.totalPixelsSize = 0;
@@ -612,15 +714,15 @@ void FighterEngine::triggerBackgroundPreload() {
     startLoaderTaskIfNeeded();
     if (!loaderTaskHandle) return; // Worker failed to start; nothing to notify.
 
-    static constexpr uint32_t PRELOAD_MIN_FREE_HEAP = 30 * 1024;
+    const uint32_t minFreeHeap = m_hasPsram ? (30U * 1024U) : 26624U;
     static uint32_t lastSkipLogMs = 0;
     const uint32_t freeHeap = ESP.getFreeHeap();
-    if (freeHeap < PRELOAD_MIN_FREE_HEAP) {
+    if (freeHeap < minFreeHeap) {
         const uint32_t now = millis();
-        if (now - lastSkipLogMs > 30000) {
+        if (now - lastSkipLogMs > 30000U) {
             lastSkipLogMs = now;
             LOGW("FighterEngine", "Skipping background preload: free heap %u < %u bytes required.",
-                 (unsigned)freeHeap, (unsigned)PRELOAD_MIN_FREE_HEAP);
+                 (unsigned)freeHeap, (unsigned)minFreeHeap);
             m_lastNote = "Skipping background preload: free heap";
         }
         return;
@@ -642,15 +744,40 @@ const FgtAnimation* FighterEngine::activeAnimForPlayer(const FighterPlayer& p) {
     return nullptr;
 }
 
+uint16_t FighterEngine::maxPlayerTilePixels(const FighterPlayer& p, int screenW, int screenH, int scale) {
+    if (screenW <= 0 || screenH <= 0 || scale < 1) return 0U;
+    const FgtAnimation* const anims[8] = {
+        &p.animStand, &p.animWalk, &p.animAttack, &p.animHit,
+        &p.animWin, &p.animSpecial, &p.animSuper, &p.animFall
+    };
+    int maxW = 0;
+    int maxH = 0;
+    for (int i = 0; i < 8; ++i) {
+        const FgtAnimation* a = anims[i];
+        if (!a || !a->loaded || a->width == 0U || a->height == 0U) continue;
+        int w = static_cast<int>(a->width) * scale;
+        int h = static_cast<int>(a->height) * scale;
+        if (w > screenW) w = screenW;
+        if (h > screenH) h = screenH;
+        if (w > maxW) maxW = w;
+        if (h > maxH) maxH = h;
+    }
+    uint32_t cap = static_cast<uint32_t>(maxW) * static_cast<uint32_t>(maxH);
+    const uint32_t screenCap = static_cast<uint32_t>(screenW) * static_cast<uint32_t>(screenH);
+    if (cap == 0U || cap > screenCap) cap = screenCap;
+    if (cap > 65535U) cap = 65535U;
+    return static_cast<uint16_t>(cap);
+}
+
 void FighterEngine::fillStreamPlayerCmd(StreamPlayerCmd& dst, const FighterPlayer& p) {
     memset(&dst, 0, sizeof(dst));
     const FgtAnimation* anim = activeAnimForPlayer(p);
     if (!anim || !anim->loaded || anim->width == 0 || anim->height == 0 ||
-        p.currentFrame < 0 || p.currentFrame >= (int)anim->numFrames || anim->filepath.isEmpty()) {
+        p.currentFrame < 0 || p.currentFrame >= (int)anim->numFrames || anim->filepath[0] == '\0') {
         return;
     }
-    strncpy(dst.filepath, anim->filepath.c_str(), sizeof(dst.filepath) - 1);
-    dst.filepath[sizeof(dst.filepath) - 1] = '\0';
+    strncpy(dst.filepath, anim->filepath, sizeof(dst.filepath) - 1U);
+    dst.filepath[sizeof(dst.filepath) - 1U] = '\0';
     dst.pixelsOffset = anim->pixelsOffset;
     dst.width = anim->width;
     dst.height = anim->height;
@@ -673,6 +800,23 @@ void FighterEngine::endFightEpochOnCore1() {
             xTaskNotifyGive(loaderTaskHandle);
         }
     }
+}
+
+void FighterEngine::abortActiveFightFromCore0(const char* note) {
+    if (note) {
+        m_lastNote = note;
+    }
+    m_publishedStreamState.store(0U, std::memory_order_release);
+    uint32_t ep = m_fightEpoch.load(std::memory_order_acquire);
+    if ((ep & 1U) != 0U) {
+        m_fightEpoch.store(ep + 1U, std::memory_order_release);
+    }
+    uint32_t nextTry = millis() + 15000U;
+    if (nextTry == 0U) nextTry = 1U;
+    retryDelayEnd = nextTry;
+    s_nextFightCooldownEndMs.store(nextTry, std::memory_order_release);
+    releaseStreamResourcesOnCore0();
+    m_readyForEphemeralRetire.store(true, std::memory_order_release);
 }
 
 void FighterEngine::publishStreamComposeCmd(bool force) {
@@ -706,11 +850,16 @@ void FighterEngine::publishStreamComposeCmd(bool force) {
     }
     if (scale < 1) scale = 1;
 
+    const uint16_t p1Cap = maxPlayerTilePixels(p1, screenW, screenH, scale);
+    const uint16_t p2Cap = maxPlayerTilePixels(p2, screenW, screenH, scale);
+
     StreamComposeCmd nextCmd;
     memset(&nextCmd, 0, sizeof(nextCmd));
     nextCmd.fightEpoch = ep;
     nextCmd.screenW = (uint16_t)screenW;
     nextCmd.screenH = (uint16_t)screenH;
+    nextCmd.slot0CapPixels = p1First ? p1Cap : p2Cap;
+    nextCmd.slot1CapPixels = p1First ? p2Cap : p1Cap;
     nextCmd.scale = (uint8_t)scale;
     nextCmd.p1First = p1First;
     fillStreamPlayerCmd(nextCmd.p1, p1);
@@ -738,17 +887,12 @@ void FighterEngine::publishStreamComposeCmd(bool force) {
 }
 
 bool FighterEngine::streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cachedFile, char* cachedPath,
-                                        uint16_t* plane, int screenW, int screenH, int scale) {
-    if (!cmd.valid || cmd.width == 0 || cmd.height == 0 || cmd.width > 256 || scale < 1) return false;
-
-    const int spriteScreenW = (int)cmd.width * scale;
-    if (cmd.x + spriteScreenW <= 0 || cmd.x >= screenW || cmd.y >= screenH) return true;
-
-    const int topClipNum = -(int)cmd.y - (scale - 1);
-    const int visY0 = (topClipNum > 0) ? ((int)(-cmd.y) / scale) : 0;
-    const int maxVisRows = (screenH - (int)cmd.y + scale - 1) / scale;
-    const int visY1 = ((int)cmd.height < maxVisRows) ? (int)cmd.height : maxVisRows;
-    if (visY0 >= visY1) return true;
+                                        uint16_t* dstBuf, int dstStride, int dstOriginX, int dstOriginY,
+                                        int dstW, int dstH, int visY0, int visY1, int scale) {
+    if (!cmd.valid || !dstBuf || dstW <= 0 || dstH <= 0 || visY0 >= visY1 ||
+        cmd.width == 0 || cmd.height == 0 || cmd.width > 256 || scale < 1) {
+        return false;
+    }
 
     if (!cachedFile || strcmp(cachedPath, cmd.filepath) != 0) {
         if (cachedFile) cachedFile.close();
@@ -770,44 +914,49 @@ bool FighterEngine::streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cach
         return false;
     }
 
-    uint8_t batchBuf[1024];
-    const int rowsPerBatch = max(1, (int)(sizeof(batchBuf) / rowBytes));
-    int y = visY0;
-    while (y < visY1) {
-        const int batchRows = min(rowsPerBatch, visY1 - y);
-        const size_t toRead = (size_t)batchRows * (size_t)rowBytes;
-        if (cachedFile.read(batchBuf, toRead) != (int)toRead) {
-            cachedFile.close();
-            cachedPath[0] = '\0';
-            return false;
-        }
-
-        for (int r = 0; r < batchRows; ++r, ++y) {
-            const uint8_t* ptr = batchBuf + (size_t)r * (size_t)rowBytes;
-            const int drawY = (int)cmd.y + (y * scale);
-            for (int x = 0; x < (int)cmd.width; ++x) {
-                uint16_t color = (uint16_t)ptr[0] | ((uint16_t)ptr[1] << 8);
-                ptr += 2;
-                if (color == cmd.transparentColor) continue;
-                if (cmd.invert) color = ~color;
-                if (color == kStreamTransparent) color = 0x0000U;
-
-                const int drawX = (cmd.direction == -1)
-                    ? ((int)cmd.x + (((int)cmd.width - 1 - x) * scale))
-                    : ((int)cmd.x + (x * scale));
-                for (int dy = 0; dy < scale; ++dy) {
-                    const int py = drawY + dy;
-                    if (py < 0 || py >= screenH) continue;
-                    uint16_t* dstRow = plane + (size_t)py * (size_t)screenW;
-                    for (int dx = 0; dx < scale; ++dx) {
-                        const int px = drawX + dx;
-                        if (px >= 0 && px < screenW) {
-                            dstRow[px] = color;
+    uint8_t batchBuf[256];
+    const bool multiRowBatch = (rowBytes <= sizeof(batchBuf));
+    const int rowsPerBatch = multiRowBatch ? max(1, (int)(sizeof(batchBuf) / rowBytes)) : 1;
+    for (int y = visY0; y < visY1; ) {
+        const int batchRows = multiRowBatch ? min(rowsPerBatch, visY1 - y) : 1;
+        uint32_t remBytes = (uint32_t)batchRows * rowBytes;
+        int colBase = 0;
+        while (remBytes > 0U) {
+            const size_t chunk = (remBytes > sizeof(batchBuf)) ? sizeof(batchBuf) : (size_t)remBytes;
+            if (cachedFile.read(batchBuf, chunk) != (int)chunk) {
+                cachedFile.close();
+                cachedPath[0] = '\0';
+                return false;
+            }
+            for (int r = 0; r < batchRows; ++r) {
+                const uint8_t* ptr = batchBuf + (multiRowBatch ? ((size_t)r * (size_t)rowBytes) : 0U);
+                const int cols = multiRowBatch ? (int)cmd.width : (int)(chunk / 2U);
+                const int drawY = (int)cmd.y + ((y + r) * scale);
+                for (int cIdx = 0; cIdx < cols; ++cIdx) {
+                    const int x = colBase + cIdx;
+                    uint16_t color = (uint16_t)ptr[0] | ((uint16_t)ptr[1] << 8);
+                    ptr += 2;
+                    if (color == cmd.transparentColor) continue;
+                    if (cmd.invert) color = ~color;
+                    if (color == kStreamTransparent) color = 0x0000U;
+                    const int drawX = (cmd.direction == -1)
+                        ? ((int)cmd.x + (((int)cmd.width - 1 - x) * scale))
+                        : ((int)cmd.x + (x * scale));
+                    for (int dy = 0; dy < scale; ++dy) {
+                        const int ly = (drawY + dy) - dstOriginY;
+                        if (ly < 0 || ly >= dstH) continue;
+                        uint16_t* dstRow = dstBuf + (size_t)ly * (size_t)dstStride;
+                        for (int dx = 0; dx < scale; ++dx) {
+                            const int lx = (drawX + dx) - dstOriginX;
+                            if (lx >= 0 && lx < dstW) dstRow[lx] = color;
                         }
                     }
                 }
             }
+            colBase += (int)(chunk / 2U);
+            remBytes -= (uint32_t)chunk;
         }
+        y += batchRows;
     }
     return true;
 }
@@ -832,13 +981,19 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
     if (cmd.screenW == 0 || cmd.screenH == 0 || (!cmd.p1.valid && !cmd.p2.valid)) return;
     if (WebUiSyncEngine::isRequested()) return;
 
-    const size_t pixels = (size_t)cmd.screenW * (size_t)cmd.screenH;
-    const size_t planeBytes = pixels * sizeof(uint16_t);
+    const uint32_t screenPixels = (uint32_t)cmd.screenW * (uint32_t)cmd.screenH;
+    const uint32_t dualTilePixels = (uint32_t)cmd.slot0CapPixels + (uint32_t)cmd.slot1CapPixels;
+    const bool useDualTiles = (cmd.slot0CapPixels > 0U && cmd.slot1CapPixels > 0U && dualTilePixels < screenPixels);
+    const uint32_t needPixels = useDualTiles ? dualTilePixels : screenPixels;
+    const size_t planeBytes = (size_t)needPixels * sizeof(uint16_t);
+
     if (!m_streamPlanes[0] || !m_streamPlanes[1]) {
         const size_t freeHeap = ESP.getFreeHeap();
         const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-        if (freeHeap < (planeBytes * 2U + 32768U) || freeDma < 16384U) {
-            m_lastNote = "Skip stream planes: low internal heap";
+        if (freeHeap < (planeBytes * 2U + 16384U) || freeDma < 10240U) {
+            LOGW("FighterEngine", "Abort fight: low heap (%u B free, need %u B + 16KB reserve)",
+                 (unsigned)freeHeap, (unsigned)(planeBytes * 2U));
+            abortActiveFightFromCore0("Abort fight: low internal heap for stream tiles");
             return;
         }
         if (!m_streamPlanes[0]) m_streamPlanes[0] = static_cast<uint16_t*>(malloc(planeBytes));
@@ -846,12 +1001,14 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
         if (!m_streamPlanes[0] || !m_streamPlanes[1]) {
             if (m_streamPlanes[0]) { free(m_streamPlanes[0]); m_streamPlanes[0] = nullptr; }
             if (m_streamPlanes[1]) { free(m_streamPlanes[1]); m_streamPlanes[1] = nullptr; }
-            m_lastNote = "Stream plane malloc failed";
+            LOGW("FighterEngine", "Abort fight: stream tile malloc(%u B) failed", (unsigned)planeBytes);
+            abortActiveFightFromCore0("Abort fight: stream tile malloc failed");
             return;
         }
+        m_streamPlaneCapPixels = needPixels;
         m_streamPlaneW = cmd.screenW;
         m_streamPlaneH = cmd.screenH;
-    } else if (m_streamPlaneW != cmd.screenW || m_streamPlaneH != cmd.screenH) {
+    } else if (m_streamPlaneW != cmd.screenW || m_streamPlaneH != cmd.screenH || needPixels > m_streamPlaneCapPixels) {
         return;
     }
 
@@ -860,20 +1017,67 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
                              ? ((curPub & 1U) ^ 1U)
                              : 0U;
     uint16_t* dstPlane = m_streamPlanes[backIdx];
-    for (size_t i = 0; i < pixels; ++i) {
-        dstPlane[i] = kStreamTransparent;
-    }
 
     SdLockGuard sdGuard(pdMS_TO_TICKS(60));
     if (!sdGuard) return;
 
+    if (!useDualTiles) {
+        for (size_t i = 0; i < (size_t)screenPixels; ++i) dstPlane[i] = kStreamTransparent;
+    }
+
     const int scale = cmd.scale > 0 ? (int)cmd.scale : 1;
-    if (cmd.p1First) {
-        streamPlayerToPlane(cmd.p1, m_streamFileP1, m_streamOpenPathP1, dstPlane, cmd.screenW, cmd.screenH, scale);
-        streamPlayerToPlane(cmd.p2, m_streamFileP2, m_streamOpenPathP2, dstPlane, cmd.screenW, cmd.screenH, scale);
-    } else {
-        streamPlayerToPlane(cmd.p2, m_streamFileP2, m_streamOpenPathP2, dstPlane, cmd.screenW, cmd.screenH, scale);
-        streamPlayerToPlane(cmd.p1, m_streamFileP1, m_streamOpenPathP1, dstPlane, cmd.screenW, cmd.screenH, scale);
+    const StreamPlayerCmd* const cmds[2] = {
+        cmd.p1First ? &cmd.p1 : &cmd.p2,
+        cmd.p1First ? &cmd.p2 : &cmd.p1
+    };
+    FsFile* const files[2] = {
+        cmd.p1First ? &m_streamFileP1 : &m_streamFileP2,
+        cmd.p1First ? &m_streamFileP2 : &m_streamFileP1
+    };
+    char* const paths[2] = {
+        cmd.p1First ? m_streamOpenPathP1 : m_streamOpenPathP2,
+        cmd.p1First ? m_streamOpenPathP2 : m_streamOpenPathP1
+    };
+    const uint16_t caps[2] = { cmd.slot0CapPixels, cmd.slot1CapPixels };
+    const uint16_t offsets[2] = { 0U, cmd.slot0CapPixels };
+
+    for (int slot = 0; slot < 2; ++slot) {
+        StreamSpriteBox box;
+        int visY0 = 0, visY1 = 0;
+        const size_t capPx = useDualTiles ? (size_t)caps[slot] : (size_t)screenPixels;
+        const uint16_t offPx = useDualTiles ? offsets[slot] : 0U;
+        if (cmds[slot]->valid) {
+            FighterStreamUtils::computeClippedSpriteBox(
+                cmds[slot]->x, cmds[slot]->y, cmds[slot]->width, cmds[slot]->height,
+                cmd.screenW, cmd.screenH, scale, capPx, offPx, box, visY0, visY1
+            );
+        } else {
+            memset(&box, 0, sizeof(box));
+            box.pixelOffset = offPx;
+        }
+
+        if (useDualTiles) {
+            uint16_t* tileDst = dstPlane + offPx;
+            const size_t px = (size_t)box.w * (size_t)box.h;
+            for (size_t i = 0; i < px; ++i) tileDst[i] = kStreamTransparent;
+            if (px > 0U) {
+                streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], tileDst,
+                                    box.w, box.dstX, box.dstY, box.w, box.h, visY0, visY1, scale);
+            }
+            m_streamBoxes[backIdx][slot] = box;
+        } else if (box.w > 0U && box.h > 0U) {
+            streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], dstPlane,
+                                cmd.screenW, 0, 0, cmd.screenW, cmd.screenH, visY0, visY1, scale);
+        }
+    }
+
+    if (!useDualTiles) {
+        m_streamBoxes[backIdx][0].dstX = 0;
+        m_streamBoxes[backIdx][0].dstY = 0;
+        m_streamBoxes[backIdx][0].w = cmd.screenW;
+        m_streamBoxes[backIdx][0].h = cmd.screenH;
+        m_streamBoxes[backIdx][0].pixelOffset = 0U;
+        memset(&m_streamBoxes[backIdx][1], 0, sizeof(StreamSpriteBox));
     }
     sdGuard.unlock();
 
@@ -885,9 +1089,9 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
 }
 
 void FighterEngine::releaseStreamResourcesOnCore0() {
-    m_publishedStreamState.store(0U, std::memory_order_release);
+    const uint32_t prevPub = m_publishedStreamState.exchange(0U, std::memory_order_acq_rel);
     if (m_streamFileP1 || m_streamFileP2) {
-        SdLockGuard sdGuard(pdMS_TO_TICKS(250));
+        SdLockGuard sdGuard(pdMS_TO_TICKS(150));
         if (sdGuard) {
             if (m_streamFileP1) m_streamFileP1.close();
             if (m_streamFileP2) m_streamFileP2.close();
@@ -896,6 +1100,9 @@ void FighterEngine::releaseStreamResourcesOnCore0() {
         }
     }
     if ((m_fightEpoch.load(std::memory_order_acquire) & 1U) == 0U || m_taskShouldExit) {
+        if ((prevPub & 2U) != 0U && (m_streamPlanes[0] || m_streamPlanes[1])) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
         if (m_streamPlanes[0]) {
             free(m_streamPlanes[0]);
             m_streamPlanes[0] = nullptr;
@@ -904,8 +1111,10 @@ void FighterEngine::releaseStreamResourcesOnCore0() {
             free(m_streamPlanes[1]);
             m_streamPlanes[1] = nullptr;
         }
+        m_streamPlaneCapPixels = 0;
         m_streamPlaneW = 0;
         m_streamPlaneH = 0;
+        memset(m_streamBoxes, 0, sizeof(m_streamBoxes));
     }
 }
 
@@ -953,11 +1162,15 @@ void FighterEngine::loaderTaskFunc(void* param) {
             if (NetworkBudget::isOtaUpdateActive()) {
                 self->releaseStreamResourcesOnCore0();
                 self->m_readyForEphemeralRetire.store(true, std::memory_order_release);
+                vTaskDelay(1);
                 continue;
             }
             const uint32_t ep = self->m_fightEpoch.load(std::memory_order_acquire);
             if ((ep & 1U) != 0U) {
                 self->composeStreamFrameOnCore0(lastComposedSeq, lastComposedEpoch);
+                // Always yield >= 1 tick after SD composition so `IDLE0` feeds the Core 0 Task Watchdog (5s)
+                // even when Core 1 walks/steps fighters every 20ms and SPI SD reads take >= 20ms.
+                vTaskDelay(1);
                 continue;
             }
             if (self->m_streamPlanes[0] || self->m_streamPlanes[1] || self->m_streamFileP1 || self->m_streamFileP2) {
@@ -990,36 +1203,32 @@ void FighterEngine::runBackgroundPreload() {
     freeFighter(nextP1);
     freeFighter(nextP2);
 
-    static constexpr uint32_t PRELOAD_MIN_FREE_HEAP = 30 * 1024;
-    static constexpr uint32_t PRELOAD_MIN_FREE_DMA = 16 * 1024;
-    static constexpr uint32_t PRELOAD_MIN_FREE_PSRAM = 1024 * 1024; // 1 MB safety reserve
+    const uint32_t minFreeHeap = m_hasPsram ? (30U * 1024U) : 26624U;
+    const uint32_t minFreeDma = m_hasPsram ? (16U * 1024U) : 12288U;
+    static constexpr uint32_t PRELOAD_MIN_FREE_PSRAM = 1024U * 1024U; // 1 MB safety reserve
 
-    if (ESP.getFreeHeap() < PRELOAD_MIN_FREE_HEAP ||
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < PRELOAD_MIN_FREE_DMA ||
+    if (ESP.getFreeHeap() < minFreeHeap ||
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < minFreeDma ||
         (m_hasPsram && ESP.getFreePsram() < PRELOAD_MIN_FREE_PSRAM) ||
-        numAvailableFighters < 2 || !m_roster) {
+        numAvailableFighters < 2 || (m_hasPsram && !m_roster)) {
         LOGW("FighterEngine", "Aborting background preload: insufficient memory or empty roster (heap: %u, dma: %u, psram: %u)",
              (unsigned)ESP.getFreeHeap(),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
              (unsigned)(m_hasPsram ? ESP.getFreePsram() : 0));
         m_lastNote = "Aborting background preload: insufficient memory or empty roster (heap";
         isPreloading = false;
-        retryDelayEnd = millis() + 10000;
+        retryDelayEnd = millis() + 10000U;
         return;
     }
 
-    auto renderedHeight = [](int ground_y, int head_y, int declaredHeight) -> int {
-        int h = ground_y - head_y;
-        if (h > 0) return h;
-        return declaredHeight > 0 ? declaredHeight : 32;
-    };
-
     String dir = getFightersDir();
+    char indexPath[64];
+    snprintf(indexPath, sizeof(indexPath), "%s/index.txt", dir.c_str());
 
-    auto loadAnimThreadSafe = [&](FgtAnimation& anim, const String& path) -> bool {
+    auto loadAnimBySuffix = [&](FgtAnimation& anim, const char* charName, const char* fileSuffix) -> bool {
         if (m_taskShouldExit) return false;
-        if (ESP.getFreeHeap() < PRELOAD_MIN_FREE_HEAP ||
-            heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < PRELOAD_MIN_FREE_DMA ||
+        if (ESP.getFreeHeap() < minFreeHeap ||
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < minFreeDma ||
             (m_hasPsram && ESP.getFreePsram() < PRELOAD_MIN_FREE_PSRAM)) {
             LOGW("FighterEngine", "Preload cut short: memory below floor (heap: %u, dma: %u, psram: %u)",
                  (unsigned)ESP.getFreeHeap(),
@@ -1028,9 +1237,11 @@ void FighterEngine::runBackgroundPreload() {
             m_lastNote = "Preload cut short: memory below floor (heap";
             return false;
         }
-        bool res = loadFighterAnim(anim, path.c_str());
+        char animPath[96];
+        snprintf(animPath, sizeof(animPath), "%s/%s/%s", dir.c_str(), charName, fileSuffix);
+        bool res = loadFighterAnim(anim, animPath);
         if (!m_taskShouldExit) {
-            vTaskDelay(pdMS_TO_TICKS(10)); // Yield SD bus and CPU to Core 1 rendering
+            vTaskDelay(pdMS_TO_TICKS(10)); // Yield SD bus and CPU to IDLE0 / Core 1 rendering
         }
         return res;
     };
@@ -1042,127 +1253,111 @@ void FighterEngine::runBackgroundPreload() {
         freeFighter(nextP1);
         freeFighter(nextP2);
 
-        int p1Idx = esp_random() % numAvailableFighters;
-        const FighterMeta& p1Meta = m_roster[p1Idx];
+        FighterMeta p1Meta;
+        FighterMeta p2Meta;
+        memset(&p1Meta, 0, sizeof(p1Meta));
+        memset(&p2Meta, 0, sizeof(p2Meta));
+        float bestRatio = 1.0f;
 
-        int h1 = renderedHeight(p1Meta.ground_y, p1Meta.head_y, p1Meta.height);
-        float bestRatio = 0.0f;
-        int bestIdx = -1;
+        if (!m_hasPsram) {
+            if (!pickPairFromIndexOnSd(indexPath, p1Meta, p2Meta)) {
+                continue;
+            }
+            const int rh1 = FighterStreamUtils::fighterRenderedHeight(p1Meta);
+            const int rh2 = FighterStreamUtils::fighterRenderedHeight(p2Meta);
+            const int minH = (rh1 < rh2) ? rh1 : rh2;
+            const int maxH = (rh1 > rh2) ? rh1 : rh2;
+            bestRatio = (maxH > 0) ? ((float)minH / (float)maxH) : 1.0f;
+        } else {
+#if AM_CAP_PSRAM_FEATURES
+            int p1Idx = esp_random() % numAvailableFighters;
+            p1Meta = m_roster[p1Idx];
 
-        // Check 40 candidate opponents entirely in PSRAM (0 SD access, <5 microseconds!)
-        for (int i = 0; i < 40; i++) {
-            int candIdx = esp_random() % numAvailableFighters;
-            if (candIdx == p1Idx) continue;
-            const FighterMeta& candMeta = m_roster[candIdx];
-            if (strcmp(candMeta.name, p1Meta.name) == 0) continue;
+            int h1 = FighterStreamUtils::fighterRenderedHeight(p1Meta);
+            bestRatio = 0.0f;
+            int bestIdx = -1;
 
-            int h2 = renderedHeight(candMeta.ground_y, candMeta.head_y, candMeta.height);
-            if (h1 > 0 && h2 > 0) {
-                float ratio = (h2 <= h1) ? ((float)h2 / (float)h1)
-                                         : ((float)h1 / (float)h2);
-                if (ratio > bestRatio) {
-                    bestRatio = ratio;
-                    bestIdx = candIdx;
-                }
-                if (ratio >= 0.80f) {
-                    break;
+            // Check 40 candidate opponents entirely in PSRAM (0 SD access, <5 microseconds!)
+            for (int i = 0; i < 40; i++) {
+                int candIdx = esp_random() % numAvailableFighters;
+                if (candIdx == p1Idx) continue;
+                const FighterMeta& candMeta = m_roster[candIdx];
+                if (strcmp(candMeta.name, p1Meta.name) == 0) continue;
+
+                int h2 = FighterStreamUtils::fighterRenderedHeight(candMeta);
+                if (h1 > 0 && h2 > 0) {
+                    float ratio = (h2 <= h1) ? ((float)h2 / (float)h1)
+                                             : ((float)h1 / (float)h2);
+                    if (ratio > bestRatio) {
+                        bestRatio = ratio;
+                        bestIdx = candIdx;
+                    }
+                    if (ratio >= 0.80f) {
+                        break;
+                    }
                 }
             }
+
+            if (bestIdx < 0) {
+                LOGW("FighterEngine", "Preload attempt [%d/4]: no suitable opponent found for %s", attempt + 1, p1Meta.name);
+                m_lastNote = "Preload attempt [";
+                continue;
+            }
+            p2Meta = m_roster[bestIdx];
+#endif
         }
 
-        if (bestIdx < 0) {
-            LOGW("FighterEngine", "Preload attempt [%d/4]: no suitable opponent found for %s", attempt + 1, p1Meta.name);
-            m_lastNote = "Preload attempt [";
-            continue;
-        }
+        auto loadPlayerAnims = [&](FighterPlayer& dst, const FighterMeta& meta) -> bool {
+            dst.name = meta.name;
+            dst.height = meta.height;
+            dst.ground_y = meta.ground_y;
+            dst.head_y = meta.head_y;
+            dst.origin_x = meta.origin_x;
+            dst.width_px = meta.width_px;
 
-        const FighterMeta& p2Meta = m_roster[bestIdx];
+            if (!loadAnimBySuffix(dst.animWalk, meta.name, "walk.fgt")) {
+                LOGW("FighterEngine", "Preload cut short: failed walk for %s (attempt %d/4)", meta.name, attempt + 1);
+                m_lastNote = "Preload cut short: failed walk for";
+                return false;
+            }
+            loadAnimBySuffix(dst.animStand, meta.name, "stand.fgt");
+            if (!loadAnimBySuffix(dst.animAttack, meta.name, "attack.fgt")) {
+                LOGW("FighterEngine", "Preload cut short: failed attack for %s (attempt %d/4)", meta.name, attempt + 1);
+                m_lastNote = "Preload cut short: failed attack for";
+                return false;
+            }
+            if (!loadAnimBySuffix(dst.animHit, meta.name, "hit.fgt")) {
+                LOGW("FighterEngine", "Preload cut short: failed hit for %s (attempt %d/4)", meta.name, attempt + 1);
+                m_lastNote = "Preload cut short: failed hit for";
+                return false;
+            }
+            if (!loadAnimBySuffix(dst.animWin, meta.name, "win.fgt")) {
+                LOGW("FighterEngine", "Preload cut short: failed win for %s (attempt %d/4)", meta.name, attempt + 1);
+                m_lastNote = "Preload cut short: failed win for";
+                return false;
+            }
+            int order[3] = {1, 2, 3};
+            for (int i = 0; i < 3; i++) { int r = esp_random() % 3; int tmp = order[i]; order[i] = order[r]; order[r] = tmp; }
+            char slotFile[16];
+            for (int i = 0; i < 3; i++) {
+                snprintf(slotFile, sizeof(slotFile), "special%d.fgt", order[i]);
+                if (loadAnimBySuffix(dst.animSpecial, meta.name, slotFile)) break;
+            }
+            for (int i = 0; i < 3; i++) {
+                snprintf(slotFile, sizeof(slotFile), "super%d.fgt", order[i]);
+                if (loadAnimBySuffix(dst.animSuper, meta.name, slotFile)) break;
+            }
+            loadAnimBySuffix(dst.animFall, meta.name, "fall.fgt");
+            return true;
+        };
 
-        nextP1.name = p1Meta.name;
-        nextP1.height = p1Meta.height;
-        nextP1.ground_y = p1Meta.ground_y;
-        nextP1.head_y = p1Meta.head_y;
-        nextP1.origin_x = p1Meta.origin_x;
-        nextP1.width_px = p1Meta.width_px;
-
-        nextP2.name = p2Meta.name;
-        nextP2.height = p2Meta.height;
-        nextP2.ground_y = p2Meta.ground_y;
-        nextP2.head_y = p2Meta.head_y;
-        nextP2.origin_x = p2Meta.origin_x;
-        nextP2.width_px = p2Meta.width_px;
-
-        int h2 = renderedHeight(p2Meta.ground_y, p2Meta.head_y, p2Meta.height);
+        int h1 = FighterStreamUtils::fighterRenderedHeight(p1Meta);
+        int h2 = FighterStreamUtils::fighterRenderedHeight(p2Meta);
         LOGI("FighterEngine", "Preload candidate [%d/4]: P1 [%s] (H:%d) vs P2 [%s] (H:%d, ratio: %.2f)",
-             attempt + 1, nextP1.name.c_str(), h1, nextP2.name.c_str(), h2, bestRatio);
+             attempt + 1, p1Meta.name, h1, p2Meta.name, h2, bestRatio);
 
-        // P1 Required Animations: walk, attack, hit, win
-        if (!loadAnimThreadSafe(nextP1.animWalk, dir + "/" + nextP1.name + "/walk.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed walk for %s (attempt %d/4)", nextP1.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed walk for";
-            continue;
-        }
-        loadAnimThreadSafe(nextP1.animStand, dir + "/" + nextP1.name + "/stand.fgt");
-
-        if (!loadAnimThreadSafe(nextP1.animAttack, dir + "/" + nextP1.name + "/attack.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed attack for %s (attempt %d/4)", nextP1.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed attack for";
-            continue;
-        }
-        if (!loadAnimThreadSafe(nextP1.animHit, dir + "/" + nextP1.name + "/hit.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed hit for %s (attempt %d/4)", nextP1.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed hit for";
-            continue;
-        }
-        if (!loadAnimThreadSafe(nextP1.animWin, dir + "/" + nextP1.name + "/win.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed win for %s (attempt %d/4)", nextP1.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed win for";
-            continue;
-        }
-
-        int t1[3] = {1, 2, 3};
-        for(int i=0; i<3; i++) { int r = esp_random() % 3; int temp=t1[i]; t1[i]=t1[r]; t1[r]=temp; }
-        for(int i=0; i<3; i++) {
-            if (loadAnimThreadSafe(nextP1.animSpecial, dir + "/" + nextP1.name + "/special" + String(t1[i]) + ".fgt")) break;
-        }
-        for(int i=0; i<3; i++) {
-            if (loadAnimThreadSafe(nextP1.animSuper, dir + "/" + nextP1.name + "/super" + String(t1[i]) + ".fgt")) break;
-        }
-        loadAnimThreadSafe(nextP1.animFall, dir + "/" + nextP1.name + "/fall.fgt");
-
-        // P2 Required Animations: walk, attack, hit, win
-        if (!loadAnimThreadSafe(nextP2.animWalk, dir + "/" + nextP2.name + "/walk.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed walk for %s (attempt %d/4)", nextP2.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed walk for";
-            continue;
-        }
-        loadAnimThreadSafe(nextP2.animStand, dir + "/" + nextP2.name + "/stand.fgt");
-
-        if (!loadAnimThreadSafe(nextP2.animAttack, dir + "/" + nextP2.name + "/attack.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed attack for %s (attempt %d/4)", nextP2.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed attack for";
-            continue;
-        }
-        if (!loadAnimThreadSafe(nextP2.animHit, dir + "/" + nextP2.name + "/hit.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed hit for %s (attempt %d/4)", nextP2.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed hit for";
-            continue;
-        }
-        if (!loadAnimThreadSafe(nextP2.animWin, dir + "/" + nextP2.name + "/win.fgt")) {
-            LOGW("FighterEngine", "Preload cut short: failed win for %s (attempt %d/4)", nextP2.name.c_str(), attempt + 1);
-            m_lastNote = "Preload cut short: failed win for";
-            continue;
-        }
-
-        int t2[3] = {1, 2, 3};
-        for(int i=0; i<3; i++) { int r = esp_random() % 3; int temp=t2[i]; t2[i]=t2[r]; t2[r]=temp; }
-        for(int i=0; i<3; i++) {
-            if (loadAnimThreadSafe(nextP2.animSpecial, dir + "/" + nextP2.name + "/special" + String(t2[i]) + ".fgt")) break;
-        }
-        for(int i=0; i<3; i++) {
-            if (loadAnimThreadSafe(nextP2.animSuper, dir + "/" + nextP2.name + "/super" + String(t2[i]) + ".fgt")) break;
-        }
-        loadAnimThreadSafe(nextP2.animFall, dir + "/" + nextP2.name + "/fall.fgt");
+        if (!loadPlayerAnims(nextP1, p1Meta)) continue;
+        if (!loadPlayerAnims(nextP2, p2Meta)) continue;
 
         if (m_taskShouldExit) {
             freeFighter(nextP1);
@@ -1189,7 +1384,9 @@ void FighterEngine::runBackgroundPreload() {
     if (!matchFoundAndLoaded) {
         if (!m_taskShouldExit) {
             LOGW("FighterEngine", "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...");
-            m_lastNote = "Preload exhausted all 4 pairing attempts (missing animations on SD). Retrying in 10s...";
+            if (!m_lastNote) {
+                m_lastNote = "Preload exhausted all 4 pairing attempts";
+            }
             uint32_t nextTry = millis() + 10000U;
             if (nextTry == 0U) nextTry = 1U;
             retryDelayEnd = nextTry;
@@ -1234,38 +1431,44 @@ void FighterEngine::computeStandBounds(FighterPlayer& p) {
         return;
     }
 #endif
-    {
-        String path = anim.filepath;
-        if (path.length() > 0 && !m_taskShouldExit) {
-            SdLockGuard guard(pdMS_TO_TICKS(500));
-            if (guard && !m_taskShouldExit && sd.exists(path.c_str())) {
-                FsFile f = sd.open(path.c_str(), FILE_OPEN_READ);
-                if (f) {
-                    f.seek(anim.pixelsOffset);
-                    int minX = anim.width;
-                    int maxX = -1;
-                    uint8_t lineBuf[512];
-                    for (int y = 0; y < anim.height && !m_taskShouldExit; y++) {
-                        int toRead = min((int)sizeof(lineBuf), (int)(anim.width * 2));
-                        int n = f.read(lineBuf, toRead);
+    if (anim.filepath[0] != '\0' && !m_taskShouldExit) {
+        SdLockGuard guard(pdMS_TO_TICKS(100));
+        if (guard && !m_taskShouldExit) {
+            FsFile f = sd.open(anim.filepath, FILE_OPEN_READ);
+            if (f) {
+                f.seek(anim.pixelsOffset);
+                int minX = anim.width;
+                int maxX = -1;
+                uint8_t lineBuf[256];
+                for (int y = 0; y < anim.height && !m_taskShouldExit; y++) {
+                    const int rowBytes = (int)(anim.width * 2);
+                    int rem = rowBytes;
+                    int colBase = 0;
+                    while (rem > 0 && !m_taskShouldExit) {
+                        const int toRead = min((int)sizeof(lineBuf), rem);
+                        const int n = f.read(lineBuf, toRead);
+                        if (n <= 0) { rem = 0; break; }
                         for (int x = 0; x < n / 2; x++) {
-                            uint16_t color = lineBuf[x * 2] | (lineBuf[x * 2 + 1] << 8);
+                            const uint16_t color = (uint16_t)lineBuf[x * 2] | ((uint16_t)lineBuf[x * 2 + 1] << 8);
                             if (color != anim.transparentColor) {
-                                if (x < minX) minX = x;
-                                if (x > maxX) maxX = x;
+                                const int gx = colBase + x;
+                                if (gx < minX) minX = gx;
+                                if (gx > maxX) maxX = gx;
                             }
                         }
-                        if ((int)(anim.width * 2) > toRead) {
-                            f.seek(f.position() + (anim.width * 2 - toRead));
-                        }
-                    }
-                    f.close();
-                    if (maxX >= minX) {
-                        p.frontExtent = max(4, maxX - p.origin_x);
-                        p.backExtent = max(4, p.origin_x - minX);
+                        colBase += n / 2;
+                        rem -= n;
                     }
                 }
+                f.close();
+                if (maxX >= minX) {
+                    p.frontExtent = max(4, maxX - p.origin_x);
+                    p.backExtent = max(4, p.origin_x - minX);
+                }
             }
+        }
+        if (!m_taskShouldExit) {
+            vTaskDelay(1);
         }
     }
 }
@@ -1483,7 +1686,10 @@ void FighterEngine::setPlayerState(FighterPlayer& p, FighterState newState) {
 }
 
 bool FighterEngine::loop() {
-    if (m_readyForEphemeralRetire.load(std::memory_order_acquire)) return true;
+    if (m_readyForEphemeralRetire.load(std::memory_order_acquire)) {
+        active = false;
+        return true;
+    }
     const uint32_t nowEarly = millis();
     extern ConfigLoader config;
     uint32_t speed = 100;
@@ -1511,6 +1717,9 @@ bool FighterEngine::loop() {
     if (!active) {
         startFight();
         if (!active) return true;
+    } else if (!m_hasPsram && (m_fightEpoch.load(std::memory_order_acquire) & 1U) == 0U) {
+        active = false;
+        return true;
     }
     
     uint32_t now = millis();
@@ -1805,18 +2014,29 @@ void FighterEngine::draw() {
         if ((curEp & 1U) == 0U || (pub & 2U) == 0U || (pub >> 2U) != curEp) {
             return;
         }
-        const uint16_t* plane = m_streamPlanes[pub & 1U];
+        const uint32_t frontIdx = pub & 1U;
+        const uint16_t* plane = m_streamPlanes[frontIdx];
         if (!plane || m_streamPlaneW != (uint16_t)screenW || m_streamPlaneH != (uint16_t)screenH) {
             return;
         }
-        for (int y = 0; y < screenH; ++y) {
-            const int dstY = y + globalOffsetY;
-            if (dstY < 0 || dstY >= screenH) continue;
-            const uint16_t* row = plane + (size_t)y * (size_t)screenW;
-            for (int x = 0; x < screenW; ++x) {
-                const uint16_t c = row[x];
-                if (c != kStreamTransparent) {
-                    matrix->drawPixel(x, dstY, c);
+        for (int slot = 0; slot < 2; ++slot) {
+            const StreamSpriteBox& box = m_streamBoxes[frontIdx][slot];
+            if (box.w == 0U || box.h == 0U) continue;
+            const uint32_t endPx = (uint32_t)box.pixelOffset + (uint32_t)box.w * (uint32_t)box.h;
+            if (endPx > m_streamPlaneCapPixels) continue;
+            const uint16_t* tileBase = plane + box.pixelOffset;
+            for (int ly = 0; ly < (int)box.h; ++ly) {
+                const int dstY = (int)box.dstY + ly + globalOffsetY;
+                if (dstY < 0 || dstY >= screenH) continue;
+                const uint16_t* row = tileBase + (size_t)ly * (size_t)box.w;
+                for (int lx = 0; lx < (int)box.w; ++lx) {
+                    const uint16_t c = row[lx];
+                    if (c != kStreamTransparent) {
+                        const int dstX = (int)box.dstX + lx;
+                        if (dstX >= 0 && dstX < screenW) {
+                            matrix->drawPixel(dstX, dstY, c);
+                        }
+                    }
                 }
             }
         }

@@ -17,6 +17,7 @@
 #include "core/net/ShowcaseDiscovery.h"
 #include "engines/showcase/ShowcaseStreamPlayer.h"
 #include "engines/GNewsTickerUtils.h"
+#include "engines/FighterStreamUtils.h"
 #include "engines/PixelcadeArtResolver.h"
 #include "engines/WebUiSyncEngine.h"
 #include "services/IconService.h"
@@ -6071,6 +6072,142 @@ void test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cas
     TEST_ASSERT_TRUE(gifCpp.find("m_needsPipelineReeval = true") != std::string::npos);
 }
 
+void test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards(void) {
+    struct MemStream {
+        const char* data;
+        size_t len;
+        size_t pos;
+        size_t maxChunk;
+        static int read(void* raw, uint8_t* dst, size_t n) {
+            MemStream* s = static_cast<MemStream*>(raw);
+            if (!s || s->pos >= s->len) return 0;
+            size_t avail = s->len - s->pos;
+            size_t cap = (s->maxChunk > 0U && s->maxChunk < n) ? s->maxChunk : n;
+            size_t take = (avail < cap) ? avail : cap;
+            memcpy(dst, s->data + s->pos, take);
+            s->pos += take;
+            return static_cast<int>(take);
+        }
+        static bool seek(void* raw, uint32_t off) {
+            MemStream* s = static_cast<MemStream*>(raw);
+            if (!s || off > s->len) return false;
+            s->pos = off;
+            return true;
+        }
+    };
+
+    struct DetRng {
+        uint32_t state;
+        static uint32_t next(void* raw) {
+            DetRng* r = static_cast<DetRng*>(raw);
+            r->state = r->state * 1664525U + 1013904223U;
+            return r->state >> 8U;
+        }
+    };
+
+    // 1. Multi-chunk streaming reservoir sampling with comments, hidden entries, CRLF, and >= 0.80 height matching
+    const char* kIndexCsv =
+        "# Comment line\r\n"
+        ".DS_Store,32,32,16,32,0\r\n"
+        "ryu,31,31,15,42,0\r\n"
+        "ken,31,31,15,44,0\r\n"
+        "chunli,29,30,16,46,1\r\n"
+        "servbot_chibi,14,18,10,20,4\r\n"
+        "sagat_64hd,64,66,30,92,2\r\n";
+
+    MemStream stream{kIndexCsv, strlen(kIndexCsv), 0U, 19U}; // Force tiny 19-byte chunks across line boundaries
+    DetRng rng{0x12345678U};
+    FighterStreamUtils::FighterMeta p1, p2;
+    int totalValid = 0;
+    int rejectedOversize = 0;
+
+    // Classic ESP32 (`maxRenderedHeight = 48`): `sagat_64hd` (rendered H=64) is rejected, 4 valid `<= 32px` fighters remain
+    TEST_ASSERT_TRUE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream, &rng, p1, p2, totalValid, nullptr, /*maxRenderedHeight=*/48, &rejectedOversize
+    ));
+    TEST_ASSERT_EQUAL_INT(4, totalValid);
+    TEST_ASSERT_EQUAL_INT(1, rejectedOversize);
+    TEST_ASSERT_TRUE(strcmp(p1.name, p2.name) != 0);
+    TEST_ASSERT_TRUE(strcmp(p1.name, "sagat_64hd") != 0);
+    TEST_ASSERT_TRUE(strcmp(p2.name, "sagat_64hd") != 0);
+
+    // Accidental pure `fighters_64` pack on classic ESP32 -> 0 valid fighters, rejectedOversize == 2, returns false cleanly
+    const char* kOnly64Csv = "ryu64,62,64,30,88,2\nken64,62,64,30,90,2\n";
+    MemStream stream64{kOnly64Csv, strlen(kOnly64Csv), 0U, 64U};
+    TEST_ASSERT_FALSE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream64, &rng, p1, p2, totalValid, nullptr, /*maxRenderedHeight=*/48, &rejectedOversize
+    ));
+    TEST_ASSERT_EQUAL_INT(0, totalValid);
+    TEST_ASSERT_EQUAL_INT(2, rejectedOversize);
+
+    // Cooperative abort flag stops streaming immediately
+    volatile bool abortNow = true;
+    stream.pos = 0U;
+    TEST_ASSERT_FALSE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream, &rng, p1, p2, totalValid, &abortNow, 48, &rejectedOversize
+    ));
+
+    // 2. Clipped sprite tile geometry: chibi, left/right off-screen walk-in, bottom leg crop, and 2x scale
+    FighterStreamUtils::StreamSpriteBox box;
+    int visY0 = 0, visY1 = 0;
+
+    // Chibi 20x20 centered on 128x32: compact 400-pixel tile (instead of 4,096 full-screen pixels!)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/40, /*cmdY=*/11, /*srcW=*/20U, /*srcH=*/20U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/400U, /*pixelOffset=*/0U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_INT16(40, box.dstX);
+    TEST_ASSERT_EQUAL_INT16(11, box.dstY);
+    TEST_ASSERT_EQUAL_UINT16(20U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(20U, box.h);
+    TEST_ASSERT_EQUAL_INT(0, visY0);
+    TEST_ASSERT_EQUAL_INT(20, visY1);
+
+    // Left walk-in (`cmdX = -18`, `srcW = 44`) + bottom leg crop (`cmdY = 2`, `srcH = 36` on `128x32`)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/-18, /*cmdY=*/2, /*srcW=*/44U, /*srcH=*/36U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/1408U, /*pixelOffset=*/400U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_INT16(0, box.dstX);
+    TEST_ASSERT_EQUAL_INT16(2, box.dstY);
+    TEST_ASSERT_EQUAL_UINT16(26U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(30U, box.h);
+    TEST_ASSERT_EQUAL_UINT16(400U, box.pixelOffset);
+    TEST_ASSERT_EQUAL_INT(0, visY0);
+    TEST_ASSERT_EQUAL_INT(30, visY1);
+
+    // Completely off-screen spawn (`cmdX = -44`) -> zero-area tile (`w = 0, h = 0`)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/-44, /*cmdY=*/0, /*srcW=*/44U, /*srcH=*/32U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/1408U, /*pixelOffset=*/0U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_UINT16(0U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(0U, box.h);
+
+    // 3. Structural invariants preventing WDT reboots, Lifecycle0 stack overflow, and quarantine dual-instance leaks
+    const std::string lifecycleCpp = readRepoFileForNativeTest("src/core/Core0Lifecycle.cpp");
+    const std::string overlayHdr = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    const std::string fighterHdr = readRepoFileForNativeTest("src/engines/FighterEngine.h");
+    const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
+
+    TEST_ASSERT_TRUE(lifecycleCpp.find("4608") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("Core0LifecycleDispatcher::instance().getQuarantineCount() > 0U") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterHdr.find("char filepath[64];") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("abortActiveFightFromCore0(") != std::string::npos);
+
+    const size_t composeCallPos = fighterCpp.find("self->composeStreamFrameOnCore0(lastComposedSeq, lastComposedEpoch);");
+    const size_t nextContinuePos = fighterCpp.find("continue;", composeCallPos);
+    TEST_ASSERT_TRUE(composeCallPos != std::string::npos && nextContinuePos != std::string::npos);
+    const std::string postComposeSlice = fighterCpp.substr(composeCallPos, nextContinuePos - composeCallPos);
+    TEST_ASSERT_TRUE(postComposeSlice.find("vTaskDelay(1);") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6192,6 +6329,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract);
     RUN_TEST(test_offline_showcase_gif_probe_paths_and_cycle_modes);
     RUN_TEST(test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cases);
+    RUN_TEST(test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards);
 
     return UNITY_END();
 }

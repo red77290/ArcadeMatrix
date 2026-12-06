@@ -16,24 +16,31 @@ class SdLockGuard {
 public:
     explicit SdLockGuard(TickType_t timeout = pdMS_TO_TICKS(2000))
         : _locked(false), _isReentrant(false) {
-        if (!sdMutex) return;
+        (void)reacquire(timeout);
+    }
+
+    ~SdLockGuard() {
+        unlock();
+    }
+
+    bool reacquire(TickType_t timeout) {
+        if (_locked) return true;
+        if (!sdMutex) return false;
         TaskHandle_t current = xTaskGetCurrentTaskHandle();
         if (s_sdOwnerTask != nullptr && s_sdOwnerTask == current) {
             s_sdRecursionCount++;
             _locked = true;
             _isReentrant = true;
-            return;
+            return true;
         }
         if (xSemaphoreTake(sdMutex, timeout) == pdTRUE) {
             s_sdOwnerTask = current;
             s_sdRecursionCount = 1;
             _locked = true;
             _isReentrant = false;
+            return true;
         }
-    }
-
-    ~SdLockGuard() {
-        unlock();
+        return false;
     }
 
     bool isLocked() const { return _locked; }

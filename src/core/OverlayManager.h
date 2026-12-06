@@ -137,7 +137,8 @@ private:
         if (NetworkBudget::isOtaUpdateActive() ||
             WebUiSyncEngine::isRequested() ||
             WebUiSyncEngine::isReadyForServing() ||
-            Core0LifecycleDispatcher::instance().hasPending()) {
+            Core0LifecycleDispatcher::instance().hasPending() ||
+            Core0LifecycleDispatcher::instance().getQuarantineCount() > 0U) {
             return false;
         }
 
@@ -165,11 +166,8 @@ private:
             const size_t freePsram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
             fits = (freeInternal >= 28672U) && (largestInternal >= 12288U) && (freePsram >= (1024U * 1024U));
         } else {
-            const DisplayGeometry geom = _context->getGeometry();
-            const size_t w = geom.width > 0 ? static_cast<size_t>(geom.width) : 128U;
-            const size_t h = geom.height > 0 ? static_cast<size_t>(geom.height) : 32U;
-            const size_t planeBytes = w * h * sizeof(uint16_t);
-            fits = (freeInternal >= (planeBytes * 2U + 30720U)) && (largestInternal >= 12288U);
+            const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+            fits = (freeInternal >= 36864U) && (largestInternal >= 10240U) && (freeDma >= 16384U);
         }
 
         if (!fits) {
