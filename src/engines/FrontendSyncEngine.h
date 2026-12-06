@@ -494,20 +494,26 @@ private:
     struct ArtDownloadJobSlot {
         char primaryFolder[36] = "";
         char secondaryFolder[36] = "";
+        char cleanSystem[36] = "";
         char query[144] = "";
         char title[96] = "";
         char localStem[144] = "";
         uint32_t reqId = 0;
         uint32_t negHash = 0;
         bool isSystem = false;
+        bool probeOfflineShowcase = false;
+        bool skipArtLookup = false;
         bool active = false;
     };
 
     struct ArtDownloadResultSlot {
         char savedPath[192] = "";
+        char offlineShowcasePath[128] = "";
         uint32_t reqId = 0;
         uint32_t missingHash = 0;
         bool downloaded = false;
+        bool probedOfflineShowcase = false;
+        bool skipArtLookup = false;
     };
 
     std::atomic<uint32_t> m_cfgSeq{0};
@@ -529,8 +535,14 @@ private:
     uint32_t m_lastSyncCardCycleEndedMs = 0;
     SyncCardMode m_currentSyncCardPhase = SyncCardMode::None;
 
+    engines::OfflineShowcaseCycleState m_offlineShowcaseState{};
+    char m_offlineShowcaseGifPath[128] = "";
+    char m_activeCleanSystem[48] = "";
+
     void updateSyncCardCycle();
     void resetSyncCardCycle();
+    void updateOfflineShowcaseCycle();
+    void resetOfflineShowcaseCycle(bool restoreMarqueeIfPlaying = false);
     bool handleCompanionEvent(const String& jsonPayload);
 
     std::atomic<uint32_t> m_artJobSeq{0};
@@ -607,7 +619,10 @@ private:
         uint32_t reqId,
         uint32_t negHash,
         bool isSystem,
-        bool immediate
+        bool immediate,
+        const char* cleanSystem = "",
+        bool probeOfflineShowcase = false,
+        bool skipArtLookup = false
     );
 
     engines::SyncBannerDeferralState m_bannerDeferral{};
@@ -628,7 +643,10 @@ private:
         const char* localStem,
         uint32_t reqId,
         uint32_t negHash,
-        bool isSystem
+        bool isSystem,
+        const char* cleanSystem = "",
+        bool probeOfflineShowcase = false,
+        bool skipArtLookup = false
     );
     void processWorkerArtJob(
         const ArtDownloadJobSlot& job,

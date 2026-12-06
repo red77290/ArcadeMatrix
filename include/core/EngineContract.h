@@ -465,6 +465,13 @@ public:
     virtual void refineDynamicRequirements(EngineRequirements& reqs) const { (void)reqs; }
 
     /**
+     * @brief One-shot signal allowing an already-active engine (e.g. `gifs_marquee` switching
+     *        in-place between a static PNG marquee and an animated Offline Showcase GIF on
+     *        non-PSRAM boards) to trigger `maybeReconfigurePipelineFor` during `REFRESH`.
+     */
+    virtual bool consumePipelineReevalRequest() { return false; }
+
+    /**
      * @brief Declares whether this engine object should be retired and destroyed upon leaving an
      *        active rotation slot on non-PSRAM boards (`!hasPsram`) to prevent multi-kilobyte
      *        idle C++ objects from bisecting internal DRAM. Engines holding cross-rotation TLS

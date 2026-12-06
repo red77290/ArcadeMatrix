@@ -716,6 +716,7 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
 
     if (!filepath || filepath[0] == '\0') return false;
     String path = String(filepath);
+    const bool wasAnimGif = isPlaying && !isPng && !isRaw;
     instance = this;
     stop();
     ensureCanvasBuffer();
@@ -749,6 +750,9 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
             isPng = true;
             isPlaying = true;
             m_pngFreshInSurfaceCanvas = (matrix && matrix->hasCanvas() && matrix->getRotation() == 0);
+            if (!m_hasPsram && wasAnimGif) {
+                m_needsPipelineReeval = true;
+            }
             pngShowStartTime = millis();
             needsInitialFlip = true; // Request a flip in the main loop so the drawn PNG becomes visible
             return true;
@@ -839,6 +843,27 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
                 streamOpened = gif->open(path.c_str(), GIFOpenFile, GIFCloseFile, GIFReadFile, GIFSeekFile, GIFDraw);
                 m_pendingPreopenedFile = nullptr;
                 if (streamOpened) s_sharedGifDecoderOwner = this;
+            }
+        } else if (!m_hasPsram && !m_needsPipelineReeval) {
+            // On 8-bit `128x32` non-PSRAM `esp32dev`, a static PNG marquee leaves ~19.5 KB largest block
+            // (< 22.6 KB `AnimatedGIF`). Request a one-shot pipeline depth re-evaluation so `DisplayRuntime`
+            // steps DMA down cleanly before `loop()` opens `lastPlayedGif` on this same tick.
+            bool existsOnSd = (preopenedFile && *preopenedFile);
+            if (!existsOnSd) {
+                SdLockGuard guard(pdMS_TO_TICKS(1000));
+                if (guard) {
+                    existsOnSd = sd.exists(path.c_str());
+                }
+            }
+            if (existsOnSd) {
+                lastPlayedGif = path;
+                isRaw = false;
+                isPng = false;
+                isPlaying = true;
+                gifLastFrameTime = 0;
+                gifCurrentDelay = 0;
+                m_needsPipelineReeval = true;
+                return true;
             }
         }
         if (streamOpened && gif) {
@@ -1806,6 +1831,7 @@ void GifEngine::stop() {
     }
     playlistMode = false;
     hasPendingPlaylists = false;
+    m_completedLoops.store(0U, std::memory_order_release);
     freePsramBuffer();
     // The preloaded next file is deliberately kept: loadNextFileInPlaylist() calls stop() right before
     // swapping it in, and the preload task may be writing m_preloaded while it is not ready. It is freed
@@ -1857,6 +1883,16 @@ bool GifEngine::loop() {
         }
         return true; // Continuously render static PNG onto alternating DMA framebuffers
     } else {
+        if (!playlistMode && !(gif != nullptr && s_sharedGifDecoderOwner == this) && lastPlayedGif.length() > 0) {
+            const uint32_t prevLoops = m_completedLoops.load(std::memory_order_acquire);
+            String reopenPath = lastPlayedGif;
+            if (!playGif(reopenPath.c_str()) || !(gif != nullptr && s_sharedGifDecoderOwner == this)) {
+                isPlaying = false;
+                return false;
+            }
+            m_completedLoops.store(prevLoops, std::memory_order_release);
+        }
+
         if (millis() - gifLastFrameTime < gifCurrentDelay) return false;
         // Advance target time by the intended delay.
         // If we're lagging severely (e.g. CPU stall > 100ms), snap to current time to avoid fast-forwarding
@@ -1922,9 +1958,14 @@ bool GifEngine::loop() {
             if (playlistMode) {
                 loadNextFileInPlaylist();
             } else if (ownsDecoder) {
+                m_completedLoops.fetch_add(1U, std::memory_order_acq_rel);
                 gif->reset(); // Loop single file
             } else if (lastPlayedGif.length() > 0) {
-                playGif(lastPlayedGif.c_str());
+                const uint32_t prevLoops = m_completedLoops.load(std::memory_order_acquire);
+                String reopenPath = lastPlayedGif;
+                if (playGif(reopenPath.c_str())) {
+                    m_completedLoops.store(prevLoops + 1U, std::memory_order_release);
+                }
             }
         }
         return true; // Frame decoded, requires flip
