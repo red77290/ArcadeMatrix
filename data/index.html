@@ -1230,7 +1230,8 @@ select.input option {
       gap: 0.3rem;
     }
 
-    .sync-toggle-pill {
+    .sync-toggle-pill,
+    .switch {
       position: relative;
       display: inline-block;
       width: 40px;
@@ -1244,13 +1245,15 @@ select.input option {
       height: 19px;
     }
 
-    .sync-toggle-pill input {
+    .sync-toggle-pill input,
+    .switch input {
       opacity: 0;
       width: 0;
       height: 0;
     }
 
-    .sync-toggle-track {
+    .sync-toggle-track,
+    .switch .slider {
       position: absolute;
       inset: 0;
       background: rgba(100, 116, 139, 0.45);
@@ -1259,7 +1262,8 @@ select.input option {
       transition: background 0.2s ease, border-color 0.2s ease;
     }
 
-    .sync-toggle-track::before {
+    .sync-toggle-track::before,
+    .switch .slider::before {
       content: "";
       position: absolute;
       width: 16px;
@@ -1277,12 +1281,14 @@ select.input option {
       height: 13px;
     }
 
-    .sync-toggle-pill input:checked + .sync-toggle-track {
+    .sync-toggle-pill input:checked + .sync-toggle-track,
+    .switch input:checked + .slider {
       background: #10b981;
       border-color: #34d399;
     }
 
-    .sync-toggle-pill input:checked + .sync-toggle-track::before {
+    .sync-toggle-pill input:checked + .sync-toggle-track::before,
+    .switch input:checked + .slider::before {
       transform: translateX(18px);
     }
 
@@ -1290,7 +1296,8 @@ select.input option {
       transform: translateX(15px);
     }
 
-    .sync-toggle-pill input:disabled + .sync-toggle-track {
+    .sync-toggle-pill input:disabled + .sync-toggle-track,
+    .switch input:disabled + .slider {
       opacity: 0.5;
       cursor: wait;
     }
@@ -7830,7 +7837,7 @@ function renderRotationPanel(container, insertionPoint, rotationList, instancesL
   addBtn.type = 'button';
   addBtn.className = 'btn btn-primary';
   addBtn.style = "padding: 0.75rem 1.25rem; font-weight: 600; white-space: nowrap;";
-  addBtn.innerText = `➕ ${t('add_to_rotation_btn', 'Add to Loop')}`;
+  addBtn.innerText = t('add_to_rotation_btn', '➕ Add to Loop');
   const buildPayload = () => entries.map(e => {
     const active = (e.overlays && typeof e.overlays.fighter === 'boolean')
       ? e.overlays.fighter
@@ -8012,7 +8019,7 @@ function renderEngineCatalog(descriptors, instancesList, enginesMap) {
 
     const actionBtnHtml = isIncompatible
       ? `<button class="btn btn-secondary btn-add-loop" disabled style="opacity: 0.45; width: 100%; cursor: not-allowed;" title="${getCompatReasonLabel(comp, desc)}">🚫 ${t('incompatible', 'Incompatible')}</button>`
-      : `<button class="btn btn-primary btn-add-loop" style="font-weight:600; width: 100%;">➕ ${t('add_to_rotation_btn', 'Add to Loop')}</button>`;
+      : `<button class="btn btn-primary btn-add-loop" style="font-weight:600; width: 100%;">${t('add_to_rotation_btn', '➕ Add to Loop')}</button>`;
 
     card.innerHTML = `
       <div>
@@ -9295,8 +9302,8 @@ async function renderDynamicDisplay(targetActiveInstanceId = null) {
       const cardRotUnit = isShowcaseCard ? (' ' + t('unit_items', 'Media')) : (isGifCard ? (' ' + t('unit_gifs', 'GIFs')) : 's');
       const defaultCardRotDur = isShowcaseCard ? 1 : (isGifCard ? 3 : 30);
       const statusBadgeHtml = rotEntry ? 
-        `<span class="badge" style="background: rgba(16,185,129,0.2); color:#34d399; font-weight:600; font-size:0.82rem;">🟢 ${t('in_rotation_badge', 'In Rotation')} (${rotEntry.duration_sec}${cardRotUnit})</span>` : 
-        `<span class="badge" style="background: rgba(255,255,255,0.08); color:var(--text-muted); font-size:0.82rem;">⚪ ${t('not_in_rotation_badge', 'Off Loop (Standby)')}</span>`;
+        `<span class="badge" style="background: rgba(16,185,129,0.2); color:#34d399; font-weight:600; font-size:0.82rem;">${t('in_rotation_badge', '🟢 In Rotation')} (${rotEntry.duration_sec}${cardRotUnit})</span>` : 
+        `<span class="badge" style="background: rgba(255,255,255,0.08); color:var(--text-muted); font-size:0.82rem;">${t('not_in_rotation_badge', '⚪ Off Loop (Standby)')}</span>`;
 
       cardHeader.innerHTML = `
         <div style="display: flex; align-items: center; gap: 0.75rem;">
@@ -9311,7 +9318,7 @@ async function renderDynamicDisplay(targetActiveInstanceId = null) {
           ${rotEntry ? 
             `<button class="btn btn-rot-toggle" style="background: rgba(239,68,68,0.15); color:#f87171; border:1px solid rgba(239,68,68,0.3); font-size:0.82rem; padding:0.4rem 0.75rem;">${t('remove_from_rotation_btn', '➖ Remove from Loop')}</button>` : 
             `<button class="btn btn-rot-toggle btn-primary" style="font-size:0.82rem; padding:0.4rem 0.75rem;">${t('add_to_rotation_btn', '➕ Add to Loop')}</button>`}
-          <button class="btn btn-duplicate" style="background: rgba(255,255,255,0.08); color:#fff; font-size:0.82rem; padding:0.4rem 0.75rem;">📋 ${t('duplicate_btn', 'Duplicate')}</button>
+          <button class="btn btn-duplicate" style="background: rgba(255,255,255,0.08); color:#fff; font-size:0.82rem; padding:0.4rem 0.75rem;">${t('duplicate_btn', '📋 Duplicate')}</button>
           <button class="btn btn-danger btn-delete" style="font-size:0.82rem; padding:0.4rem 0.75rem;">🗑️</button>
         </div>
       `;
@@ -10759,11 +10766,21 @@ function initFighterOverlay() {
   saveBtn._boundClick = true;
   saveBtn.addEventListener('click', async () => {
     try {
+      const nextInterval = parseInt(intervalEl.value) || 1;
+      const nextSpeed = parseInt(speedEl?.value) || 100;
       await API.post('/api/system', {
         idle_fighter_enabled: enabledEl.checked,
-        idle_fighter_interval: parseInt(intervalEl.value) || 1,
-        idle_fighter_speed: parseInt(speedEl?.value) || 100,
+        idle_fighter_interval: nextInterval,
+        idle_fighter_speed: nextSpeed,
       });
+      const sysChk = document.getElementById('sys-idle-fighter-enabled');
+      if (sysChk) sysChk.checked = enabledEl.checked;
+      const sysInt = document.getElementById('sys-idle-fighter-interval');
+      if (sysInt) sysInt.value = String(nextInterval);
+      const sysSpd = document.getElementById('sys-idle-fighter-speed');
+      if (sysSpd) sysSpd.value = String(nextSpeed);
+      const sysValSpd = document.getElementById('val-sys-fighter-speed');
+      if (sysValSpd) sysValSpd.textContent = String(nextSpeed);
       window._fighterGlobalEnabled = enabledEl.checked;
       (window._fighterWarnUpdaters || []).forEach(fn => fn());
       window.showToast('Fighter overlay settings saved!', 'success');
@@ -11816,6 +11833,14 @@ async function initSettings() {
             slot_transition_duration_ms: slotTransitionDuration
           }
         });
+        const medChk = document.getElementById('fighter-enabled');
+        if (medChk) medChk.checked = idleFighterEnabled;
+        const medInt = document.getElementById('fighter-interval');
+        if (medInt) medInt.value = String(idleFighterInterval);
+        const medSpd = document.getElementById('fighter-speed');
+        if (medSpd) medSpd.value = String(idleFighterSpeed);
+        const medValSpd = document.getElementById('val-fighter-speed');
+        if (medValSpd) medValSpd.textContent = String(idleFighterSpeed);
         if (window.__sysConfig && window.__sysConfig.matrix) {
           window.__sysConfig.matrix.rotation = rotation;
           window.__sysConfig.matrix.rotation_offset = rotation;

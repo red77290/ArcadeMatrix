@@ -1876,7 +1876,7 @@ paths:
       tags:
         - Configuration
       summary: Inspect cached DMD Media Showcase connectivity and schedule background Core 0 probe
-      description: Non-blockingly inspects the Showcase discovery lease cache on `async_tcp` and, on cold cache miss or `force=1`, schedules a single-flight Core 0 background discovery probe (`probing: true`).
+      description: "Non-blockingly inspects the Showcase discovery lease cache on `async_tcp` and, on cold cache miss or `force=1`, schedules a single-flight Core 0 background discovery probe (`probing: true`)."
       parameters:
         - in: query
           name: url
