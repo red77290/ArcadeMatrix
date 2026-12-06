@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "../../hal/BuildCapabilities.h"
 
 namespace core::drawing {
 
@@ -52,7 +53,7 @@ public:
         resetStream(width, height, version);
     }
     bool beginFrame(uint16_t payloadLen);
-    bool feed(const uint8_t* src, size_t len, uint16_t* frame565);
+    AM_HOT_IRAM bool feed(const uint8_t* src, size_t len, uint16_t* frame565);
     bool finishFrame() const;
 
     bool hasError() const { return m_error; }

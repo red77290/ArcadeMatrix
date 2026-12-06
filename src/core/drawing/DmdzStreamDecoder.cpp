@@ -2,15 +2,11 @@
 
 #include <string.h>
 
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize("O2")
-#endif
-
 namespace core::drawing {
 
 namespace {
 
-static constexpr int8_t kTDiffVecs[8][3] = {
+static AM_HOT_DRAM const int8_t kTDiffVecs[8][3] = {
     {-1, -2, -1},
     {-1, -1, -1},
     { 0, -1,  0},
@@ -20,18 +16,6 @@ static constexpr int8_t kTDiffVecs[8][3] = {
     { 0, -2,  0},
     { 0,  2,  0},
 };
-
-inline uint16_t decodeLumaDeltaPixel(uint16_t base, uint8_t uDgHi, uint8_t b2) {
-    const uint8_t uDg = static_cast<uint8_t>(((uDgHi & 0x03U) << 2) | (b2 >> 6));
-    const int dg = static_cast<int>(uDg) - 8;
-    const int dgRb = static_cast<int>(uDg >> 1U) - 4;
-    const int dr = dgRb + static_cast<int>((b2 >> 3) & 0x07U) - 4;
-    const int db = dgRb + static_cast<int>(b2 & 0x07U) - 4;
-    const uint16_t r = static_cast<uint16_t>((static_cast<int>((base >> 11) & 0x1FU) + dr) & 0x1FU);
-    const uint16_t g = static_cast<uint16_t>((static_cast<int>((base >> 5) & 0x3FU) + dg) & 0x3FU);
-    const uint16_t bl = static_cast<uint16_t>((static_cast<int>(base & 0x1FU) + db) & 0x1FU);
-    return static_cast<uint16_t>((r << 11) | (g << 5) | bl);
-}
 
 bool applyVerticalScrollInPlace(uint16_t* frame565, uint16_t width, uint16_t height, int dy) {
     if (dy > 0) {
@@ -139,6 +123,29 @@ bool DmdzStreamDecoder::beginFrame(uint16_t payloadLen) {
     m_state = State::FrameType;
     m_error = false;
     return true;
+}
+
+bool DmdzStreamDecoder::finishFrame() const {
+    return !m_error &&
+           (m_bytesRemaining == 0U) &&
+           (m_state == State::Op) &&
+           (m_pos == m_numPixels);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
+
+static inline uint16_t decodeLumaDeltaPixel(uint16_t base, uint8_t uDgHi, uint8_t b2) {
+    const uint8_t uDg = static_cast<uint8_t>(((uDgHi & 0x03U) << 2) | (b2 >> 6));
+    const int dg = static_cast<int>(uDg) - 8;
+    const int dgRb = static_cast<int>(uDg >> 1U) - 4;
+    const int dr = dgRb + static_cast<int>((b2 >> 3) & 0x07U) - 4;
+    const int db = dgRb + static_cast<int>(b2 & 0x07U) - 4;
+    const uint16_t r = static_cast<uint16_t>((static_cast<int>((base >> 11) & 0x1FU) + dr) & 0x1FU);
+    const uint16_t g = static_cast<uint16_t>((static_cast<int>((base >> 5) & 0x3FU) + dg) & 0x3FU);
+    const uint16_t bl = static_cast<uint16_t>((static_cast<int>(base & 0x1FU) + db) & 0x1FU);
+    return static_cast<uint16_t>((r << 11) | (g << 5) | bl);
 }
 
 bool DmdzStreamDecoder::feed(const uint8_t* src, size_t len, uint16_t* frame565) {
@@ -374,13 +381,6 @@ bool DmdzStreamDecoder::feed(const uint8_t* src, size_t len, uint16_t* frame565)
         }
     }
     return true;
-}
-
-bool DmdzStreamDecoder::finishFrame() const {
-    return !m_error &&
-           (m_bytesRemaining == 0U) &&
-           (m_state == State::Op) &&
-           (m_pos == m_numPixels);
 }
 
 } // namespace core::drawing

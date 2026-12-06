@@ -34,6 +34,7 @@ public:
 private:
     MatrixEngine* _engine = nullptr;
     IPresentationSynchronizer* _synchronizer = nullptr;
+    uint32_t _lastShadowGen = 0U;
     uint16_t _width = 64;
     uint16_t _height = 32;
     uint8_t _colorDepth = 8;

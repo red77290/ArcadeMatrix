@@ -406,26 +406,58 @@ bool IconService::decodeIconFromSd(const char* category, const String& symbol, u
 #endif
 }
 
+uint32_t IconService::hashNegativeKey(const char* category, const char* cleanSymbol) noexcept {
+    uint32_t h = 2166136261U;
+    if (category) {
+        while (*category) {
+            h ^= static_cast<uint8_t>(*category++);
+            h *= 16777619U;
+        }
+    }
+    h ^= static_cast<uint8_t>(':');
+    h *= 16777619U;
+    if (cleanSymbol) {
+        while (*cleanSymbol) {
+            h ^= static_cast<uint8_t>(*cleanSymbol++);
+            h *= 16777619U;
+        }
+    }
+    return (h == 0U) ? 1U : h;
+}
+
 bool IconService::loadOrFetchIcon(const char* category, const String& symbol, const String& rawUrl,
                                  uint16_t* outPixels, int width, int height) {
     if (!outPixels) return false;
 
-    String safeKey = String(category) + ":" + sanitizeSymbol(symbol);
+    const String cleanSym = sanitizeSymbol(symbol);
+    const uint32_t keyHash = hashNegativeKey(category, cleanSym.c_str());
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_failedAttempts.find(safeKey);
-        if (it != m_failedAttempts.end()) {
-            if (millis() - it->second < 3600000UL) {
-                return false; // Negative cache hit: cooldown active
+        const uint32_t now = millis();
+        for (size_t i = 0U; i < FAILED_CACHE_CAP; ++i) {
+            if (m_failedAttempts[i].hash == keyHash) {
+                if ((now - m_failedAttempts[i].atMs) < 3600000UL) {
+                    return false; // Negative cache hit: cooldown active
+                }
+                m_failedAttempts[i].hash = 0U;
+                break;
             }
         }
     }
 
+    auto clearCachedFailure = [&]() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (size_t i = 0U; i < FAILED_CACHE_CAP; ++i) {
+            if (m_failedAttempts[i].hash == keyHash) {
+                m_failedAttempts[i].hash = 0U;
+            }
+        }
+    };
+
     // 1. Try decoding from SD first if already cached
     if (hasIconOnSd(category, symbol)) {
         if (decodeIconFromSd(category, symbol, outPixels, width, height)) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_failedAttempts.erase(safeKey);
+            clearCachedFailure();
             return true;
         }
     }
@@ -433,16 +465,29 @@ bool IconService::loadOrFetchIcon(const char* category, const String& symbol, co
     // 2. Not on SD (or decode skipped): download via plain HTTP proxy
     if (downloadIconToSd(category, symbol, rawUrl, width, height)) {
         if (decodeIconFromSd(category, symbol, outPixels, width, height)) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_failedAttempts.erase(safeKey);
+            clearCachedFailure();
             return true;
         }
     }
 
-    // Record negative cache entry to prevent repeated network spam
+    // Record bounded negative cache entry (zero heap allocation) to prevent repeated network spam
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_failedAttempts[safeKey] = millis();
+        const uint32_t now = millis();
+        bool updated = false;
+        for (size_t i = 0U; i < FAILED_CACHE_CAP; ++i) {
+            if (m_failedAttempts[i].hash == keyHash) {
+                m_failedAttempts[i].atMs = now;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            FailedAttemptEntry& slot = m_failedAttempts[m_failedWriteIdx % FAILED_CACHE_CAP];
+            slot.hash = keyHash;
+            slot.atMs = now;
+            m_failedWriteIdx = static_cast<uint8_t>((m_failedWriteIdx + 1U) % FAILED_CACHE_CAP);
+        }
     }
     return false;
 }
@@ -468,5 +513,9 @@ bool IconService::loadOrFetchMarketIcon(const String& symbol, const String& rawU
 
 void IconService::clearNegativeCache() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_failedAttempts.clear();
+    for (size_t i = 0U; i < FAILED_CACHE_CAP; ++i) {
+        m_failedAttempts[i].hash = 0U;
+        m_failedAttempts[i].atMs = 0U;
+    }
+    m_failedWriteIdx = 0U;
 }

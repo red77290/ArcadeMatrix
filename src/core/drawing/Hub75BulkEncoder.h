@@ -23,6 +23,7 @@
 static constexpr uint16_t HUB75_BITMASK_RGB12_CLEAR = 0b1111111111000000;
 
 #include "Hub75DmaTarget.h"
+#include "../../hal/BuildCapabilities.h"
 
 struct Hub75EncodingParams {
     uint8_t colorDepth = 8;          ///< 1 to 8 BCM bitplanes
@@ -216,7 +217,7 @@ public:
     /**
      * @brief Encodes an RGB565 linear canvas into packed HUB75 BCM bitplanes via row accessor.
      */
-    static uint32_t encode(
+    static AM_HOT_IRAM uint32_t encode(
         const uint16_t* canvas,
         size_t canvasStridePixels,
         DmaRowAccessor rowAccessor,
@@ -227,7 +228,7 @@ public:
     /**
      * @brief Encodes an RGB565 linear canvas directly into a Hub75DmaTarget.
      */
-    static uint32_t encode(
+    static AM_HOT_IRAM uint32_t encode(
         const uint16_t* canvas,
         size_t canvasStridePixels,
         const Hub75DmaTarget& target,
@@ -261,7 +262,7 @@ public:
      *        template (`latOeTemplate[8 * width]`) and standard binary `ABCDE` row address bits with
      *        zero external PSRAM reads or cache-set thrashing.
      */
-    static void encodeRow8BitStaged(
+    static AM_HOT_IRAM void encodeRow8BitStaged(
         const uint16_t* srcTop,
         const uint16_t* srcBot,
         uint16_t width,

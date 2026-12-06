@@ -209,6 +209,9 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
 
     // CASE 1: REFRESH IN-PLACE (sameSource && sameHandle && sameEngine)
     if (sameSource && sameHandle && sameEngine) {
+        if (targetEngine && targetEngine->consumePipelineReevalRequest()) {
+            maybeReconfigurePipelineFor(targetEngine, decision.engineHandle, decision.sourceId);
+        }
         m_session.requestId = decision.requestId;
         m_session.startedAtMs = millis();
         return; // Zero lifecycle, sessionId and stack preserved (internal runtime refresh)

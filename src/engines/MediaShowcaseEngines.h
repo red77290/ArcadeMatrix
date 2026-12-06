@@ -6,6 +6,7 @@
 #include <freertos/task.h>
 #endif
 #include "../../include/core/EngineContract.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/net/DmdzStreamClient.h"
 #include "showcase/ShowcaseCardRenderer.h"
 #include "showcase/ShowcaseStreamPlayer.h"
@@ -211,7 +212,11 @@ protected:
     IDrawingSurface* m_surface = nullptr;
     uint16_t m_width = 128;
     uint16_t m_height = 32;
+#if AM_CAP_PSRAM_FEATURES
     bool m_hasPsram = false;
+#else
+    enum : bool { m_hasPsram = false };
+#endif
 
     ConfigSlot m_cfg;
     ConfigExtras* m_cfgExtras = nullptr;

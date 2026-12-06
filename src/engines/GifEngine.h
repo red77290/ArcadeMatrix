@@ -19,6 +19,7 @@
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
 #include <PNGdec.h>
 #endif
+#include "../hal/BuildCapabilities.h"
 class IDrawingSurface;
 #ifdef FILE_READ
 #undef FILE_READ
@@ -57,6 +58,11 @@ public:
     bool needsClear() const override { return false; }
     uint32_t nextFrameDueInMs() const override;
     void refineDynamicRequirements(EngineRequirements& reqs) const override;
+    bool consumePipelineReevalRequest() override {
+        const bool v = m_needsPipelineReeval;
+        m_needsPipelineReeval = false;
+        return v;
+    }
     void pause() override;
     void resume() override;
 
@@ -122,6 +128,7 @@ public:
     const String& getFitMode() const { return m_fitMode; }
     void setSpeedMultiplier(float speed) { m_speedMultiplier = (speed > 0.05f) ? speed : 1.0f; }
     float getSpeedMultiplier() const { return m_speedMultiplier; }
+    uint32_t completedLoops() const { return m_completedLoops.load(std::memory_order_acquire); }
 
 private:
     AnimatedGIF* gif = nullptr;      ///< The AnimatedGIF decoder instance, allocated dynamically (or in PSRAM)
@@ -306,9 +313,15 @@ private:
     static int PNGDrawCallback(PNGDRAW *pDraw);
 #endif
 
+#if AM_CAP_PSRAM_FEATURES
     bool m_hasPsram = false;
+#else
+    enum : bool { m_hasPsram = false };
+#endif
     bool m_lastFrameDrew = true;
     bool m_borrowedSurfaceCanvas = false;
+    bool m_needsPipelineReeval = false;
+    std::atomic<uint32_t> m_completedLoops{0};
     String m_fitMode = "fit";
     float m_speedMultiplier = 1.0f;
 };

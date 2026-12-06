@@ -75,10 +75,6 @@ void CanvasBufferedSurface::clear(uint16_t color) {
     fillScreen(color);
 }
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32) || defined(UNIT_TEST)
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-inline
-#endif
 void CanvasBufferedSurface::markPhysicalSpanDirty(int16_t y0, int16_t y1) noexcept {
     _dirty = true;
     const int16_t rpf = static_cast<int16_t>(m_physH >> 1);
@@ -100,11 +96,9 @@ void CanvasBufferedSurface::markPhysicalSpanDirty(int16_t y0, int16_t y1) noexce
         _dirtyScanRows |= ((((1U << c1) - 1U) << s0) | ((1U << c2) - 1U));
     }
 }
-#endif
 
 void CanvasBufferedSurface::drawPixel(int16_t x, int16_t y, uint16_t color) {
     if (!_canvas) return;
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
     if (getRotation() == 0) {
         int16_t pw = physicalWidth();
         int16_t ph = physicalHeight();
@@ -113,7 +107,6 @@ void CanvasBufferedSurface::drawPixel(int16_t x, int16_t y, uint16_t color) {
         _canvas[(size_t)y * pw + x] = color;
         return;
     }
-#endif
     Point p = SurfaceCoordinates::logicalToPhysical(x, y, physicalWidth(), physicalHeight(), getRotation());
     if (p.x < 0 || p.x >= physicalWidth() || p.y < 0 || p.y >= physicalHeight()) return;
 
@@ -144,7 +137,6 @@ void CanvasBufferedSurface::drawFastHLine(int16_t x, int16_t y, int16_t w, uint1
 
 void CanvasBufferedSurface::fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
     if (!_canvas || w <= 0 || h <= 0) return;
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
     if (getRotation() == 0) {
         int16_t pw = physicalWidth();
         int16_t ph = physicalHeight();
@@ -172,7 +164,6 @@ void CanvasBufferedSurface::fillRect(int16_t x, int16_t y, int16_t w, int16_t h,
         }
         return;
     }
-#endif
     for (int16_t row = 0; row < h; ++row) {
         for (int16_t col = 0; col < w; ++col) {
             drawPixel(x + col, y + row, color);
@@ -250,18 +241,14 @@ PresentationTiming CanvasBufferedSurface::present() {
         return timing;
     }
 
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32) || defined(UNIT_TEST)
     _backend->setPendingDirtyScanRows(_dirtyScanRows);
-#endif
     PresentationTiming timing = _backend->presentCanvas(_canvas, physicalWidth(), physicalHeight(), _strategy, _policy);
 
     // Invariant 17 & 20: Only clear dirty state upon successful hardware commit.
     // If presentation failed (SafeWindowTimeout / DMA busy), keep dirty=true to retry on next tick.
     if (timing.result == PresentationResult::Ok) {
         _dirty = false;
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32) || defined(UNIT_TEST)
         _dirtyScanRows = 0U;
-#endif
         _flipCount++;
     }
 

@@ -33,6 +33,12 @@ extern ConfigLoader config;
 
 namespace {
 
+#if AM_CAP_PSRAM_FEATURES
+inline bool syncHasPsram() { return hardwareHAL.capabilities().hasPsram; }
+#else
+constexpr bool syncHasPsram() { return false; }
+#endif
+
 void copySafeCStr(char* dst, size_t cap, const char* src) {
     if (!dst || cap == 0U || dst == src) return;
     if (!src) {
@@ -922,6 +928,9 @@ void FrontendSyncEngine::updateRuntimeConfig(
     if (!showcaseConfig.enabled || !mqttConfig.ingame_showcase_enabled) {
         cancelInGameShowcaseSession();
     }
+    if (!mqttConfig.ingame_showcase_enabled) {
+        resetOfflineShowcaseCycle(isGamePlaying);
+    }
     if (!mqttConfig.sync_show_hiscores && !mqttConfig.sync_show_ra) {
         resetSyncCardCycle();
     } else if (m_hasSessionSyncMeta && m_inGameEngine) {
@@ -1117,7 +1126,7 @@ bool FrontendSyncEngine::ensureMqttBufferAllocated() {
         m_mqttParser.attachBuffer(m_mqttPayloadBuf, m_mqttPayloadCap);
         return true;
     }
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     const size_t cap = hasPsram ? 1536U : 768U;
     char* buf = nullptr;
 #if defined(ESP32) && !defined(UNIT_TEST)
@@ -1281,7 +1290,7 @@ void FrontendSyncEngine::ensureShowcaseWorkerRunning() {
     if (!m_workerExited.compare_exchange_strong(expectedExited, false, std::memory_order_seq_cst)) {
         return;
     }
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 8 KB (SD-only + heap scratch).
     const uint32_t stackBytes = hasPsram ? 16384U : 8192U;
     m_workerStopRequested.store(false, std::memory_order_release);
@@ -1343,10 +1352,12 @@ void FrontendSyncEngine::begin() {
     writeSharedBrokerState(false, mqttConfig.broker.c_str(), static_cast<uint16_t>(mqttConfig.port), false);
 
     // Core 0 worker exclusively loads and owns `systemMappings` lazily on PSRAM boards (zero cross-core String race).
+#if AM_CAP_PSRAM_FEATURES
     systemMappings.clear();
+#endif
     m_mappingsLoaded = false;
 
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     const bool wantShowcaseBroker = (showcaseConfig.enabled && mqttConfig.use_showcase_broker);
     if (mqttConfig.use_showcase_broker && !showcaseConfig.enabled) {
         LOGW("RetroFrontend", "Share Showcase MQTT Broker is enabled, but DMD Media Showcase server is disabled in settings — using local/configured MQTT broker.");
@@ -1414,6 +1425,8 @@ void FrontendSyncEngine::stop() {
     m_activeMarqueePath[0] = '\0';
     m_activeBannerTitle[0] = '\0';
     m_activeBannerFallback[0] = '\0';
+    m_activeCleanSystem[0] = '\0';
+    resetOfflineShowcaseCycle(false);
     m_bannerDeferral.reset();
     m_wasShowingInGame = false;
     m_wasExternalConnected = false;
@@ -1437,7 +1450,9 @@ void FrontendSyncEngine::stop() {
     }
 #endif
     closePreopenedArtFile();
+#if AM_CAP_PSRAM_FEATURES
     systemMappings.clear();
+#endif
     m_mappingsLoaded = false;
     freeCatalogPsramCache();
     freeStreamBuffersSafely();
@@ -1474,7 +1489,7 @@ bool FrontendSyncEngine::loop() {
     }
 
 #if defined(ESP32)
-    if (!hardwareHAL.capabilities().hasPsram && NetworkBudget::isOtaUpdateActive()) {
+    if (!syncHasPsram() && NetworkBudget::isOtaUpdateActive()) {
         m_workerStopRequested.store(true, std::memory_order_release);
         m_hasPendingNetArt = false;
         m_bannerDeferral.reset();
@@ -1499,7 +1514,7 @@ bool FrontendSyncEngine::loop() {
     }
 #endif
 
-    // Consume any completed Core 0 Pixelcade artwork download result (100% lock-free seqlock)
+    // Consume any completed Core 0 Pixelcade artwork / Offline Showcase SD probe result (100% lock-free seqlock)
     if (m_artResultPending.exchange(false, std::memory_order_acq_rel)) {
         ArtDownloadResultSlot res{};
         bool validRead = false;
@@ -1514,26 +1529,57 @@ bool FrontendSyncEngine::loop() {
             }
         }
         if (validRead) {
-            if (res.missingHash != 0U) {
+            if (!res.skipArtLookup && res.missingHash != 0U) {
                 recordMissingArtHash(res.missingHash);
             }
             if (res.reqId == currentRequestId && isGamePlaying) {
-                const bool revealDeferredBanner = m_bannerDeferral.onWorkerResultForCurrentReq(
-                    res.reqId,
-                    res.downloaded && res.savedPath[0] != '\0'
-                );
-                if (res.downloaded && res.savedPath[0] != '\0') {
-                    LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
-                    evictHostRotationBeforeSync();
-                    if (!tryPlayMarqueePath(res.savedPath, res.reqId)) {
-                        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                if (!res.skipArtLookup) {
+                    const bool revealDeferredBanner = m_bannerDeferral.onWorkerResultForCurrentReq(
+                        res.reqId,
+                        res.downloaded && res.savedPath[0] != '\0'
+                    );
+                    if (res.downloaded && res.savedPath[0] != '\0') {
+                        if (m_offlineShowcaseState.isPlayingOfflineGif) {
+                            if (m_preopenedArtReqId != 0U) {
+                                closePreopenedArtFile();
+                            }
+                            LOGI("RetroFrontend", "Cached downloaded marquee for post-Showcase restore: %s", res.savedPath);
+                            copySafeCStr(m_activeMarqueePath, sizeof(m_activeMarqueePath), res.savedPath);
+                        } else {
+                            LOGI("RetroFrontend", "Playing downloaded Pixelcade art: %s", res.savedPath);
+                            evictHostRotationBeforeSync();
+                            if (!tryPlayMarqueePath(res.savedPath, res.reqId)) {
+                                showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                            }
+                        }
+                    } else {
+                        if (m_preopenedArtReqId != 0U) {
+                            closePreopenedArtFile();
+                        }
+                        if (revealDeferredBanner && !m_offlineShowcaseState.isPlayingOfflineGif) {
+                            showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                        }
                     }
-                } else {
-                    if (m_preopenedArtReqId != 0U) {
-                        closePreopenedArtFile();
-                    }
-                    if (revealDeferredBanner) {
-                        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+                }
+                if (res.probedOfflineShowcase && mqttConfig.ingame_showcase_enabled) {
+                    if (res.offlineShowcasePath[0] != '\0') {
+                        cancelInGameShowcaseSession();
+                        copySafeCStr(m_offlineShowcaseGifPath, sizeof(m_offlineShowcaseGifPath), res.offlineShowcasePath);
+                        m_offlineShowcaseState.hasOfflineGif = true;
+                        m_offlineShowcaseState.gameStartedAtMs =
+                            (m_gameStartedAtMs != 0U) ? m_gameStartedAtMs : ((millis() == 0U) ? 1U : millis());
+                        LOGI(
+                            "RetroFrontend",
+                            "Offline In-Game Showcase GIF detected on SD: %s (cycle=%s, 0 network calls)",
+                            m_offlineShowcaseGifPath,
+                            mqttConfig.ingame_cycle_mode.c_str()
+                        );
+                    } else {
+                        startInGameShowcaseSession(
+                            String(m_activeCleanSystem),
+                            String(m_activeBannerFallback),
+                            String(m_activeBannerTitle)
+                        );
                     }
                 }
             } else if (m_preopenedArtReqId != 0U) {
@@ -1556,7 +1602,7 @@ bool FrontendSyncEngine::loop() {
         resolvedPort = static_cast<uint16_t>(mqttConfig.port > 0 ? mqttConfig.port : 1883);
         probedOnce = true;
     } else if (!resolvedFromShowcase && !probedOnce &&
-               !hardwareHAL.capabilities().hasPsram && showcaseConfig.server_url.length() >= 8) {
+               !syncHasPsram() && showcaseConfig.server_url.length() >= 8) {
         // Zero-socket passive adoption on non-PSRAM boards before initial worker probe
         const unsigned long nowCheck = millis();
         if (m_lastBrokerCacheCheckMs == 0 || (nowCheck - m_lastBrokerCacheCheckMs) >= 3000UL) {
@@ -1598,12 +1644,14 @@ bool FrontendSyncEngine::loop() {
         }
     }
 
-    // Advance opportunistic High-Score / RetroAchievements card cycle when playing
+    // Advance opportunistic High-Score / RetroAchievements card cycle & Offline Showcase GIF cycle when playing
     updateSyncCardCycle();
+    updateOfflineShowcaseCycle();
 
     // Restore static PNG marquee cleanly onto shared surface when InGameShowcase yields back (`once` / `alternating`)
     bool showingInGame = wantsInGameShowcaseDisplay();
-    if (m_wasShowingInGame && !showingInGame && isGamePlaying && gif && m_activeMarqueePath[0] != '\0') {
+    if (m_wasShowingInGame && !showingInGame && isGamePlaying && gif &&
+        !m_offlineShowcaseState.isPlayingOfflineGif && m_activeMarqueePath[0] != '\0') {
         size_t pLen = strlen(m_activeMarqueePath);
         if (pLen > 4 && strcasecmp(m_activeMarqueePath + pLen - 4, ".png") == 0) {
             gif->playGif(m_activeMarqueePath);
@@ -1622,7 +1670,7 @@ bool FrontendSyncEngine::loop() {
             if (!isReconnecting.load(std::memory_order_acquire) &&
                 reconnectTaskExited.load(std::memory_order_acquire)) {
 #if defined(ESP32)
-                const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+                const bool hasPsram = syncHasPsram();
                 // Yield the idle FrontendSync MQTT socket ONLY during `WebUiSync` (browser SPA load).
                 if (!hasPsram && !isGamePlaying &&
                     (WebUiSyncEngine::isRequested() || WebUiSyncEngine::isReadyForServing())) {
@@ -1705,7 +1753,7 @@ bool FrontendSyncEngine::loop() {
              pendingPayload.indexOf("\"status\":\"stopped\"") != -1 ||
              pendingPayload.indexOf("\"status\": \"stopped\"") != -1);
         const unsigned long nowMs = millis();
-        const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+        const bool hasPsram = syncHasPsram();
         const unsigned long debounceMs = (!hasReceivedAnyEvent || isPlayingOrStopped)
             ? 0UL
             : (hasPsram ? 40UL : 15UL);
@@ -1736,7 +1784,7 @@ bool FrontendSyncEngine::loop() {
             m_hasPendingNetArt = false;
         } else if (static_cast<int32_t>(millis() - m_pendingNetArtDueMs) >= 0) {
 #if defined(ESP32)
-            if (!hardwareHAL.capabilities().hasPsram) {
+            if (!syncHasPsram()) {
                 if (NetworkBudget::isOtaUpdateActive()) {
                     m_hasPendingNetArt = false;
                     return true;
@@ -1757,7 +1805,10 @@ bool FrontendSyncEngine::loop() {
                 settled.localStem,
                 settled.reqId,
                 settled.negHash,
-                settled.isSystem
+                settled.isSystem,
+                settled.cleanSystem,
+                settled.probeOfflineShowcase,
+                settled.skipArtLookup
             );
         }
     }
@@ -2147,7 +2198,7 @@ bool FrontendSyncEngine::ensureStreamScratchAllocated() {
         m_streamIoScratchCap = 0U;
     }
 #if defined(ESP32)
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
 #if SHOWCASE_PLAYER_SUPPORT_PSRAM_PRELOAD
     if (hasPsram) {
         m_streamIoScratch = static_cast<char*>(
@@ -2264,7 +2315,7 @@ bool FrontendSyncEngine::streamReadyItemOnce(
 
     m_inGameEngine->resetStreamTelemetry();
 
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     struct StreamCallbackCtx {
         FrontendSyncEngine* self;
         uint32_t expectedToken;
@@ -2425,7 +2476,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
         uint32_t curCfgGen = m_cfgGen.load(std::memory_order_acquire);
 
         uint32_t nowMs = millis();
-        bool hasPsram = hardwareHAL.capabilities().hasPsram;
+        bool hasPsram = syncHasPsram();
 
         // Release idle keep-alive TLS socket on WebUI request, non-PSRAM, or after 15s idle
         if (pixelcadeSession) {
@@ -2985,6 +3036,60 @@ void FrontendSyncEngine::updateSyncCardCycle() {
     }
 }
 
+void FrontendSyncEngine::resetOfflineShowcaseCycle(bool restoreMarqueeIfPlaying) {
+    const bool wasPlayingOffline = m_offlineShowcaseState.isPlayingOfflineGif;
+    m_offlineShowcaseState = engines::OfflineShowcaseCycleState{};
+    m_offlineShowcaseGifPath[0] = '\0';
+    if (restoreMarqueeIfPlaying && wasPlayingOffline && isGamePlaying) {
+        if (m_activeMarqueePath[0] != '\0' && gif) {
+            (void)gif->playGif(m_activeMarqueePath);
+        } else if (m_activeBannerTitle[0] != '\0' || m_activeBannerFallback[0] != '\0') {
+            showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+        }
+    }
+}
+
+void FrontendSyncEngine::updateOfflineShowcaseCycle() {
+    if (!m_offlineShowcaseState.hasOfflineGif || !gif) {
+        return;
+    }
+    const uint32_t now = (millis() == 0U) ? 1U : millis();
+    const bool syncPreempting =
+        m_wantsSyncCardDisplay.load(std::memory_order_acquire) ||
+        m_wantsInGameDisplay.load(std::memory_order_acquire);
+    const engines::OfflineShowcaseCycleAction action =
+        engines::PixelcadeArtResolver::stepOfflineShowcaseCycle(
+            m_offlineShowcaseState,
+            now,
+            gif->completedLoops(),
+            isGamePlaying,
+            syncPreempting,
+            m_workerCfg.cycleMode,
+            m_workerCfg.marqueeIntervalSec,
+            3500U
+        );
+
+    if (action == engines::OfflineShowcaseCycleAction::StartOfflineGif) {
+        if (m_offlineShowcaseGifPath[0] != '\0' && gif->playGif(m_offlineShowcaseGifPath)) {
+            if (message) {
+                message->deactivate();
+            }
+            LOGI("RetroFrontend", "Playing Offline In-Game Showcase GIF: %s", m_offlineShowcaseGifPath);
+        } else {
+            LOGW("RetroFrontend", "Failed to open Offline Showcase GIF %s; keeping marquee.", m_offlineShowcaseGifPath);
+            m_offlineShowcaseState.hasOfflineGif = false;
+            m_offlineShowcaseState.isPlayingOfflineGif = false;
+        }
+    } else if (action == engines::OfflineShowcaseCycleAction::RestoreMarquee) {
+        if (m_activeMarqueePath[0] != '\0') {
+            LOGI("RetroFrontend", "Offline Showcase cycle completed; restoring marquee %s", m_activeMarqueePath);
+            (void)gif->playGif(m_activeMarqueePath);
+        } else {
+            showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
+        }
+    }
+}
+
 bool FrontendSyncEngine::handleCompanionEvent(const String& jsonPayload) {
     StaticJsonDocument<1024> doc;
     if (deserializeJson(doc, jsonPayload) != DeserializationError::Ok) {
@@ -3147,7 +3252,7 @@ void FrontendSyncEngine::prepareOrDeferCyanTitleBanner(
     copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), primaryTitle ? primaryTitle : "");
     copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), fallbackName ? fallbackName : "");
 
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     const bool hasActivePresenter = (gif && gif->isActive()) || (message && message->isActive());
     bool workerBlocked = false;
 #if defined(ESP32) && !defined(UNIT_TEST)
@@ -3178,25 +3283,43 @@ void FrontendSyncEngine::scheduleOrDispatchArtJob(
     uint32_t reqId,
     uint32_t negHash,
     bool isSystem,
-    bool immediate
+    bool immediate,
+    const char* cleanSystem,
+    bool probeOfflineShowcase,
+    bool skipArtLookup
 ) {
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     // Immediate dispatch on game launch ("playing") or on local-SD non-PSRAM boards (`esp32dev`, 0 HTTPS/TLS).
     // On PSRAM boards, wait 140 ms during rapid wheel browsing before firing remote HTTPS GETs.
     if (immediate || !hasPsram) {
         m_hasPendingNetArt = false;
-        dispatchAsyncArtJob(primaryFolder, secondaryFolder, query, title, localStem, reqId, negHash, isSystem);
+        dispatchAsyncArtJob(
+            primaryFolder,
+            secondaryFolder,
+            query,
+            title,
+            localStem,
+            reqId,
+            negHash,
+            isSystem,
+            cleanSystem,
+            probeOfflineShowcase,
+            skipArtLookup
+        );
         return;
     }
 
     copySafeCStr(m_pendingNetArtJob.primaryFolder, sizeof(m_pendingNetArtJob.primaryFolder), primaryFolder);
     copySafeCStr(m_pendingNetArtJob.secondaryFolder, sizeof(m_pendingNetArtJob.secondaryFolder), secondaryFolder);
+    copySafeCStr(m_pendingNetArtJob.cleanSystem, sizeof(m_pendingNetArtJob.cleanSystem), cleanSystem);
     copySafeCStr(m_pendingNetArtJob.query, sizeof(m_pendingNetArtJob.query), query);
     copySafeCStr(m_pendingNetArtJob.title, sizeof(m_pendingNetArtJob.title), title);
     copySafeCStr(m_pendingNetArtJob.localStem, sizeof(m_pendingNetArtJob.localStem), localStem);
     m_pendingNetArtJob.reqId = reqId;
     m_pendingNetArtJob.negHash = negHash;
     m_pendingNetArtJob.isSystem = isSystem;
+    m_pendingNetArtJob.probeOfflineShowcase = probeOfflineShowcase;
+    m_pendingNetArtJob.skipArtLookup = skipArtLookup;
     m_pendingNetArtJob.active = true;
     m_pendingNetArtDueMs = millis() + 140U;
     m_hasPendingNetArt = true;
@@ -3210,15 +3333,20 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
     const char* localStem,
     uint32_t reqId,
     uint32_t negHash,
-    bool isSystem
+    bool isSystem,
+    const char* cleanSystem,
+    bool probeOfflineShowcase,
+    bool skipArtLookup
 ) {
 #if defined(ESP32) && !defined(UNIT_TEST)
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     if (!hasPsram) {
         // Non-PSRAM boards (`esp32dev`) NEVER perform live HTTPS/TLS downloads from GitHub and NEVER
-        // block Core 1 on SPI SD directory probes: Core 0 `SyncShowcaseWkr` resolves both direct SD
-        // files and sorted `_catalog/<folder>.txt` manifests asynchronously while Core 1 keeps MQTT PUBACK < 2 ms.
-        if (WebUiSyncEngine::isRequested() ||
+        // block Core 1 on SPI SD directory probes: Core 0 `SyncShowcaseWkr` resolves direct SD files,
+        // sorted `_catalog/<folder>.txt` manifests, and `/showcase[_tate]` offline packs asynchronously
+        // while Core 1 keeps MQTT PUBACK < 2 ms.
+        if ((skipArtLookup && !probeOfflineShowcase) ||
+            WebUiSyncEngine::isRequested() ||
             WebUiSyncEngine::isReadyForServing() ||
             NetworkBudget::isOtaUpdateActive()) {
             return;
@@ -3259,12 +3387,15 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
     m_artJobSeq.fetch_add(1U, std::memory_order_acq_rel);
     copySafeCStr(m_artJobSlot.primaryFolder, sizeof(m_artJobSlot.primaryFolder), primaryFolder);
     copySafeCStr(m_artJobSlot.secondaryFolder, sizeof(m_artJobSlot.secondaryFolder), secondaryFolder);
+    copySafeCStr(m_artJobSlot.cleanSystem, sizeof(m_artJobSlot.cleanSystem), cleanSystem);
     copySafeCStr(m_artJobSlot.query, sizeof(m_artJobSlot.query), query);
     copySafeCStr(m_artJobSlot.title, sizeof(m_artJobSlot.title), title);
     copySafeCStr(m_artJobSlot.localStem, sizeof(m_artJobSlot.localStem), localStem);
     m_artJobSlot.reqId = reqId;
     m_artJobSlot.negHash = negHash;
     m_artJobSlot.isSystem = isSystem;
+    m_artJobSlot.probeOfflineShowcase = probeOfflineShowcase;
+    m_artJobSlot.skipArtLookup = skipArtLookup;
     m_artJobSlot.active = true;
     m_artJobSeq.fetch_add(1U, std::memory_order_release);
 
@@ -3279,6 +3410,9 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
     (void)reqId;
     (void)negHash;
     (void)isSystem;
+    (void)cleanSystem;
+    (void)probeOfflineShowcase;
+    (void)skipArtLookup;
 #endif
 }
 
@@ -3308,6 +3442,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         LOGI("RetroFrontend", "Received stopped event, releasing any In-Game Showcase and keeping last marquee.");
         cancelInGameShowcaseSession();
         resetSyncCardCycle();
+        resetOfflineShowcaseCycle(/*restoreMarqueeIfPlaying=*/true);
         hasPendingEvent = false;
         m_hasPendingNetArt = false;
         return;
@@ -3320,6 +3455,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         // Menu navigation ("browsing" or system selection) -> 100% local/async marquee, cancel any previous in-game Showcase
         cancelInGameShowcaseSession();
         resetSyncCardCycle();
+        resetOfflineShowcaseCycle(false);
     }
 
     String rawSysResolved = extractSystemFromRomPath(systemRaw, romPathRaw);
@@ -3333,11 +3469,14 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
 
     isGamePlaying = true;
     waitingDisplayed = false;
+    copySafeCStr(m_activeCleanSystem, sizeof(m_activeCleanSystem), cleanSystem.c_str());
+    copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), titleRaw);
+    copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), gameRaw);
 
     if (isPlaying && gameRaw[0] != '\0') {
         resetSyncCardCycle();
+        resetOfflineShowcaseCycle(false);
         m_gameStartedAtMs = (millis() == 0U) ? 1U : millis();
-        startInGameShowcaseSession(cleanSystem, String(gameRaw), String(titleRaw));
     }
 
     String game = String(gameRaw);
@@ -3357,8 +3496,9 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     // On non-PSRAM `esp32dev` (wired SPI SD with up to 25,000 FAT32 LFN entries), all SD probing runs
     // asynchronously on resident Core 0 `SyncShowcaseWkr` so Core 1 never stalls HUB75 or MQTT PUBACKs.
     char foundArtPath[192] = "";
+    char foundOfflineShowcasePath[128] = "";
 #if AM_CAP_PSRAM_FEATURES
-    if (hardwareHAL.capabilities().hasPsram) {
+    if (syncHasPsram()) {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard) {
             const bool preferCompactSecondaryOnSd =
@@ -3408,11 +3548,75 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
                     }
                 }
             }
+
+            if (isPlaying && mqttConfig.ingame_showcase_enabled && gameRaw[0] != '\0') {
+                const bool isTatePanel = (m_panelH > m_panelW);
+                const bool hasShowcaseYoko = sd.exists("/showcase");
+                const bool hasShowcaseTate = isTatePanel && sd.exists("/showcase_tate");
+                if (hasShowcaseYoko || hasShowcaseTate) {
+                    char offlineProbes[12][128];
+                    const size_t nProbes = engines::PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+                        cleanSystem.c_str(),
+                        primaryFolder.c_str(),
+                        secondaryFolder.c_str(),
+                        localStemBuf,
+                        cleanGameStripped,
+                        gameRaw,
+                        isTatePanel,
+                        offlineProbes,
+                        12U
+                    );
+                    char lastCheckedParent[80] = "";
+                    bool lastParentExists = false;
+                    for (size_t pi = 0U; pi < nProbes; ++pi) {
+                        const char* candGif = offlineProbes[pi];
+                        if (!hasShowcaseTate && strncmp(candGif, "/showcase_tate/", 15) == 0) continue;
+                        if (!hasShowcaseYoko && strncmp(candGif, "/showcase/", 10) == 0) continue;
+
+                        const char* lastSlash = strrchr(candGif, '/');
+                        if (!lastSlash) continue;
+                        const size_t parentLen = static_cast<size_t>(lastSlash - candGif);
+                        if (parentLen == 0U || parentLen >= sizeof(lastCheckedParent)) continue;
+                        if (strncmp(lastCheckedParent, candGif, parentLen) != 0 ||
+                            lastCheckedParent[parentLen] != '\0') {
+                            memcpy(lastCheckedParent, candGif, parentLen);
+                            lastCheckedParent[parentLen] = '\0';
+                            lastParentExists = sd.exists(lastCheckedParent);
+                        }
+                        if (lastParentExists && sd.exists(candGif)) {
+                            copySafeCStr(foundOfflineShowcasePath, sizeof(foundOfflineShowcasePath), candGif);
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 #endif
 
     if (reqId != currentRequestId) return;
+
+    const bool hasPsram = syncHasPsram();
+    if (isPlaying && gameRaw[0] != '\0') {
+        if (hasPsram) {
+            if (foundOfflineShowcasePath[0] != '\0') {
+                cancelInGameShowcaseSession();
+                copySafeCStr(m_offlineShowcaseGifPath, sizeof(m_offlineShowcaseGifPath), foundOfflineShowcasePath);
+                m_offlineShowcaseState.hasOfflineGif = true;
+                m_offlineShowcaseState.gameStartedAtMs = m_gameStartedAtMs;
+                LOGI(
+                    "RetroFrontend",
+                    "Offline In-Game Showcase GIF detected on SD: %s (cycle=%s, 0 network calls)",
+                    m_offlineShowcaseGifPath,
+                    mqttConfig.ingame_cycle_mode.c_str()
+                );
+            } else {
+                startInGameShowcaseSession(cleanSystem, String(gameRaw), String(titleRaw));
+            }
+        } else if (!mqttConfig.ingame_showcase_enabled) {
+            cancelInGameShowcaseSession();
+        }
+    }
 
     if (foundArtPath[0] != '\0' && tryPlayMarqueePath(foundArtPath)) {
         LOGI("RetroFrontend", "Playing cached Pixelcade art: %s", foundArtPath);
@@ -3426,9 +3630,10 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     const char* artStem = localStemBuf[0] != '\0' ? localStemBuf : game.c_str();
     const uint32_t negHash = (primaryEmpty && secondaryEmpty) ? 0U : hashArtKey(effectivePrimary, artStem);
     const bool knownNoArt = (primaryEmpty && secondaryEmpty) || isMissingArtHashCached(negHash);
+    const bool needAsyncOfflineProbe = (!hasPsram && isPlaying && mqttConfig.ingame_showcase_enabled && gameRaw[0] != '\0');
 
     prepareOrDeferCyanTitleBanner(titleRaw, game.c_str(), reqId, /*forceImmediate=*/knownNoArt);
-    if (knownNoArt) {
+    if (knownNoArt && !needAsyncOfflineProbe) {
         return;
     }
 
@@ -3441,7 +3646,10 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         reqId,
         negHash,
         false,
-        /*immediate=*/isPlaying
+        /*immediate=*/isPlaying,
+        cleanSystem.c_str(),
+        needAsyncOfflineProbe,
+        /*skipArtLookup=*/knownNoArt
     );
 }
 
@@ -3468,7 +3676,7 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
 
     char foundArtPath[192] = "";
 #if AM_CAP_PSRAM_FEATURES
-    if (hardwareHAL.capabilities().hasPsram) {
+    if (syncHasPsram()) {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard && sysStem[0] != '\0') {
             char defaultStem[104] = "";
@@ -3535,7 +3743,7 @@ void FrontendSyncEngine::processWorkerArtJob(
     uint32_t& lastArtActivityMs
 ) {
 #if defined(ESP32) && !defined(UNIT_TEST)
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     auto isCancelled = [&]() -> bool {
         return m_workerStopRequested.load(std::memory_order_acquire) ||
                (m_activeArtReqId.load(std::memory_order_acquire) != job.reqId) ||
@@ -3559,6 +3767,8 @@ void FrontendSyncEngine::processWorkerArtJob(
         char dirCand0[80] = "";
         char dirCand1[80] = "";
         char probe[224] = "";
+        char offlineShowcasePath[128] = "";
+        char offlineProbes[12][128] = {};
     };
     std::unique_ptr<WorkerArtScratch> scratch(new (std::nothrow) WorkerArtScratch());
     if (!scratch) return;
@@ -3634,7 +3844,7 @@ void FrontendSyncEngine::processWorkerArtJob(
     };
 
     // Fast offline SD check for system logos (`cps1.png`, `snes.png`, `default-*`, + mapped `sysVariants`) on Core 0
-    if (job.isSystem) {
+    if (job.isSystem && !job.skipArtLookup) {
         const char* localSrc = (strncmp(job.localStem, "sys_", 4) == 0 && job.localStem[4] != '\0')
             ? (job.localStem + 4)
             : job.localStem;
@@ -3755,7 +3965,8 @@ void FrontendSyncEngine::processWorkerArtJob(
         hasSecondary ? (preferSecondaryFirst ? job.primaryFolder : job.secondaryFolder) : nullptr
     };
 
-    for (size_t fi = 0U; fi < 2U && !downloaded; ++fi) {
+    const size_t maxArtFolders = job.skipArtLookup ? 0U : 2U;
+    for (size_t fi = 0U; fi < maxArtFolders && !downloaded; ++fi) {
         const char* folder = foldersToSearch[fi];
         if (!folder || folder[0] == '\0') continue;
         if (isCancelled()) return;
@@ -3937,6 +4148,81 @@ void FrontendSyncEngine::processWorkerArtJob(
         }
     }
 
+    if (job.probeOfflineShowcase && !isCancelled()) {
+        uint16_t workerPanelW = 128U;
+        uint16_t workerPanelH = 32U;
+        for (int i = 0; i < 4; ++i) {
+            uint32_t s1 = m_cfgSeq.load(std::memory_order_acquire);
+            if ((s1 & 1U) != 0U) continue;
+            workerPanelW = m_workerCfg.panelW;
+            workerPanelH = m_workerCfg.panelH;
+            uint32_t s2 = m_cfgSeq.load(std::memory_order_acquire);
+            if (s1 == s2) break;
+        }
+        const bool isTatePanel = (workerPanelH > workerPanelW);
+        bool hasShowcaseYoko = false;
+        bool hasShowcaseTate = false;
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) {
+                hasShowcaseYoko = sd.exists("/showcase");
+                if (isTatePanel) {
+                    hasShowcaseTate = sd.exists("/showcase_tate");
+                }
+            }
+        }
+        if ((hasShowcaseYoko || hasShowcaseTate) && !isCancelled()) {
+            const String fallbackPrim = (job.primaryFolder[0] != '\0')
+                ? String()
+                : mapSystemToPixelcadeFolder(String(job.cleanSystem));
+            const char* probePrim = (job.primaryFolder[0] != '\0') ? job.primaryFolder : fallbackPrim.c_str();
+            const size_t nProbes = engines::PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+                job.cleanSystem,
+                probePrim,
+                job.secondaryFolder,
+                job.localStem,
+                scratch->cleanGameStripped,
+                job.query,
+                isTatePanel,
+                scratch->offlineProbes,
+                12U
+            );
+            char lastCheckedParent[80] = "";
+            bool lastParentExists = false;
+            for (size_t pi = 0U; pi < nProbes && !isCancelled(); ++pi) {
+                const char* candGif = scratch->offlineProbes[pi];
+                if (!hasShowcaseTate && strncmp(candGif, "/showcase_tate/", 15) == 0) continue;
+                if (!hasShowcaseYoko && strncmp(candGif, "/showcase/", 10) == 0) continue;
+
+                const char* lastSlash = strrchr(candGif, '/');
+                if (!lastSlash) continue;
+                const size_t parentLen = static_cast<size_t>(lastSlash - candGif);
+                if (parentLen == 0U || parentLen >= sizeof(lastCheckedParent)) continue;
+
+                bool foundCand = false;
+                {
+                    SdLockGuard guard(pdMS_TO_TICKS(500));
+                    if (guard) {
+                        if (strncmp(lastCheckedParent, candGif, parentLen) != 0 ||
+                            lastCheckedParent[parentLen] != '\0') {
+                            memcpy(lastCheckedParent, candGif, parentLen);
+                            lastCheckedParent[parentLen] = '\0';
+                            lastParentExists = sd.exists(lastCheckedParent);
+                        }
+                        if (lastParentExists && sd.exists(candGif)) {
+                            foundCand = true;
+                        }
+                    }
+                }
+                esp_task_wdt_reset();
+                if (foundCand) {
+                    copySafeCStr(scratch->offlineShowcasePath, sizeof(scratch->offlineShowcasePath), candGif);
+                    break;
+                }
+            }
+        }
+    }
+
     if (isCancelled()) {
         if (m_preopenedArtReqId == job.reqId) {
             closePreopenedArtFile();
@@ -3946,9 +4232,12 @@ void FrontendSyncEngine::processWorkerArtJob(
 
     m_artResultSeq.fetch_add(1U, std::memory_order_acq_rel);
     copySafeCStr(m_artResultSlot.savedPath, sizeof(m_artResultSlot.savedPath), downloaded ? scratch->savedPath : "");
+    copySafeCStr(m_artResultSlot.offlineShowcasePath, sizeof(m_artResultSlot.offlineShowcasePath), scratch->offlineShowcasePath);
     m_artResultSlot.reqId = job.reqId;
-    m_artResultSlot.missingHash = (!downloaded && allFoldersConfirmedMiss) ? job.negHash : 0U;
+    m_artResultSlot.missingHash = (!job.skipArtLookup && !downloaded && allFoldersConfirmedMiss) ? job.negHash : 0U;
     m_artResultSlot.downloaded = downloaded;
+    m_artResultSlot.probedOfflineShowcase = job.probeOfflineShowcase;
+    m_artResultSlot.skipArtLookup = job.skipArtLookup;
     m_artResultSeq.fetch_add(1U, std::memory_order_release);
     m_artResultPending.store(true, std::memory_order_release);
 #else
@@ -4024,7 +4313,7 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     outDefinitive404 = sdChecked;
     return false;
 #else
-    if (!hardwareHAL.capabilities().hasPsram || WiFi.status() != WL_CONNECTED) {
+    if (!syncHasPsram() || WiFi.status() != WL_CONNECTED) {
         outDefinitive404 = sdChecked;
         return false;
     }
@@ -4246,7 +4535,7 @@ bool FrontendSyncEngine::binarySearchCatalogForGameJob(
     const char* exts[2] = { ".png", ".gif" };
 
 #if AM_CAP_PSRAM_FEATURES
-    if (hardwareHAL.capabilities().hasPsram &&
+    if (syncHasPsram() &&
         m_cachedCatalogPsram != nullptr &&
         m_cachedCatalogLen >= 4U &&
         strcmp(m_cachedCatalogPath, catalogPath) == 0) {
@@ -4405,7 +4694,7 @@ bool FrontendSyncEngine::findMatchInCatalogFile(
     bool scannedFromPsram = false;
 
 #if AM_CAP_PSRAM_FEATURES
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     if (hasPsram) {
         if (!m_cachedCatalogPsram || m_cachedCatalogLen < 4U ||
             strcmp(m_cachedCatalogPath, catalogPath) != 0) {
@@ -4615,7 +4904,7 @@ bool FrontendSyncEngine::downloadExactPixelcadeFile(
     if (outDefinitive404) *outDefinitive404 = false;
     if (outPermanentSkip) *outPermanentSkip = false;
 #if defined(ESP32) && !defined(UNIT_TEST) && AM_CAP_PSRAM_FEATURES
-    if (!hardwareHAL.capabilities().hasPsram) {
+    if (!syncHasPsram()) {
         return false;
     }
     if (!remoteFolder || !remoteFilename || !saveFolder || !localStem ||
@@ -4690,7 +4979,7 @@ bool FrontendSyncEngine::downloadExactPixelcadeFile(
         return false;
     }
 
-    const bool hasPsram = hardwareHAL.capabilities().hasPsram;
+    const bool hasPsram = syncHasPsram();
     const size_t maxArtBytes = hasPsram ? (768U * 1024U) : (256U * 1024U);
     const size_t expectedLen = resp.contentLength();
     if (expectedLen > maxArtBytes) {
@@ -4898,11 +5187,13 @@ std::vector<FrontendSyncEngine::SystemVariant> FrontendSyncEngine::getSystemName
     return engines::PixelcadeArtResolver::getSystemNameVariants(rawSystem);
 }
 
+#if AM_CAP_PSRAM_FEATURES
 std::vector<FrontendSyncEngine::SystemVariant> FrontendSyncEngine::getSystemNameVariantsMapped(
     const std::map<String, std::vector<String>>& mappings,
     const String& rawSystem) {
     return engines::PixelcadeArtResolver::getSystemNameVariantsMapped(mappings, rawSystem);
 }
+#endif
 
 String FrontendSyncEngine::mapSystemToPixelcadeFolder(const String& systemId) {
     return engines::PixelcadeArtResolver::mapSystemToPixelcadeFolder(systemId);
@@ -4982,10 +5273,10 @@ void FrontendSyncEngine::recordMissingCatalogHash(uint32_t needle) {
     m_missingCatalogWriteIdx = static_cast<uint8_t>((m_missingCatalogWriteIdx + 1U) % MISSING_CATALOG_CACHE_SIZE);
 }
 
+#if AM_CAP_PSRAM_FEATURES
 std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
     std::map<String, std::vector<String>> mappings;
-#if AM_CAP_PSRAM_FEATURES
-    if (!hardwareHAL.capabilities().hasPsram) {
+    if (!syncHasPsram()) {
         return mappings;
     }
 
@@ -5074,6 +5365,6 @@ std::map<String, std::vector<String>> FrontendSyncEngine::loadMappingsFromSD() {
             }
         }
     }
-#endif
     return mappings;
 }
+#endif

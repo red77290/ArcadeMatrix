@@ -17,6 +17,7 @@
 #include "core/net/ShowcaseDiscovery.h"
 #include "engines/showcase/ShowcaseStreamPlayer.h"
 #include "engines/GNewsTickerUtils.h"
+#include "engines/FighterStreamUtils.h"
 #include "engines/PixelcadeArtResolver.h"
 #include "engines/WebUiSyncEngine.h"
 #include "services/IconService.h"
@@ -5680,6 +5681,533 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.onWorkerResultForCurrentReq(") != std::string::npos);
 }
 
+void test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract(void) {
+    // 1. Exhaustive bit-exactness across all 65,536 RGB565 colors (4 x 256x64 slices),
+    //    all BCM depths 2..8 (specifically 4-bit, 8-bit, and generic depths), and rotations 0 / 180,
+    //    preserving non-RGB control bits (bits 6..15: LAT, OE, ABCDE).
+    constexpr uint16_t kW = 256U;
+    constexpr uint16_t kH = 64U;
+    constexpr uint8_t kRpf = 32U;
+
+    std::vector<uint16_t> canvas(static_cast<size_t>(kW) * kH);
+
+    for (uint8_t depth = 2U; depth <= 8U; ++depth) {
+        uint8_t lutR[32] = {};
+        uint8_t lutG[64] = {};
+        uint8_t lutB[32] = {};
+        Hub75BulkEncoder::generateLuts(depth, lutR, lutG, lutB);
+
+        for (uint32_t slice = 0U; slice < 4U; ++slice) {
+            const uint32_t baseColor = slice * (static_cast<uint32_t>(kW) * kH);
+            for (size_t i = 0; i < canvas.size(); ++i) {
+                canvas[i] = static_cast<uint16_t>((baseColor + i) & 0xFFFFU);
+            }
+
+            for (int rotIdx = 0; rotIdx < 2; ++rotIdx) {
+                const bool rot180 = (rotIdx == 1);
+                std::vector<uint16_t> actualFb(static_cast<size_t>(kRpf) * depth * kW);
+                for (size_t i = 0; i < actualFb.size(); ++i) {
+                    actualFb[i] = static_cast<uint16_t>(((i * 251U) << 6U) & HUB75_BITMASK_RGB12_CLEAR);
+                }
+                const std::vector<uint16_t> ctrlSnapshot = actualFb;
+
+                struct AccCtx {
+                    uint16_t* base;
+                    uint8_t depth;
+                    uint16_t width;
+                } ctx{actualFb.data(), depth, kW};
+
+                auto accessor = [](void* raw, uint8_t row, uint8_t plane) -> uint16_t* {
+                    auto* c = static_cast<AccCtx*>(raw);
+                    return c->base + (static_cast<size_t>(row) * c->depth + plane) * c->width;
+                };
+
+                Hub75EncodingParams params;
+                params.colorDepth = depth;
+                params.rowsPerFrame = kRpf;
+                params.width = kW;
+                params.height = kH;
+                params.lutR = lutR;
+                params.lutG = lutG;
+                params.lutB = lutB;
+                params.rotation = rot180 ? 2U : 0U;
+
+                Hub75BulkEncoder::encode(canvas.data(), kW, accessor, &ctx, params);
+
+                for (uint8_t y = 0; y < kRpf; ++y) {
+                    const uint16_t* sTop = rot180
+                        ? (canvas.data() + static_cast<size_t>(kH - 1U - y) * kW)
+                        : (canvas.data() + static_cast<size_t>(y) * kW);
+                    const uint16_t* sBot = rot180
+                        ? (canvas.data() + static_cast<size_t>(kH - 1U - (y + kRpf)) * kW)
+                        : (canvas.data() + static_cast<size_t>(y + kRpf) * kW);
+
+                    for (uint16_t x = 0; x < kW; ++x) {
+                        const uint16_t sx = rot180 ? static_cast<uint16_t>(kW - 1U - x) : x;
+                        const uint16_t c1 = sTop[sx];
+                        const uint16_t c2 = sBot[sx];
+                        const uint8_t r1 = lutR[(c1 >> 11) & 0x1FU];
+                        const uint8_t g1 = lutG[(c1 >> 5) & 0x3FU];
+                        const uint8_t b1 = lutB[c1 & 0x1FU];
+                        const uint8_t r2 = lutR[(c2 >> 11) & 0x1FU];
+                        const uint8_t g2 = lutG[(c2 >> 5) & 0x3FU];
+                        const uint8_t b2 = lutB[c2 & 0x1FU];
+                        const uint16_t ax = static_cast<uint16_t>(MATRIX_TX_ADJUST(x));
+
+                        for (uint8_t p = 0; p < depth; ++p) {
+                            const size_t idx = (static_cast<size_t>(y) * depth + p) * kW + ax;
+                            const uint16_t expectedRgb =
+                                static_cast<uint16_t>((r1 >> p) & 1U) |
+                                (static_cast<uint16_t>((g1 >> p) & 1U) << 1U) |
+                                (static_cast<uint16_t>((b1 >> p) & 1U) << 2U) |
+                                (static_cast<uint16_t>((r2 >> p) & 1U) << 3U) |
+                                (static_cast<uint16_t>((g2 >> p) & 1U) << 4U) |
+                                (static_cast<uint16_t>((b2 >> p) & 1U) << 5U);
+                            const uint16_t expectedWord =
+                                static_cast<uint16_t>((ctrlSnapshot[idx] & HUB75_BITMASK_RGB12_CLEAR) | expectedRgb);
+                            TEST_ASSERT_EQUAL_HEX16(expectedWord, actualFb[idx]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Verify constant-time 64-bit byte-to-planes bit spreading across all 256 byte values (0x00..0xFF)
+    for (uint32_t base = 0U; base < 256U; base += 64U) {
+        uint8_t probeR[32] = {};
+        uint8_t probeG[64] = {};
+        uint8_t probeB[32] = {};
+        for (uint32_t i = 0U; i < 64U; ++i) {
+            probeG[i] = static_cast<uint8_t>(base + i);
+        }
+        for (uint32_t i = 0U; i < 32U; ++i) {
+            probeR[i] = static_cast<uint8_t>(base + i);
+            probeB[i] = static_cast<uint8_t>(base + 32U + i);
+        }
+        Hub75SpreadLuts64 spread{};
+        Hub75BulkEncoder::generateSpreadLuts64(probeR, probeG, probeB, spread);
+        for (uint32_t i = 0U; i < 64U; ++i) {
+            const uint8_t v = probeG[i];
+            uint64_t expectedG = 0ULL;
+            for (uint8_t p = 0U; p < 8U; ++p) {
+                expectedG |= static_cast<uint64_t>((v >> p) & 1U) << (p * 8U + 1U);
+            }
+            TEST_ASSERT_EQUAL_UINT64(expectedG, spread.g[i]);
+        }
+    }
+
+    // 3. Structural contract: AM_CAP_HOT_IRAM, universal dirtyScanRows, and shadowGen invalidation guard
+    const std::string buildCaps = readRepoFileForNativeTest("src/hal/BuildCapabilities.h");
+    const std::string hubHdr = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.h");
+    const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
+    const std::string surfCpp = readRepoFileForNativeTest("src/core/drawing/CanvasBufferedSurface.cpp");
+    const std::string backendCpp = readRepoFileForNativeTest("src/core/drawing/Hub75PresentationBackend.cpp");
+    const std::string dmdzCpp = readRepoFileForNativeTest("src/core/drawing/DmdzStreamDecoder.cpp");
+
+    TEST_ASSERT_TRUE(buildCaps.find("#define AM_HOT_IRAM IRAM_ATTR") != std::string::npos);
+    TEST_ASSERT_TRUE(buildCaps.find("#define AM_HOT_DRAM DRAM_ATTR") != std::string::npos);
+    TEST_ASSERT_TRUE(hubHdr.find("static AM_HOT_IRAM uint32_t encode(") != std::string::npos);
+    TEST_ASSERT_TRUE(hubCpp.find("spreadNibblePlanes24") != std::string::npos);
+    TEST_ASSERT_TRUE(surfCpp.find("CONFIG_IDF_TARGET_ESP32S3") == std::string::npos);
+    TEST_ASSERT_TRUE(backendCpp.find("curPanel->shadowGen()") != std::string::npos);
+    TEST_ASSERT_TRUE(dmdzCpp.find("AM_HOT_DRAM const int8_t kTDiffVecs") != std::string::npos);
+}
+
+void test_offline_showcase_gif_probe_paths_and_cycle_modes(void) {
+    using engines::OfflineShowcaseCycleAction;
+    using engines::OfflineShowcaseCycleState;
+    using engines::PixelcadeArtResolver;
+
+    // 1. YOKO path probing: canonical system (`megadrive`) precedes Pixelcade alias (`genesis`) with deduplication
+    char yokoPaths[12][128];
+    const size_t nYoko = PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+        "megadrive",
+        "genesis",
+        "megadrive",
+        "sonic_2_world",
+        "Sonic 2",
+        "./roms/megadrive/Sonic 2 (World).md",
+        false,
+        yokoPaths,
+        12U
+    );
+    TEST_ASSERT_EQUAL_UINT32(6U, static_cast<uint32_t>(nYoko));
+    TEST_ASSERT_EQUAL_STRING("/showcase/megadrive/sonic_2_world.gif", yokoPaths[0]);
+    TEST_ASSERT_EQUAL_STRING("/showcase/megadrive/Sonic 2.gif", yokoPaths[1]);
+    TEST_ASSERT_EQUAL_STRING("/showcase/megadrive/Sonic 2 (World).gif", yokoPaths[2]);
+    TEST_ASSERT_EQUAL_STRING("/showcase/genesis/sonic_2_world.gif", yokoPaths[3]);
+
+    // 2. TATE path probing: `/showcase_tate` probed first, then `/showcase` fallback
+    char tatePaths[12][128];
+    const size_t nTate = PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+        "neogeo",
+        "neogeo",
+        "mame",
+        "mslugx",
+        "mslugx",
+        "mslugx.zip",
+        true,
+        tatePaths,
+        12U
+    );
+    TEST_ASSERT_EQUAL_UINT32(4U, static_cast<uint32_t>(nTate));
+    TEST_ASSERT_EQUAL_STRING("/showcase_tate/neogeo/mslugx.gif", tatePaths[0]);
+    TEST_ASSERT_EQUAL_STRING("/showcase_tate/mame/mslugx.gif", tatePaths[1]);
+    TEST_ASSERT_EQUAL_STRING("/showcase/neogeo/mslugx.gif", tatePaths[2]);
+    TEST_ASSERT_EQUAL_STRING("/showcase/mame/mslugx.gif", tatePaths[3]);
+
+    // 3. `once` cycle mode: waits 3.5s marquee dwell -> plays 1 full loop -> restores marquee permanently
+    OfflineShowcaseCycleState st{};
+    st.hasOfflineGif = true;
+    st.gameStartedAtMs = 1000U;
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(st, 4400U, 0U, true, false, "once", 30U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(st, 4500U, 0U, true, false, "once", 30U))
+    );
+    TEST_ASSERT_TRUE(st.isPlayingOfflineGif);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(st, 9000U, 0U, true, false, "once", 30U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::RestoreMarquee),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(st, 12000U, 1U, true, false, "once", 30U))
+    );
+    TEST_ASSERT_FALSE(st.isPlayingOfflineGif);
+    TEST_ASSERT_TRUE(st.completedOnce);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(st, 60000U, 0U, true, false, "once", 30U))
+    );
+
+    // 4. `alternating` + SyncCard preemption + `loop` mode
+    OfflineShowcaseCycleState altSt{};
+    altSt.hasOfflineGif = true;
+    altSt.gameStartedAtMs = 100U;
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 4000U, 0U, true, false, "alternating", 10U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::RestoreMarquee),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 9000U, 1U, true, false, "alternating", 10U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 18999U, 0U, true, false, "alternating", 10U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 19000U, 0U, true, false, "alternating", 10U))
+    );
+    // SyncCard preemption cleanly yields and resumes once card finishes
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 20000U, 0U, true, true, "loop", 10U))
+    );
+    TEST_ASSERT_FALSE(altSt.isPlayingOfflineGif);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 28000U, 0U, true, false, "loop", 10U))
+    );
+    // `loop` keeps playing across loop completions
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(altSt, 35000U, 3U, true, false, "loop", 10U))
+    );
+    TEST_ASSERT_TRUE(altSt.isPlayingOfflineGif);
+}
+
+void test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cases(void) {
+    using engines::OfflineShowcaseCycleAction;
+    using engines::OfflineShowcaseCycleState;
+    using engines::PixelcadeArtResolver;
+
+    // 1. Virtual collection extraction (`favorites` + `/recalbox/share/roms/cps2/ssf2t.zip` -> `cps2`)
+    String extractedSys = PixelcadeArtResolver::extractSystemFromRomPath(
+        "favorites",
+        "/recalbox/share/roms/cps2/SSF2T.ZIP"
+    );
+    TEST_ASSERT_EQUAL_STRING("cps2", extractedSys.c_str());
+
+    char localStem[96] = {0};
+    char strippedStem[96] = {0};
+    PixelcadeArtResolver::sanitizeLocalStem("SSF2T.ZIP", localStem, sizeof(localStem));
+    PixelcadeArtResolver::stripRomOrArtExtensionAndTags("SSF2T.ZIP", strippedStem, sizeof(strippedStem));
+
+    // Bounded maxPaths = 2 must never overflow caller's fixed stack buffer
+    char boundedPaths[2][128];
+    const size_t nBounded = PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+        extractedSys.c_str(),
+        PixelcadeArtResolver::mapSystemToPixelcadeFolder(extractedSys).c_str(),
+        PixelcadeArtResolver::getSecondaryPixelcadeFolder(extractedSys).c_str(),
+        localStem,
+        strippedStem,
+        "SSF2T.ZIP",
+        /*isTate=*/true,
+        boundedPaths,
+        2U
+    );
+    TEST_ASSERT_EQUAL_UINT32(2U, static_cast<uint32_t>(nBounded));
+    TEST_ASSERT_EQUAL_STRING("/showcase_tate/cps2/SSF2T.gif", boundedPaths[0]);
+
+    // 2. Full 4-Tier DisplayArbiter + OfflineShowcaseCycleState E2E:
+    //    Rotation Clock (P10) -> GIF Marquee (P40) -> 3.5s Dwell -> OfflineGif (P40)
+    //    -> SyncCard INGAME_SHOWCASE (P45) -> RetroAchievements SYNC_CELEBRATION (P55)
+    //    -> Unwind back to INGAME_SHOWCASE -> Unwind back to OfflineGif -> Loop Done -> RestoreMarquee
+    //    -> Game Stopped -> Exact return to Rotation Clock (P10)!
+    DisplayArbiter arbiter;
+    arbiter.submitRequest(DisplayRequest{
+        DisplaySourceId::ROTATION,
+        DisplayPriority::ROTATION,
+        RequestLifecycle::UNTIL_CANCELLED,
+        false,
+        1U,
+        EngineHandle("clock", "clock_main")
+    });
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, arbiter.evaluate().sourceId);
+
+    const uint32_t launchMs = millis();
+    OfflineShowcaseCycleState cyc{};
+    cyc.hasOfflineGif = true;
+    cyc.gameStartedAtMs = launchMs;
+
+    // Game launched: Marquee GIF submitted at MQTT priority 40 preempts Rotation
+    arbiter.submitRequest(DisplayRequest{
+        DisplaySourceId::GIF,
+        DisplayPriority::MQTT,
+        RequestLifecycle::UNTIL_CANCELLED,
+        true,
+        2U,
+        EngineHandle("gifs", "gifs_marquee")
+    });
+    TEST_ASSERT_EQUAL(DisplaySourceId::GIF, arbiter.evaluate().sourceId);
+
+    // After 3.6s dwell, OfflineShowcaseCycle switches GIF source to `/showcase_tate/cps2/ssf2t.gif`
+    advanceVirtualMillis(3600);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(cyc, millis(), 0U, true, false, "once", 15U))
+    );
+    TEST_ASSERT_TRUE(cyc.isPlayingOfflineGif);
+
+    // SyncMeta arrives (`HallOfFame` / `RA` card at INGAME_SHOWCASE priority 45) -> preempts OfflineGif cleanly
+    arbiter.submitRequest(DisplayRequest(
+        DisplaySourceId::INGAME_SHOWCASE,
+        DisplayPriority::INGAME_SHOWCASE,
+        RequestLifecycle::TIMED,
+        true,
+        3U,
+        EngineHandle("ingame_showcase", "ingame_sync_cards"),
+        6000U,
+        millis(),
+        false,
+        true,
+        true
+    ), true);
+    TEST_ASSERT_EQUAL(DisplaySourceId::INGAME_SHOWCASE, arbiter.evaluate().sourceId);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(cyc, millis(), 0U, true, true, "once", 15U))
+    );
+    TEST_ASSERT_FALSE(cyc.isPlayingOfflineGif);
+
+    // Trophy unlocked mid-card -> SYNC_CELEBRATION (priority 55, 5000ms) preempts INGAME_SHOWCASE!
+    arbiter.submitRequest(DisplayRequest(
+        DisplaySourceId::SYNC_CELEBRATION,
+        DisplayPriority::SYNC_CELEBRATION,
+        RequestLifecycle::TIMED,
+        true,
+        4U,
+        EngineHandle("sync_celebration", "sync_celeb"),
+        5000U,
+        millis(),
+        false,
+        true,
+        true
+    ), true);
+    TEST_ASSERT_EQUAL(DisplaySourceId::SYNC_CELEBRATION, arbiter.evaluate().sourceId);
+
+    // Advance 5200ms -> SYNC_CELEBRATION expires, INGAME_SHOWCASE still has ~800ms left -> resumes INGAME_SHOWCASE
+    advanceVirtualMillis(5200);
+    TEST_ASSERT_EQUAL(DisplaySourceId::INGAME_SHOWCASE, arbiter.evaluate().sourceId);
+
+    // Advance 1000ms -> INGAME_SHOWCASE expires -> back to GIF slot -> OfflineShowcaseCycle resumes OfflineGif!
+    advanceVirtualMillis(1000);
+    TEST_ASSERT_EQUAL(DisplaySourceId::GIF, arbiter.evaluate().sourceId);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(cyc, millis(), 0U, true, false, "once", 15U))
+    );
+    TEST_ASSERT_TRUE(cyc.isPlayingOfflineGif);
+
+    // OfflineGif completes 1 loop in `once` mode -> restores companion marquee permanently
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::RestoreMarquee),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(cyc, millis(), 1U, true, false, "once", 15U))
+    );
+    TEST_ASSERT_TRUE(cyc.completedOnce);
+
+    // Console exits game / powers down (`cancelRequest(GIF)`) -> exact unwind back to Rotation Clock (P10)
+    arbiter.cancelRequest(DisplaySourceId::GIF);
+    DisplayDecision dFinal = arbiter.evaluate();
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, dFinal.sourceId);
+    TEST_ASSERT_FALSE(arbiter.hasActiveSource(DisplaySourceId::GIF));
+    TEST_ASSERT_FALSE(arbiter.hasActiveSource(DisplaySourceId::INGAME_SHOWCASE));
+    TEST_ASSERT_FALSE(arbiter.hasActiveSource(DisplaySourceId::SYNC_CELEBRATION));
+
+    // 3. Structural contract: non-PSRAM esp32dev offloads `/showcase[_tate]` probe to Core 0 worker
+    //    and triggers in-place DMA pipeline re-evaluation when switching static 8-bit PNG <-> animated GIF
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const std::string runtimeCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("needAsyncOfflineProbe") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("res.probedOfflineShowcase") != std::string::npos);
+    TEST_ASSERT_TRUE(runtimeCpp.find("consumePipelineReevalRequest()") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("m_needsPipelineReeval = true") != std::string::npos);
+}
+
+void test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards(void) {
+    struct MemStream {
+        const char* data;
+        size_t len;
+        size_t pos;
+        size_t maxChunk;
+        static int read(void* raw, uint8_t* dst, size_t n) {
+            MemStream* s = static_cast<MemStream*>(raw);
+            if (!s || s->pos >= s->len) return 0;
+            size_t avail = s->len - s->pos;
+            size_t cap = (s->maxChunk > 0U && s->maxChunk < n) ? s->maxChunk : n;
+            size_t take = (avail < cap) ? avail : cap;
+            memcpy(dst, s->data + s->pos, take);
+            s->pos += take;
+            return static_cast<int>(take);
+        }
+        static bool seek(void* raw, uint32_t off) {
+            MemStream* s = static_cast<MemStream*>(raw);
+            if (!s || off > s->len) return false;
+            s->pos = off;
+            return true;
+        }
+    };
+
+    struct DetRng {
+        uint32_t state;
+        static uint32_t next(void* raw) {
+            DetRng* r = static_cast<DetRng*>(raw);
+            r->state = r->state * 1664525U + 1013904223U;
+            return r->state >> 8U;
+        }
+    };
+
+    // 1. Multi-chunk streaming reservoir sampling with comments, hidden entries, CRLF, and >= 0.80 height matching
+    const char* kIndexCsv =
+        "# Comment line\r\n"
+        ".DS_Store,32,32,16,32,0\r\n"
+        "ryu,31,31,15,42,0\r\n"
+        "ken,31,31,15,44,0\r\n"
+        "chunli,29,30,16,46,1\r\n"
+        "servbot_chibi,14,18,10,20,4\r\n"
+        "sagat_64hd,64,66,30,92,2\r\n";
+
+    MemStream stream{kIndexCsv, strlen(kIndexCsv), 0U, 19U}; // Force tiny 19-byte chunks across line boundaries
+    DetRng rng{0x12345678U};
+    FighterStreamUtils::FighterMeta p1, p2;
+    int totalValid = 0;
+    int rejectedOversize = 0;
+
+    // Classic ESP32 (`maxRenderedHeight = 48`): `sagat_64hd` (rendered H=64) is rejected, 4 valid `<= 32px` fighters remain
+    TEST_ASSERT_TRUE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream, &rng, p1, p2, totalValid, nullptr, /*maxRenderedHeight=*/48, &rejectedOversize
+    ));
+    TEST_ASSERT_EQUAL_INT(4, totalValid);
+    TEST_ASSERT_EQUAL_INT(1, rejectedOversize);
+    TEST_ASSERT_TRUE(strcmp(p1.name, p2.name) != 0);
+    TEST_ASSERT_TRUE(strcmp(p1.name, "sagat_64hd") != 0);
+    TEST_ASSERT_TRUE(strcmp(p2.name, "sagat_64hd") != 0);
+
+    // Accidental pure `fighters_64` pack on classic ESP32 -> 0 valid fighters, rejectedOversize == 2, returns false cleanly
+    const char* kOnly64Csv = "ryu64,62,64,30,88,2\nken64,62,64,30,90,2\n";
+    MemStream stream64{kOnly64Csv, strlen(kOnly64Csv), 0U, 64U};
+    TEST_ASSERT_FALSE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream64, &rng, p1, p2, totalValid, nullptr, /*maxRenderedHeight=*/48, &rejectedOversize
+    ));
+    TEST_ASSERT_EQUAL_INT(0, totalValid);
+    TEST_ASSERT_EQUAL_INT(2, rejectedOversize);
+
+    // Cooperative abort flag stops streaming immediately
+    volatile bool abortNow = true;
+    stream.pos = 0U;
+    TEST_ASSERT_FALSE(FighterStreamUtils::selectFighterPairFromIndexStream(
+        &MemStream::read, &MemStream::seek, &DetRng::next,
+        &stream, &rng, p1, p2, totalValid, &abortNow, 48, &rejectedOversize
+    ));
+
+    // 2. Clipped sprite tile geometry: chibi, left/right off-screen walk-in, bottom leg crop, and 2x scale
+    FighterStreamUtils::StreamSpriteBox box;
+    int visY0 = 0, visY1 = 0;
+
+    // Chibi 20x20 centered on 128x32: compact 400-pixel tile (instead of 4,096 full-screen pixels!)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/40, /*cmdY=*/11, /*srcW=*/20U, /*srcH=*/20U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/400U, /*pixelOffset=*/0U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_INT16(40, box.dstX);
+    TEST_ASSERT_EQUAL_INT16(11, box.dstY);
+    TEST_ASSERT_EQUAL_UINT16(20U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(20U, box.h);
+    TEST_ASSERT_EQUAL_INT(0, visY0);
+    TEST_ASSERT_EQUAL_INT(20, visY1);
+
+    // Left walk-in (`cmdX = -18`, `srcW = 44`) + bottom leg crop (`cmdY = 2`, `srcH = 36` on `128x32`)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/-18, /*cmdY=*/2, /*srcW=*/44U, /*srcH=*/36U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/1408U, /*pixelOffset=*/400U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_INT16(0, box.dstX);
+    TEST_ASSERT_EQUAL_INT16(2, box.dstY);
+    TEST_ASSERT_EQUAL_UINT16(26U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(30U, box.h);
+    TEST_ASSERT_EQUAL_UINT16(400U, box.pixelOffset);
+    TEST_ASSERT_EQUAL_INT(0, visY0);
+    TEST_ASSERT_EQUAL_INT(30, visY1);
+
+    // Completely off-screen spawn (`cmdX = -44`) -> zero-area tile (`w = 0, h = 0`)
+    FighterStreamUtils::computeClippedSpriteBox(
+        /*cmdX=*/-44, /*cmdY=*/0, /*srcW=*/44U, /*srcH=*/32U,
+        /*screenW=*/128, /*screenH=*/32, /*scale=*/1, /*maxPixels=*/1408U, /*pixelOffset=*/0U,
+        box, visY0, visY1
+    );
+    TEST_ASSERT_EQUAL_UINT16(0U, box.w);
+    TEST_ASSERT_EQUAL_UINT16(0U, box.h);
+
+    // 3. Structural invariants preventing WDT reboots, Lifecycle0 stack overflow, and quarantine dual-instance leaks
+    const std::string lifecycleCpp = readRepoFileForNativeTest("src/core/Core0Lifecycle.cpp");
+    const std::string overlayHdr = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    const std::string fighterHdr = readRepoFileForNativeTest("src/engines/FighterEngine.h");
+    const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
+
+    TEST_ASSERT_TRUE(lifecycleCpp.find("4608") != std::string::npos);
+    TEST_ASSERT_TRUE(overlayHdr.find("Core0LifecycleDispatcher::instance().getQuarantineCount() > 0U") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterHdr.find("char filepath[64];") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("abortActiveFightFromCore0(") != std::string::npos);
+
+    const size_t composeCallPos = fighterCpp.find("self->composeStreamFrameOnCore0(lastComposedSeq, lastComposedEpoch);");
+    const size_t nextContinuePos = fighterCpp.find("continue;", composeCallPos);
+    TEST_ASSERT_TRUE(composeCallPos != std::string::npos && nextContinuePos != std::string::npos);
+    const std::string postComposeSlice = fighterCpp.substr(composeCallPos, nextContinuePos - composeCallPos);
+    TEST_ASSERT_TRUE(postComposeSlice.find("vTaskDelay(1);") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -5798,6 +6326,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev);
     RUN_TEST(test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync);
     RUN_TEST(test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner);
+    RUN_TEST(test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract);
+    RUN_TEST(test_offline_showcase_gif_probe_paths_and_cycle_modes);
+    RUN_TEST(test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cases);
+    RUN_TEST(test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards);
 
     return UNITY_END();
 }

@@ -18,6 +18,20 @@ Hub75PresentationBackend::Hub75PresentationBackend(MatrixEngine* engine, uint16_
     : _engine(engine), _width(width), _height(height), _colorDepth(colorDepth), _doubleBuffer(doubleBuffer) {
 }
 
+static AM_HOT_IRAM uint16_t* accessFastPanelRowPlane(void* ctx, uint8_t row, uint8_t plane) {
+    auto* p = static_cast<FastMatrixPanel*>(ctx);
+    return p ? p->getBackbufferRowPlane(row, plane) : nullptr;
+}
+
+#if defined(SPIRAM_DMA_BUFFER)
+static AM_HOT_IRAM void flushFastPanelRow(void* ctx, uint8_t row) {
+    auto* p = static_cast<FastMatrixPanel*>(ctx);
+    if (p) {
+        p->flushBackbufferRow(row);
+    }
+}
+#endif
+
 Hub75DmaTarget Hub75PresentationBackend::acquireDmaTarget() {
     Hub75DmaTarget target;
     target.width = _width;
@@ -30,17 +44,9 @@ Hub75DmaTarget Hub75PresentationBackend::acquireDmaTarget() {
 
     FastMatrixPanel* panel = _engine ? _engine->getFastPanel() : nullptr;
     if (panel) {
-        target.rowAccessor = [](void* ctx, uint8_t row, uint8_t plane) -> uint16_t* {
-            auto* p = static_cast<FastMatrixPanel*>(ctx);
-            return p ? p->getBackbufferRowPlane(row, plane) : nullptr;
-        };
+        target.rowAccessor = &accessFastPanelRowPlane;
 #if defined(SPIRAM_DMA_BUFFER)
-        target.rowFlush = [](void* ctx, uint8_t row) {
-            auto* p = static_cast<FastMatrixPanel*>(ctx);
-            if (p) {
-                p->flushBackbufferRow(row);
-            }
-        };
+        target.rowFlush = &flushFastPanelRow;
 #endif
         target.accessorCtx = panel;
         target.buffer = reinterpret_cast<uint8_t*>(panel->getBackbufferRowPlane(0, 0));
@@ -158,6 +164,7 @@ PresentationTiming Hub75PresentationBackend::commitFirstFrame() {
 #endif
     }
     panel->invalidateFastEncodeState();
+    _lastShadowGen = 0U;
 
     timing.result = PresentationResult::Ok;
     timing.totalPresentUs = micros() - t0;
@@ -305,7 +312,15 @@ PresentationTiming Hub75PresentationBackend::presentCanvas(
             _engine->setBlank(true);
         }
 
-        params.dirtyScanRows = dirtyScanRows;
+        uint32_t effectiveDirtyRows = dirtyScanRows;
+        if (FastMatrixPanel* curPanel = _engine->getFastPanel()) {
+            const uint32_t curShadowGen = curPanel->shadowGen();
+            if (curShadowGen != _lastShadowGen) {
+                effectiveDirtyRows = 0xFFFFFFFFU;
+                _lastShadowGen = curShadowGen;
+            }
+        }
+        params.dirtyScanRows = effectiveDirtyRows;
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
         Hub75SingleDmaScanChaser scanChaser;

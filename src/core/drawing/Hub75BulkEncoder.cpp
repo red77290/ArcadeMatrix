@@ -4,10 +4,6 @@
  */
 #include "Hub75BulkEncoder.h"
 
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC optimize("O2")
-#endif
-
 // Full 256-entry CIE 1931 perceptual lightness table for 8-bit output (0..255 -> 0..255)
 static const uint8_t s_cie1931_8bit[256] = {
       0,   0,   0,   0,   0,   1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,
@@ -28,7 +24,7 @@ static const uint8_t s_cie1931_8bit[256] = {
     218, 220, 223, 225, 228, 230, 232, 235, 237, 240, 242, 245, 247, 250, 252, 255
 };
 
-static inline uint8_t scaleChannelToDepth(uint8_t c8, uint8_t depth, uint16_t maxVal) {
+static uint8_t scaleChannelToDepth(uint8_t c8, uint8_t depth, uint16_t maxVal) {
     const uint16_t cie = s_cie1931_8bit[c8];
     if (depth >= 7U) {
         const uint8_t shift = static_cast<uint8_t>(8U - depth);
@@ -73,159 +69,46 @@ void Hub75BulkEncoder::generateLuts(uint8_t depth, uint8_t* lutR, uint8_t* lutG,
     }
 }
 
-uint32_t Hub75BulkEncoder::encode(
-    const uint16_t* canvas,
-    size_t canvasStridePixels,
-    DmaRowAccessor rowAccessor,
-    void* accessorCtx,
-    const Hub75EncodingParams& params
-) {
-    if (!canvas || !rowAccessor || !params.lutR || !params.lutG || !params.lutB) {
-        return 0;
+static inline uint32_t spreadNibblePlanes24(uint8_t nibble) noexcept {
+    return static_cast<uint32_t>(nibble & 1U) |
+           (static_cast<uint32_t>((nibble >> 1U) & 1U) << 6U) |
+           (static_cast<uint32_t>((nibble >> 2U) & 1U) << 12U) |
+           (static_cast<uint32_t>((nibble >> 3U) & 1U) << 18U);
+}
+
+static __attribute__((noinline)) void buildSpreadLuts24(
+    const uint8_t* lutR,
+    const uint8_t* lutG,
+    const uint8_t* lutB,
+    uint8_t effDepth,
+    uint32_t* rLo,
+    uint32_t* gLo,
+    uint32_t* bLo,
+    uint32_t* rHi,
+    uint32_t* gHi,
+    uint32_t* bHi
+) noexcept {
+    for (int i = 0; i < 32; ++i) {
+        rLo[i] = spreadNibblePlanes24(lutR[i]);
+        bLo[i] = spreadNibblePlanes24(lutB[i]) << 2U;
     }
-
-    const int w = params.width;
-    const int rpf = params.rowsPerFrame;
-    const uint8_t depth = params.colorDepth;
-    const uint8_t effDepth = (depth > 8U) ? 8U : depth;
-    if (w <= 0 || rpf <= 0 || effDepth == 0U) {
-        return 0;
+    for (int i = 0; i < 64; ++i) {
+        gLo[i] = spreadNibblePlanes24(lutG[i]) << 1U;
     }
-
-    int lastDirtyRow = rpf - 1;
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32) || defined(UNIT_TEST)
-    uint32_t dirtyMask = 0xFFFFFFFFU;
-    if (rpf <= 32) {
-        const uint32_t allRowsMask = (rpf == 32) ? 0xFFFFFFFFU : ((1U << rpf) - 1U);
-        dirtyMask = params.dirtyScanRows & allRowsMask;
-        if (dirtyMask == 0U) {
-            return 0;
+    if (effDepth > 4U) {
+        for (int i = 0; i < 32; ++i) {
+            rHi[i] = spreadNibblePlanes24(static_cast<uint8_t>(lutR[i] >> 4U));
+            bHi[i] = spreadNibblePlanes24(static_cast<uint8_t>(lutB[i] >> 4U)) << 2U;
         }
-        lastDirtyRow = 31 - __builtin_clz(dirtyMask);
-    } else if (params.dirtyScanRows == 0U) {
-        return 0;
-    }
-#endif
-
-    uint32_t tStart = micros();
-    const bool rot180 = (params.rotation == 2);
-    const size_t stride = (canvasStridePixels > 0) ? canvasStridePixels : static_cast<size_t>(w);
-
-    const uint8_t* const lutR = params.lutR;
-    const uint8_t* const lutG = params.lutG;
-    const uint8_t* const lutB = params.lutB;
-
-    for (int y = 0; y <= lastDirtyRow; y++) {
-        if (params.rowSync) {
-            params.rowSync(params.syncCtx, static_cast<uint8_t>(y));
-        }
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32) || defined(UNIT_TEST)
-        if (rpf <= 32 && ((dirtyMask >> y) & 1U) == 0U) {
-            continue;
-        }
-#endif
-
-        const uint16_t* src1;
-        const uint16_t* src2;
-
-        if (!rot180) {
-            src1 = canvas + (size_t)y * stride;
-            src2 = canvas + (size_t)(y + rpf) * stride;
-        } else {
-            src1 = canvas + (size_t)(params.height - 1 - y) * stride;
-            src2 = canvas + (size_t)(params.height - 1 - (y + rpf)) * stride;
-        }
-
-        uint16_t* dmaRows[8] = {nullptr};
-        bool anyPlane = false;
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(UNIT_TEST)
-        bool allPlanesValid = (effDepth > 0U);
-#endif
-        for (uint8_t p = 0; p < effDepth; p++) {
-            dmaRows[p] = rowAccessor(accessorCtx, static_cast<uint8_t>(y), p);
-            if (dmaRows[p]) {
-                anyPlane = true;
-            }
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(UNIT_TEST)
-            else {
-                allPlanesValid = false;
-            }
-#endif
-        }
-        if (!anyPlane) continue;
-
-#if defined(CONFIG_IDF_TARGET_ESP32S3) || defined(UNIT_TEST)
-        if (effDepth == 8U && allPlanesValid) {
-            uint16_t* const d0 = dmaRows[0];
-            uint16_t* const d1 = dmaRows[1];
-            uint16_t* const d2 = dmaRows[2];
-            uint16_t* const d3 = dmaRows[3];
-            uint16_t* const d4 = dmaRows[4];
-            uint16_t* const d5 = dmaRows[5];
-            uint16_t* const d6 = dmaRows[6];
-            uint16_t* const d7 = dmaRows[7];
-
-            for (int x = 0; x < w; x++) {
-                const int sx = rot180 ? (w - 1 - x) : x;
-                const uint16_t c1 = src1[sx];
-                const uint16_t c2 = src2[sx];
-
-                const uint32_t r1 = lutR[(c1 >> 11) & 0x1F];
-                const uint32_t g1 = lutG[(c1 >> 5) & 0x3F];
-                const uint32_t b1 = lutB[c1 & 0x1F];
-
-                const uint32_t r2 = lutR[(c2 >> 11) & 0x1F];
-                const uint32_t g2 = lutG[(c2 >> 5) & 0x3F];
-                const uint32_t b2 = lutB[c2 & 0x1F];
-
-                const int ax = MATRIX_TX_ADJUST(x);
-                d0[ax] = static_cast<uint16_t>((d0[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((r1 & 1U) | ((g1 & 1U) << 1) | ((b1 & 1U) << 2) | ((r2 & 1U) << 3) | ((g2 & 1U) << 4) | ((b2 & 1U) << 5)));
-                d1[ax] = static_cast<uint16_t>((d1[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 1) & 1U) | (((g1 >> 1) & 1U) << 1) | (((b1 >> 1) & 1U) << 2) | (((r2 >> 1) & 1U) << 3) | (((g2 >> 1) & 1U) << 4) | (((b2 >> 1) & 1U) << 5)));
-                d2[ax] = static_cast<uint16_t>((d2[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 2) & 1U) | (((g1 >> 2) & 1U) << 1) | (((b1 >> 2) & 1U) << 2) | (((r2 >> 2) & 1U) << 3) | (((g2 >> 2) & 1U) << 4) | (((b2 >> 2) & 1U) << 5)));
-                d3[ax] = static_cast<uint16_t>((d3[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 3) & 1U) | (((g1 >> 3) & 1U) << 1) | (((b1 >> 3) & 1U) << 2) | (((r2 >> 3) & 1U) << 3) | (((g2 >> 3) & 1U) << 4) | (((b2 >> 3) & 1U) << 5)));
-                d4[ax] = static_cast<uint16_t>((d4[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 4) & 1U) | (((g1 >> 4) & 1U) << 1) | (((b1 >> 4) & 1U) << 2) | (((r2 >> 4) & 1U) << 3) | (((g2 >> 4) & 1U) << 4) | (((b2 >> 4) & 1U) << 5)));
-                d5[ax] = static_cast<uint16_t>((d5[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 5) & 1U) | (((g1 >> 5) & 1U) << 1) | (((b1 >> 5) & 1U) << 2) | (((r2 >> 5) & 1U) << 3) | (((g2 >> 5) & 1U) << 4) | (((b2 >> 5) & 1U) << 5)));
-                d6[ax] = static_cast<uint16_t>((d6[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 6) & 1U) | (((g1 >> 6) & 1U) << 1) | (((b1 >> 6) & 1U) << 2) | (((r2 >> 6) & 1U) << 3) | (((g2 >> 6) & 1U) << 4) | (((b2 >> 6) & 1U) << 5)));
-                d7[ax] = static_cast<uint16_t>((d7[ax] & HUB75_BITMASK_RGB12_CLEAR) | (((r1 >> 7) & 1U) | (((g1 >> 7) & 1U) << 1) | (((b1 >> 7) & 1U) << 2) | (((r2 >> 7) & 1U) << 3) | (((g2 >> 7) & 1U) << 4) | (((b2 >> 7) & 1U) << 5)));
-            }
-        } else
-#endif
-        {
-            for (int x = 0; x < w; x++) {
-                const int sx = rot180 ? (w - 1 - x) : x;
-                const uint16_t c1 = src1[sx];
-                const uint16_t c2 = src2[sx];
-
-                const uint8_t r1 = lutR[(c1 >> 11) & 0x1F];
-                const uint8_t g1 = lutG[(c1 >> 5) & 0x3F];
-                const uint8_t b1 = lutB[c1 & 0x1F];
-
-                const uint8_t r2 = lutR[(c2 >> 11) & 0x1F];
-                const uint8_t g2 = lutG[(c2 >> 5) & 0x3F];
-                const uint8_t b2 = lutB[c2 & 0x1F];
-
-                const int ax = MATRIX_TX_ADJUST(x);
-                for (uint8_t p = 0; p < effDepth; p++) {
-                    uint16_t* dmaRow = dmaRows[p];
-                    if (!dmaRow) continue;
-                    const uint16_t rgb =
-                        static_cast<uint16_t>((r1 >> p) & 1U) |
-                        (static_cast<uint16_t>((g1 >> p) & 1U) << 1) |
-                        (static_cast<uint16_t>((b1 >> p) & 1U) << 2) |
-                        (static_cast<uint16_t>((r2 >> p) & 1U) << 3) |
-                        (static_cast<uint16_t>((g2 >> p) & 1U) << 4) |
-                        (static_cast<uint16_t>((b2 >> p) & 1U) << 5);
-                    dmaRow[ax] = (dmaRow[ax] & HUB75_BITMASK_RGB12_CLEAR) | rgb;
-                }
-            }
-        }
-
-        if (params.rowFlush) {
-            params.rowFlush(params.flushCtx, static_cast<uint8_t>(y));
+        for (int i = 0; i < 64; ++i) {
+            gHi[i] = spreadNibblePlanes24(static_cast<uint8_t>(lutG[i] >> 4U)) << 1U;
         }
     }
+}
 
-    return (micros() - tStart);
+static AM_HOT_IRAM uint16_t* accessDmaTargetRowPlane(void* ctx, uint8_t row, uint8_t plane) {
+    const auto* t = static_cast<const Hub75DmaTarget*>(ctx);
+    return t ? t->getRowPtr(row, plane) : nullptr;
 }
 
 uint32_t Hub75BulkEncoder::encode(
@@ -246,20 +129,169 @@ uint32_t Hub75BulkEncoder::encode(
     if (target.rowAccessor) {
         return encode(canvas, canvasStridePixels, target.rowAccessor, target.accessorCtx, effParams);
     }
-    auto targetAccessor = [](void* ctx, uint8_t row, uint8_t plane) -> uint16_t* {
-        const auto* t = static_cast<const Hub75DmaTarget*>(ctx);
-        return t->getRowPtr(row, plane);
-    };
-    return encode(canvas, canvasStridePixels, targetAccessor, const_cast<void*>(static_cast<const void*>(&target)), effParams);
+    return encode(canvas, canvasStridePixels, &accessDmaTargetRowPlane, const_cast<void*>(static_cast<const void*>(&target)), effParams);
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
+
+uint32_t Hub75BulkEncoder::encode(
+    const uint16_t* canvas,
+    size_t canvasStridePixels,
+    DmaRowAccessor rowAccessor,
+    void* accessorCtx,
+    const Hub75EncodingParams& params
+) {
+    if (!canvas || !rowAccessor || !params.lutR || !params.lutG || !params.lutB) {
+        return 0;
+    }
+
+    const int w = params.width;
+    const int rpf = params.rowsPerFrame;
+    const uint8_t depth = params.colorDepth;
+    const uint8_t effDepth = (depth > 8U) ? 8U : depth;
+    if (w <= 0 || rpf <= 0 || effDepth == 0U) {
+        return 0;
+    }
+
+    int lastDirtyRow = rpf - 1;
+    uint32_t dirtyMask = 0xFFFFFFFFU;
+    if (rpf <= 32) {
+        const uint32_t allRowsMask = (rpf == 32) ? 0xFFFFFFFFU : ((1U << rpf) - 1U);
+        dirtyMask = params.dirtyScanRows & allRowsMask;
+        if (dirtyMask == 0U) {
+            return 0;
+        }
+        lastDirtyRow = 31 - __builtin_clz(dirtyMask);
+    } else if (params.dirtyScanRows == 0U) {
+        return 0;
+    }
+
+    uint32_t tStart = micros();
+    const bool rot180 = (params.rotation == 2);
+    const size_t stride = (canvasStridePixels > 0) ? canvasStridePixels : static_cast<size_t>(w);
+
+    // Pre-expand calibrated channel LUTs once per frame into 24-bit 6-bit-stride plane words:
+    // planes 0..3 occupy bits [0..2], [6..8], [12..14], [18..20] of `rLo/gLo/bLo` (512 B stack),
+    // and planes 4..7 occupy `rHi/gHi/bHi` when `effDepth > 4`. Combining top + (bot << 3) packs
+    // all 6 HUB75 RGB12 bits per plane in parallel with single-instruction `extui` extraction.
+    uint32_t rLo[32];
+    uint32_t gLo[64];
+    uint32_t bLo[32];
+    uint32_t rHi[32];
+    uint32_t gHi[64];
+    uint32_t bHi[32];
+    buildSpreadLuts24(params.lutR, params.lutG, params.lutB, effDepth, rLo, gLo, bLo, rHi, gHi, bHi);
+
+    for (int y = 0; y <= lastDirtyRow; y++) {
+        if (params.rowSync) {
+            params.rowSync(params.syncCtx, static_cast<uint8_t>(y));
+        }
+        if (rpf <= 32 && ((dirtyMask >> y) & 1U) == 0U) {
+            continue;
+        }
+
+        const uint16_t* src1;
+        const uint16_t* src2;
+
+        if (!rot180) {
+            src1 = canvas + (size_t)y * stride;
+            src2 = canvas + (size_t)(y + rpf) * stride;
+        } else {
+            src1 = canvas + (size_t)(params.height - 1 - y) * stride;
+            src2 = canvas + (size_t)(params.height - 1 - (y + rpf)) * stride;
+        }
+
+        uint16_t* dmaRows[8] = {nullptr};
+        bool anyPlane = false;
+        bool allPlanesValid = (effDepth > 0U);
+        for (uint8_t p = 0; p < effDepth; p++) {
+            dmaRows[p] = rowAccessor(accessorCtx, static_cast<uint8_t>(y), p);
+            if (dmaRows[p]) {
+                anyPlane = true;
+            } else {
+                allPlanesValid = false;
+            }
+        }
+        if (!anyPlane) continue;
+
+        if (effDepth == 8U && allPlanesValid) {
+            uint16_t* const d0 = dmaRows[0];
+            uint16_t* const d1 = dmaRows[1];
+            uint16_t* const d2 = dmaRows[2];
+            uint16_t* const d3 = dmaRows[3];
+            uint16_t* const d4 = dmaRows[4];
+            uint16_t* const d5 = dmaRows[5];
+            uint16_t* const d6 = dmaRows[6];
+            uint16_t* const d7 = dmaRows[7];
+
+            for (int x = 0; x < w; x++) {
+                const int sx = rot180 ? (w - 1 - x) : x;
+                const uint16_t c1 = src1[sx];
+                const uint16_t c2 = src2[sx];
+
+                const uint32_t r1 = (c1 >> 11) & 0x1FU;
+                const uint32_t g1 = (c1 >> 5) & 0x3FU;
+                const uint32_t b1 = c1 & 0x1FU;
+
+                const uint32_t r2 = (c2 >> 11) & 0x1FU;
+                const uint32_t g2 = (c2 >> 5) & 0x3FU;
+                const uint32_t b2 = c2 & 0x1FU;
+
+                const uint32_t pLo = (rLo[r1] | gLo[g1] | bLo[b1]) | ((rLo[r2] | gLo[g2] | bLo[b2]) << 3U);
+                const uint32_t pHi = (rHi[r1] | gHi[g1] | bHi[b1]) | ((rHi[r2] | gHi[g2] | bHi[b2]) << 3U);
+
+                const int ax = MATRIX_TX_ADJUST(x);
+                d0[ax] = static_cast<uint16_t>((d0[ax] & HUB75_BITMASK_RGB12_CLEAR) | (pLo & 0x3FU));
+                d1[ax] = static_cast<uint16_t>((d1[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pLo >> 6U) & 0x3FU));
+                d2[ax] = static_cast<uint16_t>((d2[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pLo >> 12U) & 0x3FU));
+                d3[ax] = static_cast<uint16_t>((d3[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pLo >> 18U) & 0x3FU));
+                d4[ax] = static_cast<uint16_t>((d4[ax] & HUB75_BITMASK_RGB12_CLEAR) | (pHi & 0x3FU));
+                d5[ax] = static_cast<uint16_t>((d5[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pHi >> 6U) & 0x3FU));
+                d6[ax] = static_cast<uint16_t>((d6[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pHi >> 12U) & 0x3FU));
+                d7[ax] = static_cast<uint16_t>((d7[ax] & HUB75_BITMASK_RGB12_CLEAR) | ((pHi >> 18U) & 0x3FU));
+            }
+        } else {
+            for (int x = 0; x < w; x++) {
+                const int sx = rot180 ? (w - 1 - x) : x;
+                const uint16_t c1 = src1[sx];
+                const uint16_t c2 = src2[sx];
+
+                const uint32_t r1 = (c1 >> 11) & 0x1FU;
+                const uint32_t g1 = (c1 >> 5) & 0x3FU;
+                const uint32_t b1 = c1 & 0x1FU;
+                const uint32_t r2 = (c2 >> 11) & 0x1FU;
+                const uint32_t g2 = (c2 >> 5) & 0x3FU;
+                const uint32_t b2 = c2 & 0x1FU;
+
+                const uint32_t pLo = (rLo[r1] | gLo[g1] | bLo[b1]) | ((rLo[r2] | gLo[g2] | bLo[b2]) << 3U);
+                const uint32_t pHi = (effDepth > 4U)
+                    ? ((rHi[r1] | gHi[g1] | bHi[b1]) | ((rHi[r2] | gHi[g2] | bHi[b2]) << 3U))
+                    : 0U;
+                const int ax = MATRIX_TX_ADJUST(x);
+                for (uint8_t p = 0; p < effDepth; p++) {
+                    uint16_t* dmaRow = dmaRows[p];
+                    if (!dmaRow) continue;
+                    const uint32_t word = (p < 4U) ? pLo : pHi;
+                    const uint16_t rgb = static_cast<uint16_t>((word >> ((p & 3U) * 6U)) & 0x3FU);
+                    dmaRow[ax] = static_cast<uint16_t>((dmaRow[ax] & HUB75_BITMASK_RGB12_CLEAR) | rgb);
+                }
+            }
+        }
+
+        if (params.rowFlush) {
+            params.rowFlush(params.flushCtx, static_cast<uint8_t>(y));
+        }
+    }
+
+    return (micros() - tStart);
 }
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3) || !defined(ESP32)
 static inline uint64_t spreadByteBitsToPlanes64(uint8_t v) {
-    uint64_t out = 0;
-    for (uint8_t p = 0; p < 8U; ++p) {
-        out |= static_cast<uint64_t>((v >> p) & 1U) << (p * 8U);
-    }
-    return out;
+    return (((static_cast<uint64_t>(v & 0x7FU) * 0x0002040810204081ULL) & 0x0001010101010101ULL) |
+            (static_cast<uint64_t>(v & 0x80U) << 49U));
 }
 
 void Hub75BulkEncoder::generateSpreadLuts64(

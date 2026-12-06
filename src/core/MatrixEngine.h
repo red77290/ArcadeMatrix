@@ -18,6 +18,7 @@
 #include "ConfigLoader.h"
 
 #include "drawing/IPresentationBackend.h"
+#include "../hal/BuildCapabilities.h"
 
 class Hub75PresentationBackend;
 
@@ -79,7 +80,7 @@ public:
 #else
     inline void flushBackbufferRow(uint8_t) {}
 #endif
-    uint16_t* getBackbufferRowPlane(uint8_t row, uint8_t plane);
+    AM_HOT_IRAM uint16_t* getBackbufferRowPlane(uint8_t row, uint8_t plane);
     /// Returns the live hardware DMA scan row `[0 .. ROWS_PER_FRAME - 1]` on single-buffered ESP32-S3 LCD_CAM
     /// panels, or `-1` when unavailable / double-buffered / unsupported target.
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
@@ -92,14 +93,12 @@ public:
     const uint8_t* getLutB() const { return m_lut_b; }
 
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(SPIRAM_DMA_BUFFER)
-    void invalidateShadow() noexcept {
-        m_shadowGen.fetch_add(1U, std::memory_order_acq_rel);
+    uint32_t shadowGen() const noexcept {
+        return m_shadowGen.load(std::memory_order_acquire);
     }
-    void invalidateFastEncodeState() noexcept {
-        m_templateGen.fetch_add(1U, std::memory_order_acq_rel);
-        m_shadowGen.fetch_add(1U, std::memory_order_acq_rel);
-    }
-    bool tryFastEncodeCanvas(
+    void invalidateShadow() noexcept;
+    void invalidateFastEncodeState() noexcept;
+    AM_HOT_IRAM bool tryFastEncodeCanvas(
         const uint16_t* canvas,
         size_t canvasStridePixels,
         uint32_t dirtyScanRows,
@@ -108,8 +107,9 @@ public:
         uint32_t& outEncodeUs
     );
 #else
-    inline void invalidateShadow() noexcept {}
-    inline void invalidateFastEncodeState() noexcept {}
+    uint32_t shadowGen() const noexcept { return m_shadowGen; }
+    void invalidateShadow() noexcept;
+    inline void invalidateFastEncodeState() noexcept { invalidateShadow(); }
 #endif
 
 private:
@@ -122,6 +122,8 @@ private:
     std::atomic<uint32_t> m_shadowGen{1U};
     uint32_t m_cachedTemplateGen = 0U;
     uint32_t m_cachedShadowGen = 0U;
+#else
+    uint32_t m_shadowGen = 1U;
 #endif
     bool m_double = false;
     int m_back = 0;

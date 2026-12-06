@@ -1,8 +1,11 @@
 #pragma once
 #include <Arduino.h>
+#include "../hal/BuildCapabilities.h"
 #include <cstddef>
 #include <cstdint>
+#if AM_CAP_PSRAM_FEATURES
 #include <map>
+#endif
 #include <vector>
 
 namespace engines {
@@ -36,16 +39,32 @@ struct PixelcadeQueryPlan {
  * Designed for both ESP32 (`esp32dev` / `ESP32-S3`) and host native C++17 verification
  * with zero network or filesystem dependencies.
  */
+enum class OfflineShowcaseCycleAction : uint8_t {
+    None = 0,
+    StartOfflineGif = 1,
+    RestoreMarquee = 2
+};
+
+struct OfflineShowcaseCycleState {
+    uint32_t gameStartedAtMs = 0;
+    uint32_t lastCycleEndedMs = 0;
+    bool hasOfflineGif = false;
+    bool isPlayingOfflineGif = false;
+    bool completedOnce = false;
+};
+
 class PixelcadeArtResolver {
 public:
     static String cleanSystemName(const String& rawSystem);
     static String formatDisplayTitle(const String& rawName);
 
     static std::vector<PixelcadeSystemVariant> getSystemNameVariants(const String& systemId);
+#if AM_CAP_PSRAM_FEATURES
     static std::vector<PixelcadeSystemVariant> getSystemNameVariantsMapped(
         const std::map<String, std::vector<String>>& mappings,
         const String& systemId
     );
+#endif
 
     static String mapSystemToPixelcadeFolder(const String& systemId);
     static String getSecondaryPixelcadeFolder(const String& systemId);
@@ -91,6 +110,29 @@ public:
         CatalogReadAtFn readAt,
         void* ctx,
         const char* exactFilename
+    );
+
+    static size_t buildOfflineShowcaseProbePaths(
+        const char* cleanSystem,
+        const char* primaryFolder,
+        const char* secondaryFolder,
+        const char* localStem,
+        const char* strippedStem,
+        const char* rawGame,
+        bool isTate,
+        char (*outPaths)[128],
+        size_t maxPaths
+    );
+
+    static OfflineShowcaseCycleAction stepOfflineShowcaseCycle(
+        OfflineShowcaseCycleState& state,
+        uint32_t nowMs,
+        uint32_t completedGifLoops,
+        bool isGamePlaying,
+        bool syncCardPreempting,
+        const char* cycleMode,
+        uint16_t marqueeIntervalSec,
+        uint32_t initialMarqueeDwellMs = 3500U
     );
 };
 

@@ -5,8 +5,8 @@
 #pragma once
 
 #include <Arduino.h>
+#include <cstdint>
 #include <vector>
-#include <map>
 #include <mutex>
 
 /**
@@ -84,8 +84,17 @@ public:
     void clearNegativeCache();
 
 private:
+    static constexpr size_t FAILED_CACHE_CAP = 24U;
+    struct FailedAttemptEntry {
+        uint32_t hash;
+        uint32_t atMs;
+    };
+
+    static uint32_t hashNegativeKey(const char* category, const char* cleanSymbol) noexcept;
+
     mutable std::mutex m_mutex;
-    std::map<String, uint32_t> m_failedAttempts;
+    FailedAttemptEntry m_failedAttempts[FAILED_CACHE_CAP] = {};
+    uint8_t m_failedWriteIdx = 0U;
 };
 
 extern IconService iconService;

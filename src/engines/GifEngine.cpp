@@ -232,7 +232,9 @@ EngineError GifEngine::initialize(EngineContext* context, const EngineConfig* co
     if (!context || !context->getSurface()) return EngineError::InitializationFailed;
     m_context = context;
     m_instanceConfig = config;
+#if AM_CAP_PSRAM_FEATURES
     m_hasPsram = context->hasPsram();
+#endif
 
     if (BoardProfile::currentMemoryTier() == MemoryTier::EXPANDED && psramFound()) {
         if (!recentHashes) {
@@ -380,10 +382,13 @@ void GifEngine::resume() {
     if (isPlaying && playlistMode && !isPng && !isRaw) {
         ensureGifDecoder();
         if (s_sharedGifDecoderOwner != this) {
+#if AM_CAP_PSRAM_FEATURES
             if (psramBuffer && psramBufferSize > 0 && gif && gif->open(psramBuffer, psramBufferSize, GIFDraw)) {
                 s_sharedGifDecoderOwner = this;
                 updateFitGeometry(gif->getCanvasWidth(), gif->getCanvasHeight());
-            } else {
+            } else
+#endif
+            {
                 isPlaying = false;
             }
         }
@@ -530,6 +535,7 @@ bool GifEngine::begin(IDrawingSurface* display) {
 
 void GifEngine::allocateShadows(size_t matrixPixels) {
     freeShadows();
+#if AM_CAP_PSRAM_FEATURES
     if (matrixPixels == 0) return;
     if (matrix && matrix->hasCanvas() && matrix->getRotation() == 0) {
         return; // Zero-copy canvas borrowing does not require a shadow mirror
@@ -543,6 +549,9 @@ void GifEngine::allocateShadows(size_t matrixPixels) {
         LOGW("GifEngine", "Shadow buffer allocation failed (%u bytes); frames will be repainted in full.", (unsigned)(matrixPixels * 2));
     }
     invalidateShadows();
+#else
+    (void)matrixPixels;
+#endif
 }
 
 void GifEngine::freeShadows() {
@@ -583,6 +592,12 @@ bool GifEngine::blitCanvas() {
     const int h = matrix->height();
     const size_t n = (size_t)w * h;
 
+    uint32_t t0 = micros();
+    size_t written = 0;
+#if !AM_CAP_PSRAM_FEATURES
+    matrix->blit565(canvasBuffer, 0, 0, w, h);
+    written = n;
+#else
     uint32_t gen = matrix->externalDrawGeneration();
     if (gen != m_shadowGeneration) {
         m_shadowGeneration = gen;
@@ -592,8 +607,6 @@ bool GifEngine::blitCanvas() {
     bool full = (shadow == nullptr) || !m_diffShadowValid;
 
     // Only pixels that differ from the shadow are written to minimize per-pixel draw costs.
-    uint32_t t0 = micros();
-    size_t written = 0;
     if (full) {
         matrix->blit565(canvasBuffer, 0, 0, w, h);
         if (shadow) {
@@ -641,6 +654,7 @@ bool GifEngine::blitCanvas() {
             }
         }
     }
+#endif
     matrix->markExternalDraw();
     g_renderStats.gifBlitMicros += micros() - t0;
     g_renderStats.gifPixelsWritten += (uint32_t)written;
@@ -702,6 +716,7 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
 
     if (!filepath || filepath[0] == '\0') return false;
     String path = String(filepath);
+    const bool wasAnimGif = isPlaying && !isPng && !isRaw;
     instance = this;
     stop();
     ensureCanvasBuffer();
@@ -735,6 +750,9 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
             isPng = true;
             isPlaying = true;
             m_pngFreshInSurfaceCanvas = (matrix && matrix->hasCanvas() && matrix->getRotation() == 0);
+            if (!m_hasPsram && wasAnimGif) {
+                m_needsPipelineReeval = true;
+            }
             pngShowStartTime = millis();
             needsInitialFlip = true; // Request a flip in the main loop so the drawn PNG becomes visible
             return true;
@@ -825,6 +843,27 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
                 streamOpened = gif->open(path.c_str(), GIFOpenFile, GIFCloseFile, GIFReadFile, GIFSeekFile, GIFDraw);
                 m_pendingPreopenedFile = nullptr;
                 if (streamOpened) s_sharedGifDecoderOwner = this;
+            }
+        } else if (!m_hasPsram && !m_needsPipelineReeval) {
+            // On 8-bit `128x32` non-PSRAM `esp32dev`, a static PNG marquee leaves ~19.5 KB largest block
+            // (< 22.6 KB `AnimatedGIF`). Request a one-shot pipeline depth re-evaluation so `DisplayRuntime`
+            // steps DMA down cleanly before `loop()` opens `lastPlayedGif` on this same tick.
+            bool existsOnSd = (preopenedFile && *preopenedFile);
+            if (!existsOnSd) {
+                SdLockGuard guard(pdMS_TO_TICKS(1000));
+                if (guard) {
+                    existsOnSd = sd.exists(path.c_str());
+                }
+            }
+            if (existsOnSd) {
+                lastPlayedGif = path;
+                isRaw = false;
+                isPng = false;
+                isPlaying = true;
+                gifLastFrameTime = 0;
+                gifCurrentDelay = 0;
+                m_needsPipelineReeval = true;
+                return true;
             }
         }
         if (streamOpened && gif) {
@@ -1792,6 +1831,7 @@ void GifEngine::stop() {
     }
     playlistMode = false;
     hasPendingPlaylists = false;
+    m_completedLoops.store(0U, std::memory_order_release);
     freePsramBuffer();
     // The preloaded next file is deliberately kept: loadNextFileInPlaylist() calls stop() right before
     // swapping it in, and the preload task may be writing m_preloaded while it is not ready. It is freed
@@ -1843,6 +1883,16 @@ bool GifEngine::loop() {
         }
         return true; // Continuously render static PNG onto alternating DMA framebuffers
     } else {
+        if (!playlistMode && !(gif != nullptr && s_sharedGifDecoderOwner == this) && lastPlayedGif.length() > 0) {
+            const uint32_t prevLoops = m_completedLoops.load(std::memory_order_acquire);
+            String reopenPath = lastPlayedGif;
+            if (!playGif(reopenPath.c_str()) || !(gif != nullptr && s_sharedGifDecoderOwner == this)) {
+                isPlaying = false;
+                return false;
+            }
+            m_completedLoops.store(prevLoops, std::memory_order_release);
+        }
+
         if (millis() - gifLastFrameTime < gifCurrentDelay) return false;
         // Advance target time by the intended delay.
         // If we're lagging severely (e.g. CPU stall > 100ms), snap to current time to avoid fast-forwarding
@@ -1908,9 +1958,14 @@ bool GifEngine::loop() {
             if (playlistMode) {
                 loadNextFileInPlaylist();
             } else if (ownsDecoder) {
+                m_completedLoops.fetch_add(1U, std::memory_order_acq_rel);
                 gif->reset(); // Loop single file
             } else if (lastPlayedGif.length() > 0) {
-                playGif(lastPlayedGif.c_str());
+                const uint32_t prevLoops = m_completedLoops.load(std::memory_order_acquire);
+                String reopenPath = lastPlayedGif;
+                if (playGif(reopenPath.c_str())) {
+                    m_completedLoops.store(prevLoops + 1U, std::memory_order_release);
+                }
             }
         }
         return true; // Frame decoded, requires flip
