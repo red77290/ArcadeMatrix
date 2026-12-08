@@ -8,6 +8,22 @@ Le système de configuration repose sur des fichiers modulaires par domaine situ
 
 ---
 
+## Sommaire
+
+- [1. Structure Globale (`/config/`)](#1-structure-globale-config)
+- [2. `/config/hardware.json` (Driver Matériel)](#2-confighardwarejson-driver-matériel)
+- [3. Le bloc `"wifi"`](#3-le-bloc-wifi)
+- [4. Le bloc `"system"` (environnement et veille)](#4-le-bloc-system-environnement-et-veille)
+- [5. Le bloc `"mqtt"` (marquees Recalbox / Batocera / RetroPie & Showcase en Jeu)](#5-le-bloc-mqtt-marquees-recalbox--batocera--retropie--showcase-en-jeu)
+- [5.1 Le bloc `"data_mqtt"` (broker Données MQTT)](#51-le-bloc-data_mqtt-broker-données-mqtt)
+- [6. Sécurité de l'API (`api_auth_enabled` / `api_token`)](#6-sécurité-de-lapi-api_auth_enabled--api_token)
+- [7. Moteurs : `"instances"` & `"rotation"`](#7-moteurs--instances--rotation)
+- [8. Validation autoréparatrice](#8-validation-autoréparatrice)
+- [9. Configurations des moteurs](#9-configurations-des-moteurs)
+- [10. Architecture de Stockage Modulaire & Cache Working-Set](#10-architecture-de-stockage-modulaire--cache-working-set)
+
+---
+
 ## 1. Structure Globale (`/config/`)
 
 ```text

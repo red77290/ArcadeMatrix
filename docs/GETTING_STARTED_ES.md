@@ -4,6 +4,19 @@
 
 Esta guía está pensada para desarrolladores que nunca han usado [PlatformIO](https://platformio.org/) y quieren compilar, flashear y depurar el firmware ArcadeMatrix en local. Para el cableado de hardware, consulta `docs/HARDWARE_ES.md`/`docs/WIRING_ES.md`; para las opciones de `/config/` (`network.json`, `hardware.json`, `system.json`, `playlist.json`, `instances/`), consulta `docs/CONFIGURATION_ES.md`; para la arquitectura del codebase, consulta `docs/ARCHITECTURE_ES.md`; para los flujos de contribución (añadir relojes, endpoints REST, fuentes personalizadas), consulta `docs/DEVELOPER_ES.md`.
 
+## Índice
+
+- [1. Instalar PlatformIO](#1-instalar-platformio)
+- [2. Abrir el workspace](#2-abrir-el-workspace)
+- [3. Compilar el firmware](#3-compilar-el-firmware)
+- [4. Flashearlo en tu placa](#4-flashearlo-en-tu-placa)
+- [5. Leer los logs serie](#5-leer-los-logs-serie)
+- [6. Preparar la tarjeta SD](#6-preparar-la-tarjeta-sd)
+- [7. Ejecutar la suite de tests](#7-ejecutar-la-suite-de-tests)
+- [Solución de problemas](#solución-de-problemas)
+
+---
+
 ## 1. Instalar PlatformIO
 
 Solo necesitas **una** de estas opciones: elige la que mejor encaje con tu flujo de trabajo:

@@ -10,6 +10,15 @@ ArcadeMatrix officially supports two distinct hardware profiles:
 
 ---
 
+## Table of Contents
+
+- [1. Standard ESP32 (`esp32dev` / DMDos Board V3)](#1-standard-esp32-esp32dev--dmdos-board-v3)
+- [2. Technical Traps & Architectural Rules for ESP32 MicroSD](#2-technical-traps--architectural-rules-for-esp32-microsd)
+- [3. Waveshare ESP32-S3 Matrix Board (`esp32s3_waveshare`)](#3-waveshare-esp32-s3-matrix-board-esp32s3_waveshare)
+- [4. Power Supply Guidelines (All Boards)](#4-power-supply-guidelines-all-boards)
+
+---
+
 ## 1. Standard ESP32 (`esp32dev` / DMDos Board V3)
 
 This profile is designed for classic ESP32 boards with 320 KB internal SRAM, using standard HUB75 DMA and a MicroSD card connected via the VSPI bus.

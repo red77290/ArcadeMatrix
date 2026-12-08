@@ -5,6 +5,14 @@
 Esta carpeta contiene el código fuente de una página estática de flasheo con [ESP Web Tools](https://esphome.github.io/esp-web-tools/), publicada en GitHub Pages por el job `deploy-pages` de `.github/workflows/build.yml`
 (se ejecuta en cada push a `main`, después de que ambas compilaciones del firmware terminen correctamente).
 
+## Índice
+
+- [Cómo funciona](#cómo-funciona)
+- [Offsets de flash (particionado predeterminado de Arduino-ESP32)](#offsets-de-flash-particionado-predeterminado-de-arduino-esp32)
+- [Probarlo localmente](#probarlo-localmente)
+
+---
+
 ## Cómo funciona
 
 - `index.html` incrusta dos widgets `<esp-web-install-button>` (uno por cada placa compatible), cada uno

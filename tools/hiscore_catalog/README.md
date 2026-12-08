@@ -4,6 +4,14 @@
 
 Offline compiler and reproducibility verifier for the embedded `hi2txt` high-score catalog (`_HI2TXT_CATALOG_B85`) baked directly into `arcadematrix_companion_sync.py`.
 
+## Table of Contents
+
+- [Why embed the catalog inside `arcadematrix_companion_sync.py`?](#why-embed-the-catalog-inside-arcadematrix_companion_syncpy)
+- [Supported Binary Features](#supported-binary-features)
+- [Usage](#usage)
+
+---
+
 ## Why embed the catalog inside `arcadematrix_companion_sync.py`?
 
 Both `ArcadeMatrix` (`tools/recalbox_daemon/install.sh` & `install.ps1`) and `ArcadeMatrix_RPi` (`src/core/ssh_installer.rs` via `include_str!`) enforce a **strict single-file Python 3 stdlib invariant** when deploying `arcadematrix_companion_sync.py` over SSH to Recalbox, Batocera, and RetroPie:

@@ -11,6 +11,17 @@ Unlike the RPi project (which has a web UI with an "Install" button that SSHes i
 ESP32 firmware has no such UI running on the frontend host - so this is a **standalone tool you
 run from your own PC** (Windows/macOS/Linux), not from the ESP32 or from EmulationStation itself.
 
+## Table of Contents
+
+- [What it does](#what-it-does)
+- [Usage](#usage)
+- [Manual installation (no script, SSH in yourself)](#manual-installation-no-script-ssh-in-yourself)
+- [Standalone Recalbox Wheel, Scoring & Achievement Simulator (No Console Required)](#standalone-recalbox-wheel-scoring--achievement-simulator-no-console-required)
+- [Files in this folder](#files-in-this-folder)
+- [Related](#related)
+
+---
+
 ## What it does
 
 1. Connects to your Recalbox/Batocera/RetroPie device over SSH.

@@ -1,5 +1,15 @@
 # Architecture d'Optimisation & Réclamation Mémoire : TLS & Rendu Haute-Fidélité sur ESP32 Contraint
 
+## Sommaire
+
+- [1. Synthèse & Problématique Fondamentale](#1-synthèse--problématique-fondamentale)
+- [2. Optimisations Architecturales Réalisées](#2-optimisations-architecturales-réalisées)
+- [3. Bilan Quantitatif & Comparatif Mémoire](#3-bilan-quantitatif--comparatif-mémoire)
+- [4. Stratégie de Validation & Trois Niveaux de Preuve](#4-stratégie-de-validation--trois-niveaux-de-preuve)
+- [5. Récapitulatif des Invariants & Règles Architecturales](#5-récapitulatif-des-invariants--règles-architecturales)
+
+---
+
 ## 1. Synthèse & Problématique Fondamentale
 
 L'ESP32 classique (double-cœur Xtensa LX6, sans PSRAM) dispose d'environ 320 Ko de SRAM interne partagée entre les instructions (IRAM), les données statiques (.data / .bss) et le tas général (DRAM). Au point d'entrée de la fonction applicative `setup()`, `heap_caps_get_free_size(MALLOC_CAP_8BIT)` rapporte **~190,5 Ko de DRAM libre initiale**, qui se contracte rapidement à **~56 à 62 Ko** une fois initialisés les buffers Wi-Fi MAC, les sockets lwIP et le serveur Web.

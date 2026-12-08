@@ -7,6 +7,16 @@ propre station météo. Home Assistant fait le travail (historique, mise en form
 Le protocole est décrit dans [MQTT_DATA_CONTRACT_FR.md](MQTT_DATA_CONTRACT_FR.md) ; les blueprints ci-dessous
 l'implémentent, vous n'avez donc aucun template à écrire.
 
+## Sommaire
+
+- [1. Broker](#1-broker)
+- [2. Importer les blueprints](#2-importer-les-blueprints)
+- [3. Pages valeur, tableau et météo](#3-pages-valeur-tableau-et-météo)
+- [4. Pages graphique (deux blueprints)](#4-pages-graphique-deux-blueprints)
+- [5. L'afficher sur le panneau](#5-lafficher-sur-le-panneau)
+
+---
+
 ## 1. Broker
 
 1. Installez le module **Mosquitto broker** (Paramètres → Modules complémentaires) et l'intégration **MQTT** si ce

@@ -1,5 +1,14 @@
 # ADR-0001: Dynamic Engine System & Lifecycle Parity
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 

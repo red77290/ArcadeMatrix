@@ -6,6 +6,17 @@ Le moteur `mqttdata` (« Données MQTT ») affiche des pages envoyées par n'imp
 domotique, un script, Node-RED. Ce document est le protocole entre l'éditeur et le panneau. Pour Home Assistant, des
 blueprints prêts à l'emploi l'implémentent : voir [HOME_ASSISTANT_FR.md](HOME_ASSISTANT_FR.md).
 
+## Sommaire
+
+- [1. Comment le panneau utilise MQTT](#1-comment-le-panneau-utilise-mqtt)
+- [2. Champs communs](#2-champs-communs)
+- [3. Types de page](#3-types-de-page)
+- [4. Limites](#4-limites)
+- [5. Versions et compatibilité ascendante](#5-versions-et-compatibilité-ascendante)
+- [6. Messages affichés](#6-messages-affichés)
+
+---
+
 ## 1. Comment le panneau utilise MQTT
 
 - Le broker se règle une fois dans *Système → MQTT & API → Données MQTT* (`data_mqtt` : broker, port, user, pass).

@@ -6,6 +6,14 @@ This folder is the source for a static [ESP Web Tools](https://esphome.github.io
 flashing page, published to GitHub Pages by `.github/workflows/build.yml`'s `deploy-pages` job
 (runs on every push to `main`, after both firmware builds succeed).
 
+## Table of Contents
+
+- [How it works](#how-it-works)
+- [Flash offsets (Arduino-ESP32 default partitioning)](#flash-offsets-arduino-esp32-default-partitioning)
+- [Testing locally](#testing-locally)
+
+---
+
 ## How it works
 
 - `index.html` embeds two `<esp-web-install-button>` widgets (one per supported board), each

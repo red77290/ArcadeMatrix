@@ -1,5 +1,14 @@
 # ADR-0005: Embedded Memory Management & PSRAM Strategy
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 

@@ -6,6 +6,18 @@ This short, jargon-free guide goes straight to the essentials: picking the right
 
 ---
 
+## Table of Contents
+
+- [1. How ArcadeMatrix Works (In 4 Quick Steps)](#1-how-arcadematrix-works-in-4-quick-steps)
+- [2. Choose & Plug In Your Controller Board (3 Options)](#2-choose--plug-in-your-controller-board-3-options)
+- [3. Compatible Panels, Resolutions & `5V` Power Sizing (Amperage)](#3-compatible-panels-resolutions--5v-power-sizing-amperage)
+- [4. `config/network.json` Setup (Mandatory Wi-Fi Edit!) & First Boot](#4-confignetworkjson-setup-mandatory-wi-fi-edit--first-boot)
+- [5. Quick Troubleshooting](#5-quick-troubleshooting)
+- [6. Appendix: PC & Console Companion Tools (`ArcadeMatrix-tools.zip`)](#6-appendix-pc--console-companion-tools-arcadematrix-toolszip)
+- [7. Online Mode vs Standalone Offline Mode (With `DMD Media Showcase`) — Which Should I Pick?](#7-online-mode-vs-standalone-offline-mode-with-dmd-media-showcase--which-should-i-pick)
+
+---
+
 ## 1. How ArcadeMatrix Works (In 4 Quick Steps)
 
 Your display is **100% standalone** (no computer needs to stay connected):
@@ -118,7 +130,7 @@ Always buy **Indoor RGB `HUB75` / `HUB75E` LED Panels** (avoid *Outdoor* panels)
    ```
    *(If your panel resolution differs from the default `128×32` = `2× 64×32`, also edit `config/hardware.json` — e.g. for `256×64` using `2× 128×64`, set `"width": 128, "height": 64, "chainLength": 2`).*
 3. **Flash the firmware in 1 click** at **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** in Chrome or Edge (`Standard ESP32`, `ESP32-S3 (N16R8 / N8R8)`, or `Waveshare ESP32-S3 (N32R16V)`).
-4. **Insert the MicroSD card & power on**: the DMD joins your Wi-Fi and displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera sync](../README.md#-recalbox-batocera--retropie-sync--in-game-showcase-marquees-cards--gameplay-videos)).
+4. **Insert the MicroSD card & power on**: the DMD joins your Wi-Fi and displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera sync](FRONTEND_SYNC.md)).
 
 ---
 

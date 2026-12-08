@@ -8,6 +8,22 @@ El sistema de configuración se basa en archivos modulares por dominio ubicados 
 
 ---
 
+## Índice
+
+- [1. Estructura Global (`/config/`)](#1-estructura-global-config)
+- [2. `/config/hardware.json` (Controlador de Hardware)](#2-confighardwarejson-controlador-de-hardware)
+- [3. El Bloque `"wifi"`](#3-el-bloque-wifi)
+- [4. El Bloque `"system"` (Entorno y Espera)](#4-el-bloque-system-entorno-y-espera)
+- [5. El Bloque `"mqtt"` (Marquees Recalbox / Batocera / RetroPie y Showcase en Juego)](#5-el-bloque-mqtt-marquees-recalbox--batocera--retropie-y-showcase-en-juego)
+- [5.1 El Bloque `"data_mqtt"` (broker de Datos MQTT)](#51-el-bloque-data_mqtt-broker-de-datos-mqtt)
+- [6. Seguridad de la API (`api_auth_enabled` / `api_token`)](#6-seguridad-de-la-api-api_auth_enabled--api_token)
+- [7. Motores: `"instances"` & `"rotation"`](#7-motores-instances--rotation)
+- [8. Validación Autorreparable](#8-validación-autorreparable)
+- [9. Configuraciones de Motores](#9-configuraciones-de-motores)
+- [10. Arquitectura de Almacenamiento Modular y Caché Working-Set](#10-arquitectura-de-almacenamiento-modular-y-caché-working-set)
+
+---
+
 ## 1. Estructura Global (`/config/`)
 
 ```text

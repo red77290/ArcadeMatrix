@@ -5,6 +5,14 @@
 Ce dossier contient les sources d'une page de flash statique [ESP Web Tools](https://esphome.github.io/esp-web-tools/), publiée sur GitHub Pages par le job `deploy-pages` de `.github/workflows/build.yml`
 (exécuté à chaque push sur `main`, une fois les deux builds firmware réussis).
 
+## Sommaire
+
+- [Fonctionnement](#fonctionnement)
+- [Offsets flash (partitionnement par défaut Arduino-ESP32)](#offsets-flash-partitionnement-par-défaut-arduino-esp32)
+- [Tester localement](#tester-localement)
+
+---
+
 ## Fonctionnement
 
 - `index.html` embarque deux widgets `<esp-web-install-button>` (un par carte prise en charge), chacun

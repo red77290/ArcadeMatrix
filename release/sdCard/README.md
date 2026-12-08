@@ -21,6 +21,13 @@ sdCard/
   └─ gif_indexation/        <- PC-side tool, NOT required on the SD card itself (see below)
 ```
 
+## Table of Contents
+
+- [Optional Ready-to-Use Fighter Packs (`fighters_32_esp32.zip` & `fighters_64_esp32.zip`)](#optional-ready-to-use-fighter-packs-fighters_32_esp32zip--fighters_64_esp32zip)
+- [About `gif_indexation/`](#about-gif_indexation)
+
+---
+
 ## Optional Ready-to-Use Fighter Packs (`fighters_32_esp32.zip` & `fighters_64_esp32.zip`)
 To keep `ArcadeMatrix-sdcard.zip` lightweight, pre-extracted MUGEN fighter sprites (`.fgt` + `index.txt` / `index.json`) are provided as optional standalone downloads — extract them directly to the root of your SD card (`SD:/fighters_32/` or `SD:/fighters_64/`), no Python needed:
 - **[⬇️ Download `fighters_32_esp32.zip`](https://github.com/red77290/ArcadeMatrix-Assets/releases/latest/download/fighters_32_esp32.zip)** — for **32px-tall** matrices (`64×32`, `128×32`) & vertical **TATE** panels (`32×128`, `64×128`) on Classic ESP32 & ESP32-S3.

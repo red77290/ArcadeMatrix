@@ -4,6 +4,14 @@
 
 Thank you for your interest in contributing to ArcadeMatrix!
 
+## Table of Contents
+
+- [1. Development Principles](#1-development-principles)
+- [2. Running Tests](#2-running-tests)
+- [3. Pull Request Process](#3-pull-request-process)
+
+---
+
 ## 1. Development Principles
 - **Respect Hardware Constraints**: All code running in the display loop (`update` and `render`) must have zero dynamic memory allocations.
 - **Hardware Isolation**: Do not scatter `#ifdef` or `psramFound()` checks. Hardware detection belongs strictly in `HardwareHAL`, and requirement gating belongs in `EngineRegistrar`.

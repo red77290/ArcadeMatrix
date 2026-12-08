@@ -5,6 +5,15 @@
 Ce script Python (`bdf_to_amfont.py`) convertit une police bitmap **BDF** standard vers le format binaire `.amf`
 chargeable à l'exécution par ArcadeMatrix, pour être utilisé avec le `BitmapFontLoader` du firmware ESP32.
 
+## Sommaire
+
+- [À quoi sert-il ?](#à-quoi-sert-il-)
+- [Prérequis](#prérequis)
+- [Utilisation](#utilisation)
+- [Détails du format](#détails-du-format)
+
+---
+
 ## À quoi sert-il ?
 
 Par défaut, toutes les polices utilisées par le firmware ESP32 sont compilées directement en flash au moment du build

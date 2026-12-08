@@ -6,6 +6,16 @@
 
 ---
 
+## Table of Contents
+
+- [1. Architectural Philosophy & Memory Domains](#1-architectural-philosophy--memory-domains)
+- [2. Quantitative HUB75 DMA Memory Footprint](#2-quantitative-hub75-dma-memory-footprint)
+- [3. Deterministic Dynamic Color Depth ($8 \leftrightarrow 4$)](#3-deterministic-dynamic-color-depth-8-leftrightarrow-4)
+- [4. Hardware Presentation Transaction (Invariant 21)](#4-hardware-presentation-transaction-invariant-21)
+- [5. Memory Health Score & Domain Metrics](#5-memory-health-score--domain-metrics)
+
+---
+
 ## 1. Architectural Philosophy & Memory Domains
 
 ArcadeMatrix treats memory as a dynamic, capability-tiered resource subject to strict real-time and physical DMA constraints. ESP-IDF memory allocations are capability-based; different peripherals and subsystems require memory with specific hardware attributes:

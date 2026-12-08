@@ -8,6 +8,16 @@ que `tools/bdf_to_amfont/bdf_to_amfont.py` effectue pour un seul fichier, mais a
 automatiquement à tout un dossier, comme les scripts de `tools/gif_indexation` pré-traitent les
 GIFs pour l'ESP32.
 
+## Sommaire
+
+- [Pourquoi cet outil existe](#pourquoi-cet-outil-existe)
+- [Ce qu'il fait](#ce-quil-fait)
+- [Prérequis](#prérequis)
+- [Utilisation](#utilisation)
+- [Exemple](#exemple)
+
+---
+
 ## Pourquoi cet outil existe
 
 Le `BitmapFontLoader` du firmware ESP32 (utilisé par les moteurs Horloge, Date et Message
