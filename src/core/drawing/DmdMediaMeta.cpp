@@ -1,6 +1,7 @@
 #include "DmdMediaMeta.h"
 
 #include <cstring>
+#include <new>
 
 #if defined(ESP32) && !defined(UNIT_TEST)
 #include "../SDUtils.h"
@@ -102,6 +103,47 @@ bool parseSigFromMarkerSlice(
     return true;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+bool parseGifCommentBlocksForSig(
+    const uint8_t* buf,
+    size_t len,
+    size_t& ioPos,
+    char* outSig,
+    size_t outCap
+) {
+    uint8_t commentJoined[384];
+    size_t joinedLen = 0U;
+    while (ioPos < len) {
+        const uint8_t subLen = buf[ioPos++];
+        if (subLen == 0U) {
+            break;
+        }
+        if ((ioPos + subLen) > len) {
+            ioPos = len;
+            break;
+        }
+        if (joinedLen < sizeof(commentJoined)) {
+            const size_t copyN = ((joinedLen + subLen) <= sizeof(commentJoined))
+                ? static_cast<size_t>(subLen)
+                : (sizeof(commentJoined) - joinedLen);
+            memcpy(commentJoined + joinedLen, buf + ioPos, copyN);
+            joinedLen += copyN;
+        }
+        ioPos += subLen;
+    }
+    if (joinedLen <= kMarkerPrefixLen) {
+        return false;
+    }
+    const uint8_t* mPos = findSubslice(commentJoined, joinedLen, kMarkerPrefix, kMarkerPrefixLen);
+    if (!mPos) {
+        return false;
+    }
+    const size_t rem = joinedLen - static_cast<size_t>(mPos - commentJoined);
+    return parseSigFromMarkerSlice(mPos, rem, outSig, outCap);
+}
+
 } // namespace
 
 bool DmdMediaMeta::hasDmdzExtension(const char* path) {
@@ -160,33 +202,21 @@ bool DmdMediaMeta::extractEmbeddedRenderSig(
         while ((pos + 2U) < len && buf[pos] == 0x21U) {
             const uint8_t label = buf[pos + 1U];
             pos += 2U;
-            uint8_t commentJoined[512];
-            size_t joinedLen = 0U;
-            while (pos < len) {
-                const uint8_t subLen = buf[pos++];
-                if (subLen == 0U) {
-                    break;
+            if (label == 0xFEU) {
+                if (parseGifCommentBlocksForSig(buf, len, pos, outSig, outCap)) {
+                    return true;
                 }
-                if ((pos + subLen) > len) {
-                    pos = len;
-                    break;
-                }
-                if (label == 0xFEU && joinedLen < sizeof(commentJoined)) {
-                    const size_t copyN = ((joinedLen + subLen) <= sizeof(commentJoined))
-                        ? static_cast<size_t>(subLen)
-                        : (sizeof(commentJoined) - joinedLen);
-                    memcpy(commentJoined + joinedLen, buf + pos, copyN);
-                    joinedLen += copyN;
-                }
-                pos += subLen;
-            }
-            if (label == 0xFEU && joinedLen > kMarkerPrefixLen) {
-                const uint8_t* mPos = findSubslice(commentJoined, joinedLen, kMarkerPrefix, kMarkerPrefixLen);
-                if (mPos) {
-                    const size_t rem = joinedLen - static_cast<size_t>(mPos - commentJoined);
-                    if (parseSigFromMarkerSlice(mPos, rem, outSig, outCap)) {
-                        return true;
+            } else {
+                while (pos < len) {
+                    const uint8_t subLen = buf[pos++];
+                    if (subLen == 0U) {
+                        break;
                     }
+                    if ((pos + subLen) > len) {
+                        pos = len;
+                        break;
+                    }
+                    pos += subLen;
                 }
             }
         }
@@ -205,7 +235,9 @@ bool DmdMediaMeta::extractEmbeddedRenderSig(
 bool DmdMediaMeta::readEmbeddedRenderSigFromSd(
     const char* sdPath,
     char* outSig,
-    size_t outCap
+    size_t outCap,
+    uint8_t* scratchBuf,
+    size_t scratchCap
 ) {
     if (outSig && outCap > 0U) {
         outSig[0] = '\0';
@@ -215,43 +247,53 @@ bool DmdMediaMeta::readEmbeddedRenderSigFromSd(
     }
 
     const bool isDmdz = hasDmdzExtension(sdPath);
-    uint8_t stackBuf[GIF_HEAD_READ_BYTES];
+    const size_t maxWindow = isDmdz ? DMDZ_TAIL_READ_BYTES : GIF_HEAD_READ_BYTES;
+    uint8_t* workBuf = nullptr;
+    bool ownsHeapBuf = false;
+    if (scratchBuf != nullptr && scratchCap >= maxWindow) {
+        workBuf = scratchBuf;
+    } else {
+        workBuf = new (std::nothrow) uint8_t[maxWindow];
+        if (!workBuf) {
+            return false;
+        }
+        ownsHeapBuf = true;
+    }
+
     size_t bytesRead = 0U;
     {
         SdLockGuard guard(pdMS_TO_TICKS(400));
-        if (!guard || !sd.exists(sdPath)) {
-            return false;
-        }
-        FsFile f = sd.open(sdPath, FILE_OPEN_READ);
-        if (!f) {
-            return false;
-        }
-        const size_t fSize = static_cast<size_t>(f.size());
-        if (fSize >= 16U) {
-            if (isDmdz) {
-                const size_t toRead = (fSize > DMDZ_TAIL_READ_BYTES) ? DMDZ_TAIL_READ_BYTES : fSize;
-                const size_t seekOff = fSize - toRead;
-                if (seekOff == 0U || f.seek(seekOff)) {
-                    const int r = f.read(stackBuf, toRead);
-                    if (r > 0) {
-                        bytesRead = static_cast<size_t>(r);
+        if (guard && sd.exists(sdPath)) {
+            FsFile f = sd.open(sdPath, FILE_OPEN_READ);
+            if (f) {
+                const size_t fSize = static_cast<size_t>(f.size());
+                if (fSize >= 16U) {
+                    const size_t toRead = (fSize > maxWindow) ? maxWindow : fSize;
+                    if (isDmdz) {
+                        const size_t seekOff = fSize - toRead;
+                        if (seekOff == 0U || f.seek(seekOff)) {
+                            const int r = f.read(workBuf, toRead);
+                            if (r > 0) {
+                                bytesRead = static_cast<size_t>(r);
+                            }
+                        }
+                    } else {
+                        const int r = f.read(workBuf, toRead);
+                        if (r > 0) {
+                            bytesRead = static_cast<size_t>(r);
+                        }
                     }
                 }
-            } else {
-                const size_t toRead = (fSize > GIF_HEAD_READ_BYTES) ? GIF_HEAD_READ_BYTES : fSize;
-                const int r = f.read(stackBuf, toRead);
-                if (r > 0) {
-                    bytesRead = static_cast<size_t>(r);
-                }
+                f.close();
             }
         }
-        f.close();
     }
 
-    if (bytesRead < 16U) {
-        return false;
+    const bool ok = (bytesRead >= 16U) && extractEmbeddedRenderSig(workBuf, bytesRead, outSig, outCap);
+    if (ownsHeapBuf) {
+        delete[] workBuf;
     }
-    return extractEmbeddedRenderSig(stackBuf, bytesRead, outSig, outCap);
+    return ok;
 }
 #endif
 

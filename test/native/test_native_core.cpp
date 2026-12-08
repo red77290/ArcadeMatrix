@@ -6299,15 +6299,37 @@ void test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths(void) {
         false, "showcase/../../etc/passwd.dmdz", savePath, sizeof(savePath)));
     TEST_ASSERT_EQUAL_STRING("/showcase/neogeo/mslugx.dmdz", savePath);
 
-    // 5. Structural contract checks on ShowcaseStreamPlayer & FrontendSyncEngine
+    // 3b. `.gif` with preceding `NETSCAPE2.0` (`0x21 0xFF`) + Graphic Control (`0x21 0xF9`) before `0x21 0xFE`
+    std::vector<uint8_t> gifWithExts = {
+        'G', 'I', 'F', '8', '9', 'a',
+        0x80, 0x00, 0x20, 0x00,
+        0x00, 0x00, 0x00,
+        0x21, 0xFF, 0x0B, 'N', 'E', 'T', 'S', 'C', 'A', 'P', 'E', '2', '.', '0', 0x03, 0x01, 0x00, 0x00, 0x00,
+        0x21, 0xF9, 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+        0x21, 0xFE
+    };
+    const char* extComment = "DMDMETA:{\"v\":1,\"sig\":\"0123456789abcdef\",\"w\":128,\"h\":32}";
+    gifWithExts.push_back(static_cast<uint8_t>(strlen(extComment)));
+    gifWithExts.insert(gifWithExts.end(), reinterpret_cast<const uint8_t*>(extComment),
+                       reinterpret_cast<const uint8_t*>(extComment) + strlen(extComment));
+    gifWithExts.push_back(0x00U);
+    gifWithExts.push_back(0x3BU);
+    TEST_ASSERT_TRUE(DmdMediaMeta::extractEmbeddedRenderSig(gifWithExts.data(), gifWithExts.size(), gifSig, sizeof(gifSig)));
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef", gifSig);
+
+    // 5. Structural contract checks on ShowcaseStreamPlayer, DmdMediaMeta & FrontendSyncEngine
     const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    const std::string metaCpp = readRepoFileForNativeTest("src/core/drawing/DmdMediaMeta.cpp");
     const std::string fsyncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(playerCpp.find("spscPayloadLen == 0U") != std::string::npos);
     TEST_ASSERT_TRUE(playerCpp.find("commitRenameToTarget") != std::string::npos);
     TEST_ASSERT_TRUE(playerCpp.find("sd.remove(gifSibling)") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("(millis() - tailT0) < 350U") != std::string::npos);
+    TEST_ASSERT_TRUE(metaCpp.find("stackBuf[") == std::string::npos);
     TEST_ASSERT_TRUE(fsyncCpp.find("if_none_match_sig") != std::string::npos);
     TEST_ASSERT_TRUE(fsyncCpp.find("\"not_modified\"") != std::string::npos);
     TEST_ASSERT_TRUE(fsyncCpp.find("savedOnSdThisSession") != std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("anyCycleSucceeded") != std::string::npos);
 }
 
 // =========================================================================

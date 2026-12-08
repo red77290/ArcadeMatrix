@@ -40,11 +40,14 @@ public:
     /**
      * @brief Core 0 helper: reads only the final `384 B` (`.dmdz`) or initial `1,024 B` (`.gif`)
      *        from `sdPath` under a short `SdLockGuard` and extracts `outSig`.
+     *        Reuses `scratchBuf` when provided (`0` stack buffer & `0` heap alloc on `esp32dev`).
      */
     static bool readEmbeddedRenderSigFromSd(
         const char* sdPath,
         char* outSig,
-        size_t outCap
+        size_t outCap,
+        uint8_t* scratchBuf = nullptr,
+        size_t scratchCap = 0U
     );
 #endif
 };

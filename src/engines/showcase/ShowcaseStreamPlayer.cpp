@@ -1093,8 +1093,28 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             }
         }
 
+        if (opts.persistSdTargetPath &&
+            opts.persistSdTargetPath[0] != '\0' &&
+            !tcpClosedCleanly &&
+            !httpGuard.ptr->sockError &&
+            checkStop() == net::StreamStopReason::Continue &&
+            (!httpGuard.ptr->hasContentLength ||
+             (sdWritePos < httpGuard.ptr->contentLength &&
+              (httpGuard.ptr->contentLength - sdWritePos) <= 16384U))) {
+            const uint32_t tailT0 = millis();
+            while (!tcpClosedCleanly &&
+                   !httpGuard.ptr->sockError &&
+                   checkStop() == net::StreamStopReason::Continue &&
+                   (millis() - tailT0) < 350U) {
+                if (!pumpTcpToSd(4096U, 20U)) {
+                    break;
+                }
+            }
+        }
+
         const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
         const bool httpComplete100 =
+            m_streamHeaderIsDmdz &&
             !httpGuard.ptr->sockError &&
             httpGuard.ptr->streamEof &&
             sdWritePos > 16U &&
@@ -1330,6 +1350,24 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
             }
 
+            if (opts.persistSdTargetPath &&
+                opts.persistSdTargetPath[0] != '\0' &&
+                !m_preloadComplete.load(std::memory_order_acquire) &&
+                !httpGuard.ptr->sockError &&
+                checkStop() == net::StreamStopReason::Continue &&
+                downloaded < preloadCap &&
+                (preloadCap - downloaded) <= 16384U) {
+                const uint32_t tailT0 = millis();
+                while (!m_preloadComplete.load(std::memory_order_acquire) &&
+                       !httpGuard.ptr->sockError &&
+                       checkStop() == net::StreamStopReason::Continue &&
+                       (millis() - tailT0) < 350U) {
+                    if (!pumpPsramPreload(25U, /*gentleBackgroundSlice=*/false)) {
+                        break;
+                    }
+                }
+            }
+
             framesShown = m_presentedFrames.load(std::memory_order_acquire);
             httpGuard.ptr->close();
             m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
@@ -1344,6 +1382,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         }
 
         const bool preloadComplete100 =
+            m_streamHeaderIsDmdz &&
             !httpGuard.ptr->sockError &&
             m_preloadComplete.load(std::memory_order_acquire) &&
             preloadCap > 16U &&
@@ -1534,8 +1573,38 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         }
     }
 
+    if (sdTeeActive &&
+        !httpGuard.ptr->streamEof &&
+        !httpGuard.ptr->sockError &&
+        checkStop() == net::StreamStopReason::Continue &&
+        (!httpGuard.ptr->hasContentLength ||
+         (sdTeePos < httpGuard.ptr->contentLength &&
+          (httpGuard.ptr->contentLength - sdTeePos) <= 16384U))) {
+        const uint32_t tailT0 = millis();
+        uint8_t tailBuf[1024];
+        while (sdTeeActive &&
+               !httpGuard.ptr->streamEof &&
+               !httpGuard.ptr->sockError &&
+               checkStop() == net::StreamStopReason::Continue &&
+               (millis() - tailT0) < 350U) {
+            size_t got = 0U;
+            if (!httpGuard.ptr->readSome(tailBuf, sizeof(tailBuf), got, 20U, opts.checkStop, opts.userCtx)) {
+                break;
+            }
+            if (got > 0U) {
+                if (!sdTee.writeAt(sdTeePos, tailBuf, got)) {
+                    sdTeeActive = false;
+                    sdTee.closeAndRemove();
+                    break;
+                }
+                sdTeePos += got;
+            }
+        }
+    }
+
     const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
     const bool hdTeeComplete100 =
+        m_streamHeaderIsDmdz &&
         sdTeeActive &&
         !httpGuard.ptr->sockError &&
         httpGuard.ptr->streamEof &&

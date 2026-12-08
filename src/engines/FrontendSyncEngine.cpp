@@ -2210,7 +2210,7 @@ void FrontendSyncEngine::engageOfflineShowcaseMedia(
                 rawGame,
                 rawTitle,
                 foundOfflinePath,
-                nullptr,
+                (mqttConfig.ingame_save_to_sd && saveTargetPath[0] != '\0') ? saveTargetPath : nullptr,
                 /*localOnly=*/true
             );
             return;
@@ -2891,14 +2891,15 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                     return (est < 12000U) ? 12000U : est;
                 };
 
-                auto runOfflineFallbackOnWorker = [&](const char* offlinePath) {
+                auto runOfflineFallbackOnWorker = [&](const char* offlinePath) -> bool {
                     if (!offlinePath || offlinePath[0] == '\0' ||
                         m_workerStopRequested.load(std::memory_order_acquire) ||
                         m_playSessionToken.load(std::memory_order_acquire) != job.token) {
-                        return;
+                        return true;
                     }
                     if (core::drawing::DmdMediaMeta::hasDmdzExtension(offlinePath)) {
                         bool firstCycle = true;
+                        bool anyCycleSucceeded = false;
                         while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                m_playSessionToken.load(std::memory_order_acquire) == job.token) {
                             const uint32_t estStreamMs = computeEstStreamMs(wcfg);
@@ -2911,6 +2912,9 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 firstCycle ? 3500U : 0U,
                                 firstCycle ? job.gameStartedMs : 0U
                             );
+                            if (playedOk) {
+                                anyCycleSucceeded = true;
+                            }
                             firstCycle = false;
                             if (!playedOk ||
                                 m_workerStopRequested.load(std::memory_order_acquire) ||
@@ -2935,17 +2939,36 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                             }
                         }
                         freeStreamBuffersSafely();
+                        if (!anyCycleSucceeded &&
+                            !m_workerStopRequested.load(std::memory_order_acquire) &&
+                            m_playSessionToken.load(std::memory_order_acquire) == job.token) {
+                            return false;
+                        }
+                        return true;
                     } else {
                         m_offlineGifFallbackSeq.fetch_add(1U, std::memory_order_acq_rel);
                         copySafeCStr(m_offlineGifFallbackSlot.gifPath, sizeof(m_offlineGifFallbackSlot.gifPath), offlinePath);
                         m_offlineGifFallbackSlot.token = job.token;
                         m_offlineGifFallbackSeq.fetch_add(1U, std::memory_order_release);
                         m_offlineGifFallbackPending.store(true, std::memory_order_release);
+                        return true;
                     }
                 };
 
+                bool handledLocally = false;
                 if (job.localOnly && job.offlinePath[0] != '\0') {
-                    runOfflineFallbackOnWorker(job.offlinePath);
+                    handledLocally = runOfflineFallbackOnWorker(job.offlinePath);
+                    if (!handledLocally && targetResolved) {
+                        LOGW(
+                            "RetroFrontend",
+                            "Local SD Showcase DMDZ '%s' unreadable; falling back to live Showcase stream.",
+                            job.offlinePath
+                        );
+                    }
+                }
+
+                if (handledLocally || (job.localOnly && !targetResolved)) {
+                    // Offline playback succeeded (or Showcase is offline)
                 } else if (!targetResolved) {
                     if (job.offlinePath[0] != '\0') {
                         LOGI(
@@ -2953,15 +2976,18 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                             "Showcase unreachable for override check; playing local SD media '%s'",
                             job.offlinePath
                         );
-                        runOfflineFallbackOnWorker(job.offlinePath);
+                        (void)runOfflineFallbackOnWorker(job.offlinePath);
                     }
                 } else {
                     char existingSig[28] = "";
-                    if (job.offlinePath[0] != '\0') {
+                    if (!job.localOnly && job.offlinePath[0] != '\0') {
+                        (void)ensureStreamScratchAllocated();
                         (void)core::drawing::DmdMediaMeta::readEmbeddedRenderSigFromSd(
                             job.offlinePath,
                             existingSig,
-                            sizeof(existingSig)
+                            sizeof(existingSig),
+                            reinterpret_cast<uint8_t*>(m_streamIoScratch),
+                            m_streamIoScratchCap
                         );
                     }
 
