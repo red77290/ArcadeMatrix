@@ -3,8 +3,8 @@
 #define FIRMWARE_VERSION "4.3.11-dev"
 #endif
 #ifndef BUILD_GIT_COMMIT
-#define BUILD_GIT_COMMIT "c8d8eda"
+#define BUILD_GIT_COMMIT "d2998c3"
 #endif
 #ifndef BUILD_TIMESTAMP
-#define BUILD_TIMESTAMP "2026-12-08 04:45:52 UTC"
+#define BUILD_TIMESTAMP "2026-12-08 07:27:16 UTC"
 #endif

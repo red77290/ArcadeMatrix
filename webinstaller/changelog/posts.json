@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.11",
+  "latest_version": "v4.3.12",
   "posts": [
+    {
+      "version": "v4.3.12",
+      "date": "2026-12-08",
+      "channel": "stable",
+      "tags": ["FEAT", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.12",
+      "title": {
+        "en": "Live In-Game Showcase MicroSD Stream Saving (.dmdz) & Smart Metadata Override",
+        "fr": "Enregistrement MicroSD des Flux Showcase Live (.dmdz) & Remplacement Intelligent par Métadonnées",
+        "es": "Guardado en MicroSD de Streams Showcase en Vivo (.dmdz) y Reemplazo Inteligente por Metadatos"
+      },
+      "summary": {
+        "en": "Saves live FrontendSync In-Game Showcase streams directly onto MicroSD in lossless 16-bit True-RGB565 (.dmdz) for instant PC-free replay, verifies embedded DMDMETA render signatures to regenerate existing SD cards/videos only when layout or duration settings change, and frees +12.8 KB of Dual-OTA Flash on esp32dev.",
+        "fr": "Enregistre à la volée les flux In-Game Showcase streamés en FrontendSync sur la MicroSD en True-RGB565 16 bits sans perte (.dmdz) pour une relecture instantanée sans PC, vérifie les signatures embarquées DMDMETA pour ne régénérer les médias SD que si le format de carte ou la durée vidéo a changé, et libère +12,8 Ko de Flash Dual-OTA sur esp32dev.",
+        "es": "Guarda automáticamente en la MicroSD los streams In-Game Showcase de FrontendSync en True-RGB565 de 16 bits sin pérdida (.dmdz) para reproducción instantánea sin PC, verifica las firmas DMDMETA incrustadas para regenerar medios solo cuando cambian el diseño o la duración de vídeo, y libera +12,8 KB de Flash Dual-OTA en esp32dev."
+      },
+      "before_after": {
+        "before": {
+          "en": "Offline SD Showcase playback required running a separate PC batch export ahead of time, and changing card layout or video duration required manually re-exporting and copying files onto the MicroSD.",
+          "fr": "La lecture Showcase hors-ligne sur carte SD imposait un export batch préalable sur PC, et tout changement de layout de carte ou de durée vidéo obligeait à ré-exporter et recopier manuellement les fichiers sur la MicroSD.",
+          "es": "La reproducción Showcase sin PC desde MicroSD requería ejecutar antes una exportación por lotes en PC, y cambiar el diseño de tarjeta o la duración de vídeo obligaba a reexportar y copiar archivos manualmente."
+        },
+        "after": {
+          "en": "Enable 'Save Streamed Media to MicroSD (.dmdz)' to build your offline 16-bit library organically as you play, and toggle 'Smart Override Existing SD Media' to keep matching files in < 2 ms (not_modified) while automatically refreshing outdated renders.",
+          "fr": "Activez « Enregistrer les flux sur MicroSD (.dmdz) » pour constituer votre bibliothèque 16 bits hors-ligne au fil de vos parties, et « Remplacement intelligent des médias SD » pour conserver les fichiers à jour en < 2 ms (not_modified) tout en régénérant automatiquement ceux dont le rendu a changé.",
+          "es": "Activa «Guardar streams en MicroSD (.dmdz)» para construir tu biblioteca de 16 bits mientras juegas, y «Reemplazo inteligente de medios SD» para conservar archivos vigentes en < 2 ms (not_modified) regenerando automáticamente los que cambiaron de formato."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FEAT (Lossless `.dmdz` MicroSD Stream Capture) — Atomically saves live `FrontendSync` Showcase streams to `SD:/showcase[_tate]/<console>/<game>.dmdz` (`16-bit` True-RGB565) with offline `.dmdz`-first playback and live self-healing fallback.",
+          "FEAT (Smart `DMDMETA` Render Signature Override) — Reads embedded `DMDM` EOF trailers (`.dmdz`) and `GIF89a` `0x21 0xFE` comments (`.gif`) with `0 B` worker stack array and skips re-transcoding via `if_none_match_sig` (`not_modified`) unless render settings changed.",
+          "PERF (`+35.4 KB` `esp32dev` Dual-OTA Flash Headroom) — Lossless row-wise WebUI i18n table packing verified at build time via Node.js `assert.deepStrictEqual` saves `12.8 KB` of PROGMEM Flash."
+        ],
+        "fr": [
+          "FEAT (Capture MicroSD `.dmdz` 16 Bits Sans Perte) — Sauvegarde atomiquement les flux Showcase `FrontendSync` dans `SD:/showcase[_tate]/<console>/<jeu>.dmdz` (True-RGB565) avec priorité hors-ligne `.dmdz` et auto-réparation en live.",
+          "FEAT (Override Intelligent par Signature `DMDMETA`) — Lit les trailers `DMDM` (`.dmdz`) et commentaires `GIF89a` `0x21 0xFE` (`.gif`) sans tampon sur la pile et évite tout retranscodage inutile via `if_none_match_sig` (`not_modified`).",
+          "PERF (`+35,4 Ko` de Marge Dual-OTA sur `esp32dev`) — Compactage sans perte de la table i18n WebUI vérifié à la compilation par `assert.deepStrictEqual` Node.js (`-12,8 Ko` de Flash PROGMEM)."
+        ],
+        "es": [
+          "FEAT (Captura MicroSD `.dmdz` de 16 Bits Sin Pérdida) — Guarda atómicamente los streams Showcase de `FrontendSync` en `SD:/showcase[_tate]/<consola>/<juego>.dmdz` (True-RGB565) con prioridad local `.dmdz` y autorreparación en vivo.",
+          "FEAT (Reemplazo Inteligente con Firma `DMDMETA`) — Lee trailers `DMDM` (`.dmdz`) y comentarios `GIF89a` `0x21 0xFE` (`.gif`) sin búfer en pila y evita retranscodificar mediante `if_none_match_sig` (`not_modified`).",
+          "PERF (`+35,4 KB` de Margen Dual-OTA en `esp32dev`) — Empaquetado sin pérdida de la tabla i18n WebUI verificado en compilación con `assert.deepStrictEqual` de Node.js (`-12,8 KB` de Flash PROGMEM)."
+        ]
+      }
+    },
     {
       "version": "v4.3.11",
       "date": "2026-12-06",

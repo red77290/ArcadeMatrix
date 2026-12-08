@@ -4,6 +4,17 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.12] - 2026-12-08
+
+### Added
+- **Live In-Game Showcase MicroSD Stream Saving & Smart Metadata Override (`FrontendSyncEngine` + `ShowcaseStreamPlayer` + `DmdMediaMeta` + `PixelcadeArtResolver`)**:
+  - **Lossless `.dmdz` MicroSD Capture (`ingame_save_to_sd`)**: Optionally persists live `FrontendSync` In-Game Showcase streams onto MicroSD (`SD:/showcase/<console>/<game>.dmdz` and `SD:/showcase_tate/<console>/<game>.dmdz`) in lossless 16-bit True-RGB565 `DMDZ` v2 format via atomic temp-file rename (`commitRenameToTarget`), bounded slow-Wi-Fi `DMDM` trailer tail-drain (`<= 350 ms`), automatic superseded `.gif` sibling cleanup, and offline `.dmdz`-first probing (`0` network calls on subsequent launches, with seamless live-stream self-healing if a local `.dmdz` file is unreadable).
+  - **Zero-Heap Embedded `DMDMETA` Signature Verification (`ingame_override_existing`)**: Extracts canonical 16-hex render signatures (`sig`) from `.dmdz` `DMDM` EOF trailers (`<= 384 B` tail read) and `GIF89a` `0x21 0xFE` multi-sub-block Comment Extensions (`<= 1,024 B` head read reusing Core 0's `m_streamIoScratch`, `0 B` worker stack array) and passes `if_none_match_sig` to `dmd_media_showcase` (`< 2 ms` `"not_modified"` local playback when unchanged, automatic regeneration when Card layout, video duration, FPS, Studio profile, or language changed, and `< 2 s` offline SD fallback if the server is unreachable).
+
+### Changed
+- **Lossless Row-Wise WebUI i18n Table Packing (`scripts/build_webui.py`)**:
+  - Deduplicates repeated `en` / `fr` / `es` translation keys across DEFLATE's 32 KB window with build-time Node.js `assert.deepStrictEqual` verification, shrinking `WebUI.h` by `12,848 B` and expanding `esp32dev` 4 MB Dual-OTA Flash headroom to `+35,472 B`.
+
 ## [4.3.11] - 2026-12-06
 
 ### Added
