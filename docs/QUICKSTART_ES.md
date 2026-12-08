@@ -2,6 +2,16 @@
 
 [English](QUICKSTART.md) | 🇫🇷 [Français](QUICKSTART_FR.md) | 🇪🇸 Español
 
+## Índice
+
+- [1. Requisitos Previos](#1-requisitos-previos)
+- [2. Preparación de la Tarjeta SD](#2-preparación-de-la-tarjeta-sd)
+- [3. Flasheo o Compilación del Firmware](#3-flasheo-o-compilación-del-firmware)
+- [4. Conexión al Panel de Control Web](#4-conexión-al-panel-de-control-web)
+- [5. Opcional: Conectar Recalbox / Batocera / RetroPie y Showcase en Juego](#5-opcional-conectar-recalbox--batocera--retropie-y-showcase-en-juego)
+
+---
+
 ## 1. Requisitos Previos
 - Tarjeta microSD formateada en **FAT32** o **exFAT**.
 - Cable USB conectado a su placa ESP32 / ESP32-S3.

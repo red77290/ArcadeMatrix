@@ -5,6 +5,15 @@
 Este script de Python (`bdf_to_amfont.py`) convierte una fuente bitmap **BDF** estándar al formato binario `.amf`
 cargable en tiempo de ejecución por ArcadeMatrix, para usarlo con el `BitmapFontLoader` del firmware ESP32.
 
+## Índice
+
+- [¿Para qué sirve?](#para-qué-sirve)
+- [Requisitos previos](#requisitos-previos)
+- [Uso](#uso)
+- [Detalles del formato](#detalles-del-formato)
+
+---
+
 ## ¿Para qué sirve?
 
 Por defecto, todas las fuentes usadas por el firmware ESP32 se compilan directamente en la flash durante el build

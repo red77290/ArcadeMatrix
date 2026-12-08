@@ -12,6 +12,13 @@ Deux scripts natifs sont fournis - **aucun Python requis** :
 - `generate_index.sh` (macOS/Linux, Bash pur)
 - `generate_index.ps1` (Windows, PowerShell pur)
 
+## Sommaire
+
+- [Ce qu'il fait](#ce-quil-fait)
+- [Utilisation](#utilisation)
+
+---
+
 ## Ce qu'il fait
 
 Il scanne les sous-dossiers situés dans les répertoires **`gifs/`** (Horizontal / YOKO) et **`gifs_tate/`** (Vertical / TATE) de votre carte SD :

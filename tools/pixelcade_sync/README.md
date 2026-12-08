@@ -6,6 +6,15 @@ One-shot PC-side tool that downloads the [Pixelcade](https://github.com/red77290
 artwork repository and lays it out ready to copy onto your ArcadeMatrix SD card, so the ESP32
 never needs live internet access to display box-art/marquees during gameplay.
 
+## Table of Contents
+
+- [Why not fetch it live from the ESP32?](#why-not-fetch-it-live-from-the-esp32)
+- [Usage](#usage)
+- [Applying to your SD card](#applying-to-your-sd-card)
+- [Re-running / keeping artwork up to date](#re-running--keeping-artwork-up-to-date)
+
+---
+
 ## Why not fetch it live from the ESP32?
 
 `ArcadeMatrix_RPi` (the Raspberry Pi sibling project) downloads images from Pixelcade on demand

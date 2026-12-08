@@ -1,5 +1,14 @@
 # ADR-0006: Classic ESP32 (`esp32dev`) 4 MB Dual-OTA Partition & Flash Budget
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 

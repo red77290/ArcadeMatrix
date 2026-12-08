@@ -6,6 +6,17 @@ The `mqttdata` engine ("MQTT Data") shows pages that any MQTT publisher sends: a
 Node-RED. This document is the protocol between the publisher and the sign. For Home Assistant, ready-made
 blueprints implement it: see [HOME_ASSISTANT.md](HOME_ASSISTANT.md).
 
+## Table of Contents
+
+- [1. How the sign uses MQTT](#1-how-the-sign-uses-mqtt)
+- [2. Common fields](#2-common-fields)
+- [3. Page types](#3-page-types)
+- [4. Limits](#4-limits)
+- [5. Versioning and forward compatibility](#5-versioning-and-forward-compatibility)
+- [6. Notices](#6-notices)
+
+---
+
 ## 1. How the sign uses MQTT
 
 - The broker is set once in *System → MQTT & API → MQTT Data* (`data_mqtt`: broker, port, user, pass). It is

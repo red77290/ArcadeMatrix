@@ -7,6 +7,16 @@ estación meteorológica. Home Assistant hace el trabajo (historial, formato); e
 protocolo se describe en [MQTT_DATA_CONTRACT_ES.md](MQTT_DATA_CONTRACT_ES.md); los blueprints de abajo lo
 implementan, así que no hace falta escribir ningún template.
 
+## Índice
+
+- [1. Broker](#1-broker)
+- [2. Importar los blueprints](#2-importar-los-blueprints)
+- [3. Páginas de valor, tabla y clima](#3-páginas-de-valor-tabla-y-clima)
+- [4. Páginas de gráfico (dos blueprints)](#4-páginas-de-gráfico-dos-blueprints)
+- [5. Mostrarlo en el panel](#5-mostrarlo-en-el-panel)
+
+---
+
 ## 1. Broker
 
 1. Instale el complemento **Mosquitto broker** (Ajustes → Complementos) y la integración **MQTT** si aún no lo ha

@@ -6,6 +6,17 @@ El motor `mqttdata` («Datos MQTT») muestra páginas que envía cualquier publi
 script, Node-RED. Este documento es el protocolo entre el publicador y el panel. Para Home Assistant, unos blueprints
 listos para usar lo implementan: consulte [HOME_ASSISTANT_ES.md](HOME_ASSISTANT_ES.md).
 
+## Índice
+
+- [1. Cómo usa MQTT el panel](#1-cómo-usa-mqtt-el-panel)
+- [2. Campos comunes](#2-campos-comunes)
+- [3. Tipos de página](#3-tipos-de-página)
+- [4. Límites](#4-límites)
+- [5. Versiones y compatibilidad futura](#5-versiones-y-compatibilidad-futura)
+- [6. Avisos](#6-avisos)
+
+---
+
 ## 1. Cómo usa MQTT el panel
 
 - El broker se configura una vez en *Sistema → MQTT & API → Datos MQTT* (`data_mqtt`: broker, port, user, pass). Es

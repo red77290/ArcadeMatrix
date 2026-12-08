@@ -2,6 +2,16 @@
 
 🇬🇧 English | 🇫🇷 [Français](QUICKSTART_FR.md) | 🇪🇸 [Español](QUICKSTART_ES.md)
 
+## Table of Contents
+
+- [1. Prerequisites](#1-prerequisites)
+- [2. Prepare the SD Card](#2-prepare-the-sd-card)
+- [3. Flash or Build Firmware](#3-flash-or-build-firmware)
+- [4. Connect to WebUI](#4-connect-to-webui)
+- [5. Optional: Connect Recalbox / Batocera / RetroPie & In-Game Showcase](#5-optional-connect-recalbox--batocera--retropie--in-game-showcase)
+
+---
+
 ## 1. Prerequisites
 - A formatted **FAT32** or **exFAT** microSD card.
 - USB cable connected to your ESP32 / ESP32-S3 board.

@@ -1,5 +1,15 @@
 # Memory Optimization & Reclamation Architecture: Achieving TLS & High-Fidelity Rendering on Constrained ESP32 Hardware
 
+## Table of Contents
+
+- [1. Executive Summary & The Core Challenge](#1-executive-summary--the-core-challenge)
+- [2. Architectural Optimizations](#2-architectural-optimizations)
+- [3. Quantitative Impact & Memory Baseline Comparison](#3-quantitative-impact--memory-baseline-comparison)
+- [4. Validation Strategy & Three Levels of Proof](#4-validation-strategy--three-levels-of-proof)
+- [5. Architectural Rules & Invariants Summary](#5-architectural-rules--invariants-summary)
+
+---
+
 ## 1. Executive Summary & The Core Challenge
 
 The ESP32 classic (dual-core Xtensa LX6, non-S3) possesses approximately 320 KB of internal SRAM shared across instructions (IRAM), static data (.data / .bss), and general-purpose heap (DRAM). At the entry point of the application `setup()` function, `heap_caps_get_free_size(MALLOC_CAP_8BIT)` reports **~190.5 KB of initial free DRAM**, which quickly contracts to **~56 to 62 KB** once Wi-Fi MAC buffers, lwIP sockets, and the web server runtime are initialized.

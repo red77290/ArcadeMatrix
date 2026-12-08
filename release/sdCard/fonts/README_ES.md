@@ -5,6 +5,13 @@
 Coloca aquí archivos de fuente bitmap `.amf` para usarlos en el Reloj, la Fecha, o el mensaje
 desplazante, en lugar de las ~6 fuentes compiladas en el firmware.
 
+## Índice
+
+- [Cómo obtener un archivo `.amf`](#cómo-obtener-un-archivo-amf)
+- [Cómo usarlo](#cómo-usarlo)
+
+---
+
 ## Cómo obtener un archivo `.amf`
 
 1. Consigue (o crea) fuentes bitmap `.bdf` estándar - por ejemplo las fuentes que

@@ -4,6 +4,14 @@
 
 Merci de votre intérêt pour le projet ArcadeMatrix !
 
+## Sommaire
+
+- [1. Principes de Développement](#1-principes-de-développement)
+- [2. Exécution des Tests](#2-exécution-des-tests)
+- [3. Processus de Pull Request](#3-processus-de-pull-request)
+
+---
+
 ## 1. Principes de Développement
 - **Respect des contraintes matérielles** : Tout code exécuté dans la boucle d'affichage (`update` et `render`) doit avoir zéro allocation dynamique de mémoire.
 - **Isolation matérielle** : Pas de `psramFound()` ou de `#ifdef` éparpillés. La détection matérielle appartient exclusivement à `HardwareHAL` et le filtrage des prérequis à `EngineRegistrar`.

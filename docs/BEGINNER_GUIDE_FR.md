@@ -6,6 +6,18 @@ Ce guide va droit à l'essentiel, sans jargon technique, pour choisir votre mat�
 
 ---
 
+## Sommaire
+
+- [1. Comment fonctionne ArcadeMatrix ? (En 4 étapes)](#1-comment-fonctionne-arcadematrix--en-4-étapes)
+- [2. Choisir et brancher sa carte électronique (3 options)](#2-choisir-et-brancher-sa-carte-électronique-3-options)
+- [3. Dalles compatibles, Résolutions & Puissance d'Alimentation `5V` (Ampérage)](#3-dalles-compatibles-résolutions--puissance-dalimentation-5v-ampérage)
+- [4. Configuration `config/network.json` (Wi-Fi obligatoire !) & Première mise en route](#4-configuration-confignetworkjson-wi-fi-obligatoire---première-mise-en-route)
+- [5. Dépannage express](#5-dépannage-express)
+- [6. Annexe : Utiliser les Outils Compagnons PC & Consoles (`ArcadeMatrix-tools.zip`)](#6-annexe--utiliser-les-outils-compagnons-pc--consoles-arcadematrix-toolszip)
+- [7. Mode Online vs Mode Offline Autonome (Avec `DMD Media Showcase`) — Que choisir ?](#7-mode-online-vs-mode-offline-autonome-avec-dmd-media-showcase--que-choisir-)
+
+---
+
 ## 1. Comment fonctionne ArcadeMatrix ? (En 4 étapes)
 
 L'écran est **100 % autonome** (aucun PC n'a besoin de rester allumé) :
@@ -118,7 +130,7 @@ Prenez toujours des **panneaux LED RGB d'intérieur (`Indoor HUB75` / `HUB75E`)*
    ```
    *(Si la taille de vos dalles diffère du `128×32` = `2× 64×32` par défaut, modifiez aussi `config/hardware.json` — par ex. pour un `256×64` en `2× 128×64`, mettez `"width": 128, "height": 64, "chainLength": 2`).*
 3. **Flashez le firmware en 1 clic** sur **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** depuis Chrome ou Edge (`Standard ESP32`, `ESP32-S3 (N16R8 / N8R8)`, ou `Waveshare ESP32-S3 (N32R16V)`).
-4. **Insérez la carte MicroSD et allumez** : le DMD se connecte à votre Wi-Fi et affiche son IP. Ouvrez **`http://arcadematrix.local`** (ou `http://<IP_AFFICHEE>`) sur votre téléphone ou PC pour tout contrôler en direct (horloges, météo, envoi de GIFs sans retirer la SD, [synchronisation Recalbox / Batocera](../README_FR.md#-synchronisation-recalbox-batocera--retropie--showcase-en-jeu-marquees-fiches--vidéos-gameplay)).
+4. **Insérez la carte MicroSD et allumez** : le DMD se connecte à votre Wi-Fi et affiche son IP. Ouvrez **`http://arcadematrix.local`** (ou `http://<IP_AFFICHEE>`) sur votre téléphone ou PC pour tout contrôler en direct (horloges, météo, envoi de GIFs sans retirer la SD, [synchronisation Recalbox / Batocera](FRONTEND_SYNC_FR.md)).
 
 ---
 

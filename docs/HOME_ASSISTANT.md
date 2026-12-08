@@ -7,6 +7,16 @@ Home Assistant does the work (history, formatting); the sign just draws what it 
 [MQTT_DATA_CONTRACT.md](MQTT_DATA_CONTRACT.md); the blueprints below implement it, so you do not need to write any
 templates.
 
+## Table of Contents
+
+- [1. Broker](#1-broker)
+- [2. Import the blueprints](#2-import-the-blueprints)
+- [3. Value, table and weather pages](#3-value-table-and-weather-pages)
+- [4. Graph pages (two blueprints)](#4-graph-pages-two-blueprints)
+- [5. Show it on the sign](#5-show-it-on-the-sign)
+
+---
+
 ## 1. Broker
 
 1. Install the **Mosquitto broker** add-on (Settings → Add-ons) and the **MQTT** integration if you have not already.

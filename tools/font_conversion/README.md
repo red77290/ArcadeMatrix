@@ -7,6 +7,16 @@ ArcadeMatrix's ESP32-loadable `.amf` binary format, **in place** - the same conv
 `tools/bdf_to_amfont/bdf_to_amfont.py` does for a single file, but applied automatically to a
 whole folder, the same way `tools/gif_indexation`'s scripts pre-process GIFs for the ESP32.
 
+## Table of Contents
+
+- [Why this exists](#why-this-exists)
+- [What it does](#what-it-does)
+- [Prerequisites](#prerequisites)
+- [Usage](#usage)
+- [Example](#example)
+
+---
+
 ## Why this exists
 
 The ESP32 firmware's `BitmapFontLoader` (used by the Clock, Date, and scrolling Message engines

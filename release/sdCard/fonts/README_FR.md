@@ -5,6 +5,13 @@
 Déposez ici des fichiers de police bitmap `.amf` pour les utiliser sur l'Horloge, la Date, ou le
 message défilant, à la place des ~6 polices compilées dans le firmware.
 
+## Sommaire
+
+- [Comment obtenir un fichier `.amf`](#comment-obtenir-un-fichier-amf)
+- [Comment l'utiliser](#comment-lutiliser)
+
+---
+
 ## Comment obtenir un fichier `.amf`
 
 1. Récupérez (ou créez) des polices bitmap `.bdf` standard - par exemple les polices que

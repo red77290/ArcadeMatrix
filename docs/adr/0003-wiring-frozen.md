@@ -1,5 +1,14 @@
 # ADR-0003: Physical Wiring & Bus Pin-Maps Frozen
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 

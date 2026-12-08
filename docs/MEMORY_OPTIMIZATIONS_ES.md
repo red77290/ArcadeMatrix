@@ -1,5 +1,15 @@
 # Arquitectura de Optimización y Recuperación de Memoria: TLS y Renderizado de Alta Fidelidad en ESP32
 
+## Índice
+
+- [1. Resumen Ejecutivo y Desafío Fundamental](#1-resumen-ejecutivo-y-desafío-fundamental)
+- [2. Optimizaciones Arquitectónicas Realizadas](#2-optimizaciones-arquitectónicas-realizadas)
+- [3. Impacto Cuantitativo y Comparativa de Memoria](#3-impacto-cuantitativo-y-comparativa-de-memoria)
+- [4. Estrategia de Validación y Tres Niveles de Prueba](#4-estrategia-de-validación-y-tres-niveles-de-prueba)
+- [5. Resumen de Invariantes y Reglas Arquitectónicas](#5-resumen-de-invariantes-y-reglas-arquitectónicas)
+
+---
+
 ## 1. Resumen Ejecutivo y Desafío Fundamental
 
 El ESP32 clásico (doble núcleo Xtensa LX6, sin PSRAM) dispone de aproximadamente 320 KB de SRAM interna compartida entre instrucciones (IRAM), datos estáticos (.data / .bss) y heap general (DRAM). Al inicio de la función `setup()`, `heap_caps_get_free_size(MALLOC_CAP_8BIT)` reporta **~190,5 KB de DRAM libre inicial**, que disminuye rápidamente a **~56 a 62 KB** una vez inicializados los búferes Wi-Fi MAC, sockets lwIP y el servidor Web.

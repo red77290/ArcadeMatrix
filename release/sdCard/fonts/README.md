@@ -5,6 +5,13 @@
 Drop `.amf` bitmap font files here to use them for the Clock, Date, or scrolling Message instead
 of the ~6 fonts compiled into the firmware.
 
+## Table of Contents
+
+- [How to get a `.amf` file](#how-to-get-a-amf-file)
+- [How to use it](#how-to-use-it)
+
+---
+
 ## How to get a `.amf` file
 
 1. Grab (or write) standard `.bdf` bitmap fonts - e.g. the same fonts `ArcadeMatrix_RPi` ships in

@@ -1,5 +1,16 @@
 # ArcadeMatrix v4 — Formal Invariants & Presentation Architecture
 
+## Table of Contents
+
+- [1. Overview](#1-overview)
+- [2. Canonical Architectural Invariants](#2-canonical-architectural-invariants)
+- [3. The Four Standard Rendering Pipelines](#3-the-four-standard-rendering-pipelines)
+- [4. Presentation Policy Execution Sequence & Ordering Contracts](#4-presentation-policy-execution-sequence--ordering-contracts)
+- [5. Timing Models & Canonical DMA Layout](#5-timing-models--canonical-dma-layout)
+- [6. Presentation Outcome Codes](#6-presentation-outcome-codes)
+
+---
+
 ## 1. Overview
 The ArcadeMatrix v4 graphical architecture strictly decouples rendering, intermediate canvas storage, bitplane encoding, and hardware DMA presentation into an invariant unidirectional pipeline:
 

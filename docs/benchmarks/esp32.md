@@ -1,5 +1,12 @@
 # Hardware Benchmarks & Performance Metrics (ESP32)
 
+## Table of Contents
+
+- [1. Frame Rate & Loop Timing](#1-frame-rate--loop-timing)
+- [2. Memory Consumption Footprint](#2-memory-consumption-footprint)
+
+---
+
 ## 1. Frame Rate & Loop Timing
 
 | Engine | Framerate Target | Average Loop Interval | CPU Core Allocation | Notes |

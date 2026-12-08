@@ -1,6 +1,17 @@
 # ArcadeMatrix Unified OTA Stats & Releases Proxy Worker
 
+🇬🇧 English | 🇫🇷 [Français](README_FR.md) | 🇪🇸 [Español](README_ES.md)
+
 Turnkey **Cloudflare Worker + D1 SQLite** microservice serving both **ArcadeMatrix (ESP32)** (`p=esp32`) and **ArcadeMatrix_RPI (Raspberry Pi)** (`p=rpi`).
+
+## Table of Contents
+
+- [Architecture & Privacy-by-Design](#architecture--privacy-by-design)
+- [Automated 1-Click Deployment (GitHub Actions or CLI)](#automated-1-click-deployment-github-actions-or-cli)
+- [Endpoints](#endpoints)
+- [Running Unit Tests Locally](#running-unit-tests-locally)
+
+---
 
 ## Architecture & Privacy-by-Design
 

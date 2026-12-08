@@ -1,5 +1,14 @@
 # ADR-0004: Display Arbiter & Transverse Overlay Architecture
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 

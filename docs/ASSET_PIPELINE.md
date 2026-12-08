@@ -4,6 +4,17 @@ This document describes the offline asset optimization pipeline for ArcadeMatrix
 
 ---
 
+## Table of Contents
+
+- [💡 Why Preprocess Assets Offline?](#-why-preprocess-assets-offline)
+- [🕹️ 1. MUGEN Sprites (`.fgt`)](#-1-mugen-sprites-fgt)
+- [🔤 2. Custom Bitmap Fonts (`.amf`)](#-2-custom-bitmap-fonts-amf)
+- [🎬 3. GIF Playlists & Animations (Horizontal & Vertical)](#-3-gif-playlists--animations-horizontal--vertical)
+- [🖼️ 4. Raw RGB565 Marquees (`.raw`)](#-4-raw-rgb565-marquees-raw)
+- [⚡ 5. Offline In-Game Showcase GIF Packs (`/showcase` & `/showcase_tate`)](#-5-offline-in-game-showcase-gif-packs-showcase--showcase_tate)
+
+---
+
 ## 💡 Why Preprocess Assets Offline?
 
 The ESP32 is a high-performance microcontroller, but its RAM and CPU clock are limited compared to a PC or Raspberry Pi.

@@ -8,6 +8,19 @@ want to build, flash, and debug the ArcadeMatrix firmware locally. For hardware 
 codebase architecture, see `docs/ARCHITECTURE.md`; for contribution workflows (adding clocks,
 REST endpoints, custom fonts), see `docs/DEVELOPER.md`.
 
+## Table of Contents
+
+- [1. Install PlatformIO](#1-install-platformio)
+- [2. Open the workspace](#2-open-the-workspace)
+- [3. Build the firmware](#3-build-the-firmware)
+- [4. Flash it to your board](#4-flash-it-to-your-board)
+- [5. Read the serial logs](#5-read-the-serial-logs)
+- [6. Prepare the SD card](#6-prepare-the-sd-card)
+- [7. Running the test suite](#7-running-the-test-suite)
+- [Troubleshooting](#troubleshooting)
+
+---
+
 ## 1. Install PlatformIO
 
 You only need **one** of these - pick whichever fits your workflow:

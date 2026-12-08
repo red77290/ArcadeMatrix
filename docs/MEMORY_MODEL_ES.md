@@ -6,6 +6,16 @@
 
 ---
 
+## Índice
+
+- [1. Filosofía Arquitectónica y Dominios de Memoria](#1-filosofía-arquitectónica-y-dominios-de-memoria)
+- [2. Dimensionamiento Cuantitativo de Memoria DMA HUB75](#2-dimensionamiento-cuantitativo-de-memoria-dma-hub75)
+- [3. Profundidad Dinámica Determinista ($8 \leftrightarrow 4$)](#3-profundidad-dinámica-determinista-8-leftrightarrow-4)
+- [4. Transacción de Presentación de Hardware (Invariante 21)](#4-transacción-de-presentación-de-hardware-invariante-21)
+- [5. Puntuación de Salud de Memoria y Métricas de Dominio](#5-puntuación-de-salud-de-memoria-y-métricas-de-dominio)
+
+---
+
 ## 1. Filosofía Arquitectónica y Dominios de Memoria
 
 ArcadeMatrix gestiona la memoria de forma dinámica según sus atributos de hardware en ESP-IDF:

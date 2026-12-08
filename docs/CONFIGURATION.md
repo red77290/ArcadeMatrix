@@ -8,6 +8,22 @@ The configuration system relies on modular domain files inside `/config/` on SD 
 
 ---
 
+## Table of Contents
+
+- [1. Global Structure (`/config/`)](#1-global-structure-config)
+- [2. `/config/hardware.json` (Hardware Driver)](#2-confighardwarejson-hardware-driver)
+- [3. The `"wifi"` Block](#3-the-wifi-block)
+- [4. The `"system"` Block (Environment & Standby)](#4-the-system-block-environment--standby)
+- [5. The `"mqtt"` Block (Recalbox / Batocera / RetroPie Marquees & In-Game Showcase)](#5-the-mqtt-block-recalbox--batocera--retropie-marquees--in-game-showcase)
+- [5.1 The `"data_mqtt"` Block (MQTT Data broker)](#51-the-data_mqtt-block-mqtt-data-broker)
+- [6. API Security (`api_auth_enabled` / `api_token`)](#6-api-security-api_auth_enabled--api_token)
+- [7. Engines: `"instances"` & `"rotation"`](#7-engines-instances--rotation)
+- [8. Self-Healing Validation](#8-self-healing-validation)
+- [9. Engine Configurations](#9-engine-configurations)
+- [10. Modular Storage Architecture & Working-Set Cache](#10-modular-storage-architecture--working-set-cache)
+
+---
+
 ## 1. Global Structure (`/config/`)
 
 ```text

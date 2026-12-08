@@ -4,6 +4,17 @@ Ce document décrit le pipeline d'optimisation hors-ligne des assets pour Arcade
 
 ---
 
+## Sommaire
+
+- [💡 Pourquoi pré-traiter les assets hors-ligne ?](#-pourquoi-pré-traiter-les-assets-hors-ligne-)
+- [🕹️ 1. Sprites MUGEN (`.fgt`)](#-1-sprites-mugen-fgt)
+- [🔤 2. Polices Bitmap Custom (`.amf`)](#-2-polices-bitmap-custom-amf)
+- [🎬 3. Playlists & Animations GIF (Horizontales & Verticales)](#-3-playlists--animations-gif-horizontales--verticales)
+- [🖼️ 4. Marquees Brutes RGB565 (`.raw`)](#-4-marquees-brutes-rgb565-raw)
+- [⚡ 5. Packs GIF Showcase In-Game Offline (`/showcase` & `/showcase_tate`)](#-5-packs-gif-showcase-in-game-offline-showcase--showcase_tate)
+
+---
+
 ## 💡 Pourquoi pré-traiter les assets hors-ligne ?
 
 L'ESP32 est un microcontrôleur haute performance, mais sa mémoire RAM et sa fréquence d'horloge sont limitées par rapport à un processeur de PC ou de Raspberry Pi. 

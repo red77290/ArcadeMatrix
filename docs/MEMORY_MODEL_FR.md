@@ -6,6 +6,16 @@
 
 ---
 
+## Sommaire
+
+- [1. Philosophie Architecturale & Domaines de Mémoire](#1-philosophie-architecturale--domaines-de-mémoire)
+- [2. Empreinte Mémoire DMA HUB75](#2-empreinte-mémoire-dma-hub75)
+- [3. Profondeur Dynamique Déterministe ($8 \leftrightarrow 4$)](#3-profondeur-dynamique-déterministe-8-leftrightarrow-4)
+- [4. Transaction de Présentation Matérielle (Invariant 21)](#4-transaction-de-présentation-matérielle-invariant-21)
+- [5. Score de Santé Mémoire & Métriques de Domaine](#5-score-de-santé-mémoire--métriques-de-domaine)
+
+---
+
 ## 1. Philosophie Architecturale & Domaines de Mémoire
 
 ArcadeMatrix traite la mémoire comme une ressource dynamique et graduée par capacités. Les allocations ESP-IDF dépendent des attributs matériels :

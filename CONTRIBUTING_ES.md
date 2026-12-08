@@ -4,6 +4,14 @@
 
 ¡Gracias por su interés en contribuir a ArcadeMatrix!
 
+## Índice
+
+- [1. Principios de Desarrollo](#1-principios-de-desarrollo)
+- [2. Ejecutar Pruebas](#2-ejecutar-pruebas)
+- [3. Proceso de Pull Request](#3-proceso-de-pull-request)
+
+---
+
 ## 1. Principios de Desarrollo
 - **Respeto a las restricciones de hardware**: Todo código en el bucle de visualización (`update` y `render`) debe tener cero asignaciones dinámicas de memoria.
 - **Aislamiento de hardware**: Sin llamadas `psramFound()` ni `#ifdef` dispersos. La detección pertenece estrictamente a `HardwareHAL` y el control de requisitos a `EngineRegistrar`.

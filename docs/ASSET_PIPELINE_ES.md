@@ -4,6 +4,17 @@ Este documento describe el pipeline de optimización de assets fuera de línea p
 
 ---
 
+## Índice
+
+- [💡 ¿Por qué preprocesar assets fuera de línea?](#-por-qué-preprocesar-assets-fuera-de-línea)
+- [🕹️ 1. Sprites MUGEN (`.fgt`)](#-1-sprites-mugen-fgt)
+- [🔤 2. Fuentes Bitmap Personalizadas (`.amf`)](#-2-fuentes-bitmap-personalizadas-amf)
+- [🎬 3. Listas de reproducción y Animaciones GIF (Horizontales y Verticales)](#-3-listas-de-reproducción-y-animaciones-gif-horizontales-y-verticales)
+- [🖼️ 4. Marquees en formato crudo RGB565 (`.raw`)](#-4-marquees-en-formato-crudo-rgb565-raw)
+- [⚡ 5. Paquetes GIF Showcase In-Game Offline (`/showcase` y `/showcase_tate`)](#-5-paquetes-gif-showcase-in-game-offline-showcase-y-showcase_tate)
+
+---
+
 ## 💡 ¿Por qué preprocesar assets fuera de línea?
 
 El ESP32 es un microcontrolador de alto rendimiento, pero su memoria RAM y reloj de CPU son limitados en comparación con un PC o Raspberry Pi.

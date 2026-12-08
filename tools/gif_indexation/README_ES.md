@@ -12,6 +12,13 @@ Se proporcionan dos scripts nativos - **sin necesidad de Python**:
 - `generate_index.sh` (macOS/Linux, Bash puro)
 - `generate_index.ps1` (Windows, PowerShell puro)
 
+## Índice
+
+- [Qué hace](#qué-hace)
+- [Uso](#uso)
+
+---
+
 ## Qué hace
 
 Escanea las subcarpetas dentro de las carpetas **`gifs/`** (Horizontal / YOKO) y **`gifs_tate/`** (Vertical / TATE) de tu tarjeta SD:

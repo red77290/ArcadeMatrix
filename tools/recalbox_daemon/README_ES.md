@@ -9,6 +9,17 @@ pueda mostrar en vivo el artwork marquee de « now playing »: es el mismo proto
 A diferencia del proyecto RPi (que tiene una interfaz web con un botón « Install » que entra por SSH por ti), el
 firmware ESP32 no dispone de esa interfaz en el host frontend, así que esto es una **herramienta independiente que ejecutas desde tu propio PC** (Windows/macOS/Linux), no desde el ESP32 ni desde EmulationStation.
 
+## Índice
+
+- [Qué hace](#qué-hace)
+- [Uso](#uso)
+- [Instalación manual (sin script, entra tú mismo por SSH)](#instalación-manual-sin-script-entra-tú-mismo-por-ssh)
+- [Simulador Autónomo de Navegación, Récords y Logros Recalbox (Sin Consola)](#simulador-autónomo-de-navegación-récords-y-logros-recalbox-sin-consola)
+- [Archivos de esta carpeta](#archivos-de-esta-carpeta)
+- [Relacionado](#relacionado)
+
+---
+
 ## Qué hace
 
 1. Se conecta por SSH a tu dispositivo Recalbox/Batocera/RetroPie.

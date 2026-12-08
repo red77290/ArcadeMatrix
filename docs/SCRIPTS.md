@@ -4,6 +4,16 @@ The `scripts/` directory contains build hooks, architectural validators, test ru
 
 ---
 
+## Table of Contents
+
+- [1. Build & Pre-Commit Hooks](#1-build--pre-commit-hooks)
+- [2. Test Runners & Matrix Generators](#2-test-runners--matrix-generators)
+- [3. Static Validation & Quality Gates](#3-static-validation--quality-gates)
+- [4. Hardware Stress, Torture & Endurance Tools](#4-hardware-stress-torture--endurance-tools)
+- [5. Release Packaging & Arcade Console Integration](#5-release-packaging--arcade-console-integration)
+
+---
+
 ## 1. Build & Pre-Commit Hooks
 
 ### 1.1 `scripts/build_webui.py`

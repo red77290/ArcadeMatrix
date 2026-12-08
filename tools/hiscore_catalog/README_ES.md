@@ -4,6 +4,14 @@
 
 Compilador sin conexión y verificador de reproducibilidad del catálogo integrado de récords `hi2txt` (`_HI2TXT_CATALOG_B85`) incrustado directamente en `arcadematrix_companion_sync.py`.
 
+## Índice
+
+- [¿Por qué incrustar el catálogo dentro de `arcadematrix_companion_sync.py`?](#por-qué-incrustar-el-catálogo-dentro-de-arcadematrix_companion_syncpy)
+- [Características Binarias Soportadas](#características-binarias-soportadas)
+- [Uso](#uso)
+
+---
+
 ## ¿Por qué incrustar el catálogo dentro de `arcadematrix_companion_sync.py`?
 
 Tanto `ArcadeMatrix` (`tools/recalbox_daemon/install.sh` e `install.ps1`) como `ArcadeMatrix_RPi` (`src/core/ssh_installer.rs` mediante `include_str!`) aplican una **invariante estricta de archivo único Python 3 stdlib puro** al desplegar `arcadematrix_companion_sync.py` por SSH en Recalbox, Batocera y RetroPie:

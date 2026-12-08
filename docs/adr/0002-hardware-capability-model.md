@@ -1,5 +1,14 @@
 # ADR-0002: Hardware Capability Model & Requirement Gating
 
+## Table of Contents
+
+- [Status](#status)
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+
+---
+
 ## Status
 Accepted
 
