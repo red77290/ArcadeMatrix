@@ -7,6 +7,10 @@
 #include "../SdLockGuard.h"
 #endif
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#pragma GCC optimize("Os")
+#endif
+
 namespace core {
 namespace drawing {
 

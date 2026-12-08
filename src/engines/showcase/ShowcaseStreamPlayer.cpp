@@ -18,6 +18,10 @@
 #endif
 #endif
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#pragma GCC optimize("Os")
+#endif
+
 namespace engines::showcase {
 
 namespace {
@@ -1865,6 +1869,9 @@ bool ShowcaseStreamPlayer::runLocalSdSession(
 #endif
 }
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O2")))
+#endif
 bool ShowcaseStreamPlayer::renderFrameCore1(
     IDrawingSurface* surface,
     uint16_t defaultW,

@@ -181,7 +181,129 @@ def _minify_js_tokens_safe(js):
             out.append(txt)
     return ''.join(out).strip()
 
+def _pack_i18n_translations_lossless(content):
+    """
+    Pack `const translations = { en: {...}, fr: {...}, es: {...} };` into a row-wise table
+    `[[key, enVal, frVal, esVal], ...]` reconstructed at page load.
+    Because each language block is ~100 KB (> DEFLATE's 32 KB sliding window), storing 3 separate
+    objects prevents gzip from deduplicating 1,100+ repeated key identifiers and shared terms.
+    Row-wise packing keeps `data/index.html` untouched while saving ~15.6 KB of PROGMEM Flash.
+    """
+    m_decl = re.search(r'\bconst\s+translations\s*=\s*\{', content)
+    if not m_decl:
+        return content
+    decl_start = m_decl.start()
+    brace_open = m_decl.end() - 1
+    depth, idx, n = 1, brace_open + 1, len(content)
+    while idx < n and depth > 0:
+        ch = content[idx]
+        if ch in ('"', "'"):
+            q = ch
+            idx += 1
+            while idx < n:
+                if content[idx] == '\\':
+                    idx += 2
+                    continue
+                if content[idx] == q:
+                    break
+                idx += 1
+        elif ch == '/' and idx + 1 < n and content[idx + 1] == '/':
+            nl = content.find('\n', idx + 2)
+            idx = n if nl < 0 else nl
+            continue
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+        idx += 1
+    if depth != 0:
+        return content
+    end_pos = idx
+    while end_pos < n and content[end_pos] in ' \t':
+        end_pos += 1
+    has_semi = end_pos < n and content[end_pos] == ';'
+    if has_semi:
+        end_pos += 1
+
+    orig_stmt = content[decl_start:end_pos]
+    inner = content[brace_open + 1:idx - 1]
+
+    def extract_lang_map(src, lang):
+        lm = re.search(r'(?m)^\s*%s\s*:\s*\{' % lang, src)
+        if not lm:
+            return None
+        d, p = 1, lm.end()
+        while p < len(src) and d > 0:
+            c2 = src[p]
+            if c2 in ('"', "'"):
+                q2 = c2
+                p += 1
+                while p < len(src):
+                    if src[p] == '\\':
+                        p += 2
+                        continue
+                    if src[p] == q2:
+                        break
+                    p += 1
+            elif c2 == '/' and p + 1 < len(src) and src[p + 1] == '/':
+                nl2 = src.find('\n', p + 2)
+                p = len(src) if nl2 < 0 else nl2
+                continue
+            elif c2 == '{':
+                d += 1
+            elif c2 == '}':
+                d -= 1
+            p += 1
+        if d != 0:
+            return None
+        kv = {}
+        for raw_line in src[lm.end():p - 1].splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith('//'):
+                continue
+            km = re.match(r'^([A-Za-z0-9_]+)\s*:\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')\s*,?$', line)
+            if not km:
+                return None
+            kv[km.group(1)] = km.group(2)
+        return kv
+
+    en_map = extract_lang_map(inner, 'en')
+    fr_map = extract_lang_map(inner, 'fr')
+    es_map = extract_lang_map(inner, 'es')
+    if not en_map or not fr_map or not es_map:
+        return content
+    if set(en_map.keys()) != set(fr_map.keys()) or set(en_map.keys()) != set(es_map.keys()):
+        return content
+
+    rows = []
+    for k, en_lit in en_map.items():
+        fr_lit = '0' if fr_map[k] == en_lit else fr_map[k]
+        es_lit = '0' if es_map[k] == en_lit else es_map[k]
+        rows.append(f'[{json.dumps(k)},{en_lit},{fr_lit},{es_lit}]')
+    packed_stmt = (
+        'const translations=(()=>{const o={en:{},fr:{},es:{}};['
+        + ','.join(rows)
+        + '].forEach(r=>{const k=r[0],e=r[1];o.en[k]=e;o.fr[k]=r[2]===0?e:r[2];o.es[k]=r[3]===0?e:r[3]});return o})();'
+    )
+
+    try:
+        verify_js = (
+            "const assert=require('assert');"
+            f"const a=(()=>{{{orig_stmt};return translations}})();"
+            f"const b=(()=>{{{packed_stmt};return translations}})();"
+            "assert.deepStrictEqual(a,b);"
+        )
+        chk = subprocess.run(["node", "-"], input=verify_js, text=True, capture_output=True)
+        if chk.returncode != 0:
+            print(f"⚠️ Warning: i18n pack equivalence check failed, keeping unpacked translations:\n{chk.stderr}")
+            return content
+    except FileNotFoundError:
+        pass
+
+    return content[:decl_start] + packed_stmt + content[end_pos:]
+
 def minify_webui(content):
+    content = _pack_i18n_translations_lossless(content)
     # Strip HTML comments (preserves potential conditional comments)
     content = re.sub(r'<!--(?!\s*#(?:[if|endif|else|elif]))[\s\S]*?-->', '', content)
     # Minify CSS inside style tags
