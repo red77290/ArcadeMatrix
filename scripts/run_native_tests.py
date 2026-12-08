@@ -95,6 +95,7 @@ def main():
         os.path.join(PROJECT_ROOT, "src", "core", "drawing", "Hub75BulkEncoder.cpp"),
         os.path.join(PROJECT_ROOT, "src", "core", "drawing", "PipelineSelectionPolicy.cpp"),
         os.path.join(PROJECT_ROOT, "src", "core", "drawing", "DmdzStreamDecoder.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "core", "drawing", "DmdMediaMeta.cpp"),
         os.path.join(PROJECT_ROOT, "src", "core", "drawing", "LitePngDecoder.cpp"),
         os.path.join(PROJECT_ROOT, "src", "core", "net", "DmdzStreamClient.cpp"),
         os.path.join(PROJECT_ROOT, "src", "core", "net", "RawMqttSocket.cpp"),

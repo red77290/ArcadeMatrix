@@ -346,7 +346,8 @@ public:
         uint16_t width,
         uint16_t height,
         const String& lang,
-        const String& fallbackQuery = ""
+        const String& fallbackQuery = "",
+        const char* ifNoneMatchSig = nullptr
     );
 
     using SystemVariant = engines::PixelcadeSystemVariant;
@@ -412,6 +413,7 @@ private:
     char m_activeBannerFallback[96] = "";
     bool m_wasShowingInGame = false;
     bool m_remoteSyncDispatched = false;
+    bool m_localDmdzSessionActive = false;
     bool m_mappingsLoaded = false;
     bool m_wasExternalConnected = false;
     unsigned long m_lastBrokerCacheCheckMs = 0;
@@ -474,6 +476,8 @@ private:
         bool showcaseEnabled = false;
         bool useShowcaseBroker = true;
         bool ingameShowcaseEnabled = true;
+        bool ingameSaveToSd = false;
+        bool ingameOverrideExisting = false;
         bool includeCardIntro = true;
         bool showPoster = true;
         bool showSynopsis = true;
@@ -486,9 +490,18 @@ private:
         char system[48] = "";
         char game[128] = "";
         char title[96] = "";
+        char offlinePath[128] = "";
+        char saveTargetPath[128] = "";
         uint32_t token = 0;
+        uint32_t gameStartedMs = 0;
         bool active = false;
         bool cancelRemote = false;
+        bool localOnly = false;
+    };
+
+    struct OfflineGifFallbackSlot {
+        char gifPath[128] = "";
+        uint32_t token = 0;
     };
 
     struct ArtDownloadJobSlot {
@@ -527,6 +540,10 @@ private:
     std::atomic<bool> m_wantsSyncCardDisplay{false};
     std::atomic<bool> m_readyWakeupHint{false};
 
+    std::atomic<uint32_t> m_offlineGifFallbackSeq{0};
+    OfflineGifFallbackSlot m_offlineGifFallbackSlot{};
+    std::atomic<bool> m_offlineGifFallbackPending{false};
+
     SyncMetaPayloadPod m_sessionSyncMeta{};
     bool m_hasSessionSyncMeta = false;
     bool m_syncCardsCompletedOnce = false;
@@ -538,6 +555,8 @@ private:
     engines::OfflineShowcaseCycleState m_offlineShowcaseState{};
     char m_offlineShowcaseGifPath[128] = "";
     char m_activeCleanSystem[48] = "";
+    char m_activePrimaryFolder[36] = "";
+    char m_activeLocalStem[96] = "";
 
     void updateSyncCardCycle();
     void resetSyncCardCycle();
@@ -570,10 +589,21 @@ private:
     void stopReconnectTask();
     void applyBrokerTransport(bool fromShowcase, const char* host, uint16_t port);
     void syncWorkerConfigSlot();
+    void engageOfflineShowcaseMedia(
+        const char* foundOfflinePath,
+        const String& cleanSystem,
+        const String& rawGame,
+        const String& rawTitle,
+        const char* primaryFolder,
+        const char* localStem
+    );
     void startInGameShowcaseSession(
         const String& cleanSystem,
         const String& rawGame,
-        const String& rawTitle = ""
+        const String& rawTitle = "",
+        const char* existingOfflinePath = nullptr,
+        const char* saveTargetPath = nullptr,
+        bool localOnly = false
     );
     void cancelInGameShowcaseSession(bool allowWorkerSpawn = true);
     bool ensureStreamScratchAllocated();
@@ -586,7 +616,18 @@ private:
         uint32_t jobToken,
         uint16_t expectedW,
         uint16_t expectedH,
-        uint32_t configuredStreamMs
+        uint32_t configuredStreamMs,
+        const char* persistSdTargetPath = nullptr,
+        bool* outPersistedToSd = nullptr
+    );
+    bool playLocalSdDmdzOnce(
+        const char* localSdPath,
+        uint32_t jobToken,
+        uint16_t expectedW,
+        uint16_t expectedH,
+        uint32_t configuredStreamMs,
+        uint32_t preDwellWaitMs,
+        uint32_t dwellStartedAtMs
     );
     static void deleteAllShowcaseQueueHttp(
         const char* resolvedServerUrl,

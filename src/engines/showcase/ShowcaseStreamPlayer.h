@@ -43,6 +43,8 @@ struct ShowcaseStreamRunOptions {
     bool hasPsram = false;
     bool purgeOnComplete = true;
     bool waitFirstFrameBeforeLive = false;
+    const char* persistSdTargetPath = nullptr;
+    bool* outPersistedToSd = nullptr;
 
     void* userCtx = nullptr;
     net::StreamStopReason (*checkStop)(void* ctx) = nullptr;
@@ -119,8 +121,9 @@ public:
     void resetCore1StreamState();
     void releaseAll();
 
-    // --- Core 0 Stream Session Runner ---
+    // --- Core 0 Stream Session Runners (Live HTTP & Offline MicroSD `.dmdz`) ---
     bool runStreamSession(const ShowcaseStreamRunOptions& opts);
+    bool runLocalSdSession(const char* localSdPath, const ShowcaseStreamRunOptions& opts);
 
     // --- Core 1 Lock-Free Real-Time Pacing & Presentation ---
     ShowcaseStreamExecMode execMode() const {

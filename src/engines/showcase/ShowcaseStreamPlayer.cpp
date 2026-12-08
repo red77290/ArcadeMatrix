@@ -18,6 +18,10 @@
 #endif
 #endif
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#pragma GCC optimize("Os")
+#endif
+
 namespace engines::showcase {
 
 namespace {
@@ -67,6 +71,7 @@ struct ScopedSdCacheFile {
     const char* path = nullptr;
     size_t curPos = 0U;
     bool isOpen = false;
+    bool keepOnClose = false;
 
     ScopedSdCacheFile() = default;
     ~ScopedSdCacheFile() {
@@ -75,6 +80,29 @@ struct ScopedSdCacheFile {
 
     ScopedSdCacheFile(const ScopedSdCacheFile&) = delete;
     ScopedSdCacheFile& operator=(const ScopedSdCacheFile&) = delete;
+
+    bool openReadOnly(const char* sdPath, size_t& outFileSize) {
+        outFileSize = 0U;
+        closeAndRemove();
+        if (!sdPath || sdPath[0] == '\0') {
+            return false;
+        }
+        SdLockGuard guard(pdMS_TO_TICKS(600));
+        if (!guard || !sd.exists(sdPath)) {
+            return false;
+        }
+        file = sd.open(sdPath, FILE_OPEN_READ);
+        if (!file) {
+            return false;
+        }
+        outFileSize = static_cast<size_t>(file.size());
+        file.seek(0);
+        path = sdPath;
+        curPos = 0U;
+        isOpen = true;
+        keepOnClose = true;
+        return outFileSize > 16U;
+    }
 
     bool openReadWrite(const char* cachePath) {
         closeAndRemove();
@@ -109,6 +137,7 @@ struct ScopedSdCacheFile {
         path = cachePath;
         curPos = 0U;
         isOpen = true;
+        keepOnClose = false;
         return true;
     }
 
@@ -117,7 +146,7 @@ struct ScopedSdCacheFile {
             return true;
         }
         SdLockGuard guard(pdMS_TO_TICKS(500));
-        if (!guard || !isOpen) {
+        if (!guard || !isOpen || keepOnClose) {
             return false;
         }
         if (curPos != offset) {
@@ -133,7 +162,7 @@ struct ScopedSdCacheFile {
 
     void flushFile() {
         SdLockGuard guard(pdMS_TO_TICKS(400));
-        if (guard && isOpen) {
+        if (guard && isOpen && !keepOnClose) {
             file.flush();
         }
     }
@@ -162,6 +191,64 @@ struct ScopedSdCacheFile {
         return true;
     }
 
+    bool commitRenameToTarget(const char* targetPath, const char* logTag) {
+        if (!targetPath || targetPath[0] != '/' || keepOnClose || !path || path[0] == '\0') {
+            return false;
+        }
+        SdLockGuard guard(pdMS_TO_TICKS(900));
+        if (!guard) {
+            return false;
+        }
+        if (isOpen) {
+            file.flush();
+            file.close();
+            isOpen = false;
+        }
+        if (!sd.exists(path)) {
+            path = nullptr;
+            return false;
+        }
+
+        // Create `/showcase[_tate]` and `/showcase[_tate]/<system>` parent directories if needed
+        char dirBuf[128] = "";
+        const size_t tLen = strlen(targetPath);
+        if (tLen >= sizeof(dirBuf)) {
+            return false;
+        }
+        for (size_t i = 1U; i < tLen; ++i) {
+            if (targetPath[i] == '/') {
+                memcpy(dirBuf, targetPath, i);
+                dirBuf[i] = '\0';
+                if (!sd.exists(dirBuf)) {
+                    sd.mkdir(dirBuf);
+                }
+            }
+        }
+
+        if (sd.exists(targetPath)) {
+            sd.remove(targetPath);
+        }
+        if (!sd.rename(path, targetPath)) {
+            return false;
+        }
+        path = nullptr;
+
+        // Cleanly remove any superseded legacy `.gif` sibling (`.../rom.gif`)
+        if (tLen >= 6U && strcasecmp(targetPath + (tLen - 5U), ".dmdz") == 0) {
+            char gifSibling[128];
+            const size_t stemLen = tLen - 5U;
+            if ((stemLen + 5U) <= sizeof(gifSibling)) {
+                memcpy(gifSibling, targetPath, stemLen);
+                memcpy(gifSibling + stemLen, ".gif", 5U);
+                if (sd.exists(gifSibling)) {
+                    sd.remove(gifSibling);
+                }
+            }
+        }
+        LOGI(logTag ? logTag : "Showcase", "Persisted lossless In-Game Showcase stream onto MicroSD: %s", targetPath);
+        return true;
+    }
+
     void closeAndRemove() {
         if (!isOpen && (!path || path[0] == '\0')) {
             return;
@@ -172,13 +259,41 @@ struct ScopedSdCacheFile {
                 file.close();
                 isOpen = false;
             }
-            if (path && path[0] != '\0' && sd.exists(path)) {
+            if (!keepOnClose && path && path[0] != '\0' && sd.exists(path)) {
                 sd.remove(path);
             }
             path = nullptr;
+            keepOnClose = false;
         }
     }
 };
+
+bool persistBufferAtomicallyToSd(
+    const uint8_t* src,
+    size_t totalBytes,
+    const char* targetPath,
+    const char* logTag
+) {
+    if (!src || totalBytes <= 16U || !targetPath || targetPath[0] != '/' ||
+        !BoardProfile::current().isStorageAvailable() || sdMutex == nullptr) {
+        return false;
+    }
+    ScopedSdCacheFile tmpFile;
+    if (!tmpFile.openReadWrite("/cache/showcase_sync.dmdz.tmp")) {
+        return false;
+    }
+    size_t written = 0U;
+    while (written < totalBytes) {
+        const size_t chunk = std::min<size_t>(4096U, totalBytes - written);
+        if (!tmpFile.writeAt(written, src + written, chunk)) {
+            tmpFile.closeAndRemove();
+            return false;
+        }
+        written += chunk;
+        vTaskDelay(1);
+    }
+    return tmpFile.commitRenameToTarget(targetPath, logTag);
+}
 #endif
 
 } // namespace
@@ -609,6 +724,9 @@ void ShowcaseStreamPlayer::updatePreloadProgressForTest(size_t bytesDownloaded, 
 }
 
 bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts) {
+    if (opts.outPersistedToSd) {
+        *opts.outPersistedToSd = false;
+    }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!opts.baseServerUrl || opts.baseServerUrl[0] == '\0' ||
         !opts.streamPath || opts.streamPath[0] == '\0' ||
@@ -975,7 +1093,33 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             }
         }
 
+        if (opts.persistSdTargetPath &&
+            opts.persistSdTargetPath[0] != '\0' &&
+            !tcpClosedCleanly &&
+            !httpGuard.ptr->sockError &&
+            checkStop() == net::StreamStopReason::Continue &&
+            (!httpGuard.ptr->hasContentLength ||
+             (sdWritePos < httpGuard.ptr->contentLength &&
+              (httpGuard.ptr->contentLength - sdWritePos) <= 16384U))) {
+            const uint32_t tailT0 = millis();
+            while (!tcpClosedCleanly &&
+                   !httpGuard.ptr->sockError &&
+                   checkStop() == net::StreamStopReason::Continue &&
+                   (millis() - tailT0) < 350U) {
+                if (!pumpTcpToSd(4096U, 20U)) {
+                    break;
+                }
+            }
+        }
+
         const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
+        const bool httpComplete100 =
+            m_streamHeaderIsDmdz &&
+            !httpGuard.ptr->sockError &&
+            httpGuard.ptr->streamEof &&
+            sdWritePos > 16U &&
+            ((httpGuard.ptr->hasContentLength && sdWritePos == httpGuard.ptr->contentLength) ||
+             (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone()));
         httpGuard.ptr->close();
         m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
         m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
@@ -986,6 +1130,15 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             freeFallbackFrameBuffer();
         }
         freeSpscRing();
+        if (opts.persistSdTargetPath &&
+            opts.persistSdTargetPath[0] != '\0' &&
+            httpComplete100 &&
+            framesShown > 0U &&
+            sdCache.commitRenameToTarget(opts.persistSdTargetPath, tag)) {
+            if (opts.outPersistedToSd) {
+                *opts.outPersistedToSd = true;
+            }
+        }
         sdCache.closeAndRemove();
         maybePurgeHttp();
         return framesShown > 0U;
@@ -1197,6 +1350,24 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
             }
 
+            if (opts.persistSdTargetPath &&
+                opts.persistSdTargetPath[0] != '\0' &&
+                !m_preloadComplete.load(std::memory_order_acquire) &&
+                !httpGuard.ptr->sockError &&
+                checkStop() == net::StreamStopReason::Continue &&
+                downloaded < preloadCap &&
+                (preloadCap - downloaded) <= 16384U) {
+                const uint32_t tailT0 = millis();
+                while (!m_preloadComplete.load(std::memory_order_acquire) &&
+                       !httpGuard.ptr->sockError &&
+                       checkStop() == net::StreamStopReason::Continue &&
+                       (millis() - tailT0) < 350U) {
+                    if (!pumpPsramPreload(25U, /*gentleBackgroundSlice=*/false)) {
+                        break;
+                    }
+                }
+            }
+
             framesShown = m_presentedFrames.load(std::memory_order_acquire);
             httpGuard.ptr->close();
             m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
@@ -1210,7 +1381,22 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             }
         }
 
+        const bool preloadComplete100 =
+            m_streamHeaderIsDmdz &&
+            !httpGuard.ptr->sockError &&
+            m_preloadComplete.load(std::memory_order_acquire) &&
+            preloadCap > 16U &&
+            downloaded == preloadCap;
         httpGuard.ptr->close();
+        if (opts.persistSdTargetPath &&
+            opts.persistSdTargetPath[0] != '\0' &&
+            preloadComplete100 &&
+            framesShown > 0U &&
+            persistBufferAtomicallyToSd(preloadBuf, preloadCap, opts.persistSdTargetPath, tag)) {
+            if (opts.outPersistedToSd) {
+                *opts.outPersistedToSd = true;
+            }
+        }
         free(preloadBuf);
         maybePurgeHttp();
         return framesShown > 0U;
@@ -1224,6 +1410,45 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         return false;
     }
 
+    ScopedSdCacheFile sdTee;
+    size_t sdTeePos = 0U;
+    bool sdTeeActive = false;
+    if (opts.persistSdTargetPath &&
+        opts.persistSdTargetPath[0] != '\0' &&
+        BoardProfile::current().isStorageAvailable() &&
+        sdMutex != nullptr &&
+        sdTee.openReadWrite("/cache/showcase_sync.dmdz.tmp") &&
+        sdTee.writeAt(0U, httpGuard.ptr->rawHeader16, 16U)) {
+        sdTeePos = 16U;
+        sdTeeActive = true;
+    } else {
+        sdTee.closeAndRemove();
+    }
+
+    auto pumpHttpToRingWithOptionalTee = [&](uint32_t waitMs) -> bool {
+        if (!sdTeeActive) {
+            return httpGuard.ptr->pumpToRing(m_spscRing, waitMs, opts.checkStop, opts.userCtx);
+        }
+        const size_t freeRing = m_spscRing.producerFreeBytes();
+        if (freeRing == 0U) {
+            return true;
+        }
+        uint8_t teeStage[2048];
+        const size_t want = std::min<size_t>(sizeof(teeStage), freeRing);
+        size_t got = 0U;
+        const bool ok = httpGuard.ptr->readSome(teeStage, want, got, waitMs, opts.checkStop, opts.userCtx);
+        if (got > 0U) {
+            m_spscRing.push(teeStage, got);
+            if (!sdTee.writeAt(sdTeePos, teeStage, got)) {
+                sdTeeActive = false;
+                sdTee.closeAndRemove();
+            } else {
+                sdTeePos += got;
+            }
+        }
+        return ok;
+    };
+
     if (opts.preStreamCardWaitMs > 0U) {
         while (checkStop() == net::StreamStopReason::Continue) {
             const uint32_t elapsed = millis() - cardT0;
@@ -1232,11 +1457,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             }
             if (!httpGuard.ptr->streamEof && m_spscRing.producerFreeBytes() >= 4096U) {
                 const uint32_t remCard = opts.preStreamCardWaitMs - elapsed;
-                if (!httpGuard.ptr->pumpToRing(
-                        m_spscRing,
-                        std::min<uint32_t>(25U, remCard),
-                        opts.checkStop,
-                        opts.userCtx)) {
+                if (!pumpHttpToRingWithOptionalTee(std::min<uint32_t>(25U, remCard))) {
                     httpGuard.ptr->streamEof = true;
                     httpGuard.ptr->close();
                 } else if (httpGuard.ptr->streamEof) {
@@ -1250,6 +1471,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
 
     if (checkStop() != net::StreamStopReason::Continue) {
         httpGuard.ptr->close();
+        sdTee.closeAndRemove();
         freeSpscRing();
         return false;
     }
@@ -1261,6 +1483,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
     bool tempFallback = false;
     if (!ensureFallbackBufferForHeader(m_streamHeaderW, m_streamHeaderH, tempFallback)) {
         httpGuard.ptr->close();
+        sdTee.closeAndRemove();
         freeSpscRing();
         maybePurgeHttp();
         return false;
@@ -1272,13 +1495,14 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                !httpGuard.ptr->streamEof &&
                checkStop() == net::StreamStopReason::Continue &&
                (millis() - firstFrameT0) < 2000U) {
-            if (!httpGuard.ptr->pumpToRing(m_spscRing, 15U, opts.checkStop, opts.userCtx)) {
+            if (!pumpHttpToRingWithOptionalTee(15U)) {
                 httpGuard.ptr->streamEof = true;
                 break;
             }
         }
         if (checkStop() != net::StreamStopReason::Continue || m_spscRing.empty()) {
             httpGuard.ptr->close();
+            sdTee.closeAndRemove();
             if (tempFallback) {
                 freeFallbackFrameBuffer();
             }
@@ -1314,7 +1538,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
            !m_core1StreamFinished.load(std::memory_order_acquire)) {
         if (!httpGuard.ptr->streamEof) {
             if (shouldRefillSpscRing(4096U)) {
-                if (!httpGuard.ptr->pumpToRing(m_spscRing, 14U, opts.checkStop, opts.userCtx)) {
+                if (!pumpHttpToRingWithOptionalTee(14U)) {
                     httpGuard.ptr->streamEof = true;
                     httpGuard.ptr->close();
                 } else if (httpGuard.ptr->streamEof) {
@@ -1349,7 +1573,44 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         }
     }
 
+    if (sdTeeActive &&
+        !httpGuard.ptr->streamEof &&
+        !httpGuard.ptr->sockError &&
+        checkStop() == net::StreamStopReason::Continue &&
+        (!httpGuard.ptr->hasContentLength ||
+         (sdTeePos < httpGuard.ptr->contentLength &&
+          (httpGuard.ptr->contentLength - sdTeePos) <= 16384U))) {
+        const uint32_t tailT0 = millis();
+        uint8_t tailBuf[1024];
+        while (sdTeeActive &&
+               !httpGuard.ptr->streamEof &&
+               !httpGuard.ptr->sockError &&
+               checkStop() == net::StreamStopReason::Continue &&
+               (millis() - tailT0) < 350U) {
+            size_t got = 0U;
+            if (!httpGuard.ptr->readSome(tailBuf, sizeof(tailBuf), got, 20U, opts.checkStop, opts.userCtx)) {
+                break;
+            }
+            if (got > 0U) {
+                if (!sdTee.writeAt(sdTeePos, tailBuf, got)) {
+                    sdTeeActive = false;
+                    sdTee.closeAndRemove();
+                    break;
+                }
+                sdTeePos += got;
+            }
+        }
+    }
+
     const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
+    const bool hdTeeComplete100 =
+        m_streamHeaderIsDmdz &&
+        sdTeeActive &&
+        !httpGuard.ptr->sockError &&
+        httpGuard.ptr->streamEof &&
+        sdTeePos > 16U &&
+        ((httpGuard.ptr->hasContentLength && sdTeePos == httpGuard.ptr->contentLength) ||
+         (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone()));
     httpGuard.ptr->close();
     m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
     m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
@@ -1360,6 +1621,14 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         freeFallbackFrameBuffer();
     }
     freeSpscRing();
+    if (hdTeeComplete100 &&
+        framesShown > 0U &&
+        sdTee.commitRenameToTarget(opts.persistSdTargetPath, tag)) {
+        if (opts.outPersistedToSd) {
+            *opts.outPersistedToSd = true;
+        }
+    }
+    sdTee.closeAndRemove();
     maybePurgeHttp();
     return framesShown > 0U;
 #else
@@ -1371,6 +1640,307 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
 #endif
 }
 
+bool ShowcaseStreamPlayer::runLocalSdSession(
+    const char* localSdPath,
+    const ShowcaseStreamRunOptions& opts
+) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (!localSdPath || localSdPath[0] == '\0' ||
+        !BoardProfile::current().isStorageAvailable() || sdMutex == nullptr) {
+        return false;
+    }
+
+    auto checkStop = [&]() -> net::StreamStopReason {
+        return opts.checkStop ? opts.checkStop(opts.userCtx) : net::StreamStopReason::Continue;
+    };
+    if (checkStop() != net::StreamStopReason::Continue) {
+        return false;
+    }
+
+    const char* tag = (opts.logTag && opts.logTag[0] != '\0') ? opts.logTag : "Showcase";
+    const uint32_t cardT0 = (opts.cardStartedAtMs != 0U) ? opts.cardStartedAtMs : millis();
+    const uint32_t maxStreamMs = (opts.maxStreamMs >= 2000U) ? opts.maxStreamMs : 15000U;
+
+    ScopedSdCacheFile sdFile;
+    size_t fileSize = 0U;
+    uint8_t rawHdr16[16] = {0};
+    size_t hdrRead = 0U;
+    core::drawing::DmdzStreamHeader hdr{};
+    if (!sdFile.openReadOnly(localSdPath, fileSize) ||
+        !sdFile.readAt(0U, rawHdr16, 16U, hdrRead) ||
+        hdrRead != 16U ||
+        !core::drawing::DmdzStreamDecoder::parseHeader(rawHdr16, hdr) ||
+        hdr.totalFrames == 0U) {
+        LOGW(tag, "Invalid or unreadable offline Showcase DMDZ '%s'", localSdPath);
+        return false;
+    }
+
+    if (!ensureDecoderAllocated(opts.hasPsram)) {
+        return false;
+    }
+
+    if (opts.surfaceForReadOnlyCheck != nullptr) {
+        refreshZeroCopyFromSurfaceReadOnly(opts.surfaceForReadOnlyCheck, opts.panelWidth, opts.panelHeight);
+    }
+    const bool zeroCopyEligible = m_zeroCopyEligible.load(std::memory_order_acquire);
+
+    m_streamHeaderW = hdr.width > 0U ? hdr.width : opts.panelWidth;
+    m_streamHeaderH = hdr.height > 0U ? hdr.height : opts.panelHeight;
+    m_streamHeaderVersion = hdr.version;
+    m_streamHeaderIsDmdz = hdr.isDmdz;
+    m_streamTotalFrames = hdr.totalFrames;
+    const uint32_t safeFps = std::max<uint32_t>(1U, hdr.fps);
+    m_streamFrameIntervalUs = 1000000U / safeFps;
+
+    auto ensureFallbackBufferForHeader = [&](uint16_t hdrW, uint16_t hdrH, bool& outAllocatedTemp) -> bool {
+        outAllocatedTemp = false;
+        const bool canZeroCopy = zeroCopyEligible && hdrW == opts.panelWidth && hdrH == opts.panelHeight;
+        if (canZeroCopy) {
+            return true;
+        }
+        const bool hadBefore = (m_fallbackFrame565 != nullptr &&
+                                m_fallbackFramePixels >= static_cast<size_t>(hdrW) * static_cast<size_t>(hdrH));
+        if (!acquireFallbackFrameBuffer(hdrW, hdrH, opts.hasPsram)) {
+            return false;
+        }
+        outAllocatedTemp = !hadBefore && !opts.hasPsram;
+        return true;
+    };
+
+#if SHOWCASE_PLAYER_SUPPORT_PSRAM_PRELOAD
+    if (opts.hasPsram) {
+        const size_t freePsram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        const size_t maxPreloadPsram = (freePsram > PSRAM_MIN_FREE_RESERVE_BYTES)
+            ? std::min<size_t>(PSRAM_MAX_PRELOAD_BYTES, freePsram - PSRAM_MIN_FREE_RESERVE_BYTES)
+            : 0U;
+        if (fileSize <= maxPreloadPsram) {
+            uint8_t* preloadBuf = static_cast<uint8_t*>(
+                heap_caps_malloc(fileSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+            );
+            if (preloadBuf != nullptr) {
+                memcpy(preloadBuf, rawHdr16, 16U);
+                size_t pos = 16U;
+                bool readOk = true;
+                while (pos < fileSize && checkStop() == net::StreamStopReason::Continue) {
+                    const size_t chunk = std::min<size_t>(8192U, fileSize - pos);
+                    size_t got = 0U;
+                    if (!sdFile.readAt(pos, preloadBuf + pos, chunk, got) || got == 0U) {
+                        readOk = false;
+                        break;
+                    }
+                    pos += got;
+                    vTaskDelay(1);
+                }
+                sdFile.closeAndRemove(); // keepOnClose == true -> closes cleanly without unlinking
+
+                while (readOk &&
+                       opts.preStreamCardWaitMs > 0U &&
+                       checkStop() == net::StreamStopReason::Continue &&
+                       (millis() - cardT0) < opts.preStreamCardWaitMs) {
+                    vTaskDelay(pdMS_TO_TICKS(25));
+                }
+
+                if (!readOk || checkStop() != net::StreamStopReason::Continue) {
+                    free(preloadBuf);
+                    return false;
+                }
+
+                if (opts.onBeforeLiveStream) {
+                    opts.onBeforeLiveStream(opts.userCtx);
+                }
+
+                uint32_t framesShown = 0U;
+                bool tempFallback = false;
+                if (ensureFallbackBufferForHeader(m_streamHeaderW, m_streamHeaderH, tempFallback)) {
+                    m_preloadReadPtr = preloadBuf;
+                    m_preloadBytesDownloaded.store(fileSize, std::memory_order_release);
+                    m_preloadComplete.store(true, std::memory_order_release);
+                    m_presentedFrames.store(0U, std::memory_order_release);
+                    m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
+                    m_core1PreloadOffset = 16U;
+                    m_core1PreloadFrameIdx = 0U;
+                    m_core1DecPartialRem = 0U;
+                    m_core1DecoderInitialized = false;
+                    m_core1StreamArmed = false;
+                    m_core1StreamFinished.store(false, std::memory_order_release);
+                    m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::PsramPreload), std::memory_order_release);
+
+                    if (opts.onEnterLiveStream) {
+                        opts.onEnterLiveStream(opts.userCtx);
+                    }
+
+                    const uint32_t streamT0 = millis();
+                    uint32_t lastProgressMs = streamT0;
+                    uint32_t lastPresented = 0U;
+                    while (checkStop() == net::StreamStopReason::Continue &&
+                           (millis() - streamT0) < maxStreamMs &&
+                           !m_core1StreamFinished.load(std::memory_order_acquire)) {
+                        vTaskDelay(pdMS_TO_TICKS(18));
+                        const uint32_t nowMs = millis();
+                        const uint32_t curPresented = m_presentedFrames.load(std::memory_order_relaxed);
+                        if (curPresented != lastPresented) {
+                            lastPresented = curPresented;
+                            lastProgressMs = nowMs;
+                        } else if ((nowMs - lastProgressMs) >= 5000U) {
+                            break;
+                        }
+                    }
+
+                    framesShown = m_presentedFrames.load(std::memory_order_acquire);
+                    m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
+                    m_preloadReadPtr = nullptr;
+                    m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
+                    if (opts.onExitLiveStream) {
+                        opts.onExitLiveStream(opts.userCtx);
+                    }
+                    if (tempFallback) {
+                        freeFallbackFrameBuffer();
+                    }
+                }
+                free(preloadBuf);
+                return framesShown > 0U;
+            }
+        }
+    }
+#endif
+
+    // SPSC Ring playback path (`esp32dev` `8,448–9,216 B` SRAM SPSC ring, or `> 4 MB` HD on `ESP32-S3`)
+    while (opts.preStreamCardWaitMs > 0U &&
+           checkStop() == net::StreamStopReason::Continue &&
+           (millis() - cardT0) < opts.preStreamCardWaitMs) {
+        vTaskDelay(pdMS_TO_TICKS(25));
+    }
+    if (checkStop() != net::StreamStopReason::Continue) {
+        return false;
+    }
+
+    if (opts.onBeforeLiveStream) {
+        opts.onBeforeLiveStream(opts.userCtx);
+    }
+
+    const size_t ringBytes = opts.hasPsram ? PSRAM_STREAM_SPSC_RING_BYTES : SRAM_SPSC_HI_RING_BYTES;
+    if (m_spscRingStorage == nullptr && !allocateSpscRing(ringBytes, opts.hasPsram)) {
+        return false;
+    }
+
+    bool tempFallback = false;
+    if (!ensureFallbackBufferForHeader(m_streamHeaderW, m_streamHeaderH, tempFallback)) {
+        freeSpscRing();
+        return false;
+    }
+
+    size_t sdReadPos = 16U;
+    auto pumpLocalSdToRing = [&](size_t maxStepBytes) -> bool {
+        size_t totalRead = 0U;
+        while (sdReadPos < fileSize && totalRead < maxStepBytes) {
+            const size_t contig = m_spscRing.contiguousWriteCap();
+            if (contig == 0U) {
+                break;
+            }
+            const size_t availSd = fileSize - sdReadPos;
+            const size_t remStep = maxStepBytes - totalRead;
+            const size_t chunkCap = opts.hasPsram ? 8192U : 2048U;
+            const size_t toRead = std::min<size_t>(
+                std::min<size_t>(contig, availSd),
+                std::min<size_t>(remStep, chunkCap)
+            );
+            size_t got = 0U;
+            if (!sdFile.readAt(sdReadPos, m_spscRing.writePtr(), toRead, got) || got == 0U) {
+                return false;
+            }
+            m_spscRing.commitWrite(got);
+            sdReadPos += got;
+            totalRead += got;
+        }
+        return true;
+    };
+
+    (void)pumpLocalSdToRing(m_spscRing.capacity());
+    if (m_spscRing.empty()) {
+        if (tempFallback) {
+            freeFallbackFrameBuffer();
+        }
+        freeSpscRing();
+        return false;
+    }
+
+    m_presentedFrames.store(0U, std::memory_order_release);
+    m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
+    m_core1DecPartialRem = 0U;
+    m_core1DecoderInitialized = false;
+    m_core1StreamArmed = false;
+    m_core1StreamFinished.store(false, std::memory_order_release);
+    m_spscConsumerNeedsTopUp.store(false, std::memory_order_release);
+    m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::SpscRing), std::memory_order_release);
+
+    if (opts.onEnterLiveStream) {
+        opts.onEnterLiveStream(opts.userCtx);
+    }
+
+    const uint32_t streamT0 = millis();
+    uint32_t eofStallSinceMs = 0U;
+    uint32_t lastProgressMs = streamT0;
+    size_t lastSdReadPos = sdReadPos;
+    size_t lastRingSize = m_spscRing.producerSize();
+    uint32_t lastPresented = 0U;
+    const size_t refillThreshold = opts.hasPsram ? 4096U : 512U;
+
+    while (checkStop() == net::StreamStopReason::Continue &&
+           (millis() - streamT0) < maxStreamMs &&
+           !m_core1StreamFinished.load(std::memory_order_acquire)) {
+        if (sdReadPos < fileSize && shouldRefillSpscRing(refillThreshold)) {
+            if (!pumpLocalSdToRing(opts.hasPsram ? 16384U : 4096U)) {
+                sdReadPos = fileSize;
+            }
+        }
+
+        const uint32_t nowMs = millis();
+        const size_t curRingSize = m_spscRing.producerSize();
+        const uint32_t curPresented = m_presentedFrames.load(std::memory_order_relaxed);
+        if (sdReadPos != lastSdReadPos || curRingSize != lastRingSize || curPresented != lastPresented) {
+            lastSdReadPos = sdReadPos;
+            lastRingSize = curRingSize;
+            lastPresented = curPresented;
+            lastProgressMs = nowMs;
+            eofStallSinceMs = 0U;
+        } else if ((nowMs - lastProgressMs) >= 5000U) {
+            break;
+        }
+
+        if (sdReadPos >= fileSize) {
+            if (eofStallSinceMs == 0U) {
+                eofStallSinceMs = nowMs;
+            } else if ((nowMs - eofStallSinceMs) >= (curRingSize == 0U ? 60U : 400U)) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(6));
+        } else if (!shouldRefillSpscRing(refillThreshold)) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+
+    const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
+    m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
+    m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
+    if (opts.onExitLiveStream) {
+        opts.onExitLiveStream(opts.userCtx);
+    }
+    if (tempFallback) {
+        freeFallbackFrameBuffer();
+    }
+    freeSpscRing();
+    sdFile.closeAndRemove(); // keepOnClose == true -> closes read-only file cleanly
+    return framesShown > 0U;
+#else
+    (void)localSdPath;
+    (void)opts;
+    return false;
+#endif
+}
+
+#if defined(HARDWARE_PROFILE_ESP32_DEV) && defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O2")))
+#endif
 bool ShowcaseStreamPlayer::renderFrameCore1(
     IDrawingSurface* surface,
     uint16_t defaultW,
@@ -1435,6 +2005,10 @@ bool ShowcaseStreamPlayer::renderFrameCore1(
                     }
                     return false;
                 }
+                if (spscPayloadLen == 0U) {
+                    m_core1StreamFinished.store(true, std::memory_order_release);
+                    return false;
+                }
                 const size_t totalWire = 2U + static_cast<size_t>(spscPayloadLen);
                 if (totalWire <= safeFullFrameThreshold) {
                     if (avail < totalWire) {
@@ -1474,6 +2048,10 @@ bool ShowcaseStreamPlayer::renderFrameCore1(
             }
             preloadPayloadLen = static_cast<uint16_t>(base[m_core1PreloadOffset]) |
                                 (static_cast<uint16_t>(base[m_core1PreloadOffset + 1U]) << 8);
+            if (preloadPayloadLen == 0U) {
+                m_core1StreamFinished.store(true, std::memory_order_release);
+                return false;
+            }
             const size_t endOff = m_core1PreloadOffset + 2U + static_cast<size_t>(preloadPayloadLen);
             if (endOff > downloaded) {
                 if (complete) {

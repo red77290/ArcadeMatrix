@@ -1732,6 +1732,138 @@ size_t PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
     return written;
 }
 
+namespace {
+
+bool replaceTrailingShowcaseExt(
+    const char* mediaPath,
+    const char* newExt,
+    char* outPath,
+    size_t outCap
+) {
+    if (outPath && outCap > 0U) {
+        outPath[0] = '\0';
+    }
+    if (!mediaPath || mediaPath[0] == '\0' || !newExt || !outPath || outCap < 8U) {
+        return false;
+    }
+    const size_t len = strlen(mediaPath);
+    size_t stemLen = len;
+    if (len >= 5U && strEqIgnoreCase(mediaPath + (len - 5U), ".dmdz")) {
+        stemLen = len - 5U;
+    } else if (len >= 4U && strEqIgnoreCase(mediaPath + (len - 4U), ".gif")) {
+        stemLen = len - 4U;
+    } else {
+        return false;
+    }
+    const size_t extLen = strlen(newExt);
+    if (stemLen == 0U || (stemLen + extLen + 1U) > outCap) {
+        return false;
+    }
+    memcpy(outPath, mediaPath, stemLen);
+    memcpy(outPath + stemLen, newExt, extLen + 1U);
+    return true;
+}
+
+bool isSafeShowcaseServerRelpath(const char* rel) {
+    if (!rel || rel[0] == '\0') {
+        return false;
+    }
+    while (*rel == '/') {
+        ++rel;
+    }
+    const bool okPrefix =
+        (strncmp(rel, "showcase/", 9) == 0) ||
+        (strncmp(rel, "showcase_tate/", 14) == 0);
+    if (!okPrefix || strstr(rel, "..") != nullptr || strchr(rel, '\\') != nullptr) {
+        return false;
+    }
+    const size_t n = strlen(rel);
+    return (n >= 15U && strEqIgnoreCase(rel + (n - 5U), ".dmdz")) ||
+           (n >= 14U && strEqIgnoreCase(rel + (n - 4U), ".gif"));
+}
+
+} // namespace
+
+bool PixelcadeArtResolver::toDmdzSiblingPath(
+    const char* mediaPath,
+    char* outDmdzPath,
+    size_t outCap
+) {
+    return replaceTrailingShowcaseExt(mediaPath, ".dmdz", outDmdzPath, outCap);
+}
+
+bool PixelcadeArtResolver::toGifSiblingPath(
+    const char* mediaPath,
+    char* outGifPath,
+    size_t outCap
+) {
+    return replaceTrailingShowcaseExt(mediaPath, ".gif", outGifPath, outCap);
+}
+
+bool PixelcadeArtResolver::buildCanonicalOfflineShowcaseSavePath(
+    const char* cleanSystem,
+    const char* primaryFolder,
+    const char* localStem,
+    const char* rawGame,
+    bool isTate,
+    const char* serverTargetRelpath,
+    char* outPath,
+    size_t outCap
+) {
+    if (outPath && outCap > 0U) {
+        outPath[0] = '\0';
+    }
+    if (!outPath || outCap < 16U) {
+        return false;
+    }
+
+    if (isSafeShowcaseServerRelpath(serverTargetRelpath)) {
+        const char* rel = serverTargetRelpath;
+        while (*rel == '/') {
+            ++rel;
+        }
+        char tmpRel[128] = "";
+        const int n = snprintf(tmpRel, sizeof(tmpRel), "/%s", rel);
+        if (n > 0 && static_cast<size_t>(n) < sizeof(tmpRel) &&
+            toDmdzSiblingPath(tmpRel, outPath, outCap)) {
+            return true;
+        }
+        outPath[0] = '\0';
+    }
+
+    const char* folder = (cleanSystem && cleanSystem[0] != '\0')
+        ? cleanSystem
+        : ((primaryFolder && primaryFolder[0] != '\0') ? primaryFolder : "mame");
+
+    char rawStemBuf[96] = "";
+    const char* chosenStem = (localStem && localStem[0] != '\0') ? localStem : nullptr;
+    if ((!chosenStem || chosenStem[0] == '\0') && rawGame && rawGame[0] != '\0') {
+        const char* slash = strrchr(rawGame, '/');
+        const char* bslash = strrchr(rawGame, '\\');
+        const char* base = rawGame;
+        if (slash && (!bslash || slash > bslash)) base = slash + 1;
+        else if (bslash) base = bslash + 1;
+        size_t bLen = stripKnownRomOrImageExtLen(base, strlen(base));
+        if (bLen >= sizeof(rawStemBuf)) bLen = sizeof(rawStemBuf) - 1U;
+        if (bLen > 0U) {
+            memcpy(rawStemBuf, base, bLen);
+            rawStemBuf[bLen] = '\0';
+            chosenStem = rawStemBuf;
+        }
+    }
+    if (!chosenStem || chosenStem[0] == '\0' || strstr(chosenStem, "..") != nullptr) {
+        return false;
+    }
+
+    const char* root = isTate ? "/showcase_tate" : "/showcase";
+    const int n = snprintf(outPath, outCap, "%s/%s/%s.dmdz", root, folder, chosenStem);
+    if (n <= 0 || static_cast<size_t>(n) >= outCap) {
+        outPath[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
 OfflineShowcaseCycleAction PixelcadeArtResolver::stepOfflineShowcaseCycle(
     OfflineShowcaseCycleState& state,
     uint32_t nowMs,

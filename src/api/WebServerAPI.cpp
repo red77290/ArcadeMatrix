@@ -1959,6 +1959,8 @@ void WebServerAPI::setupRoutes() {
         doc["mqtt_allow_overlay"] = snap.mqtt.allow_overlay;
         doc["mqtt_use_showcase_broker"] = snap.mqtt.use_showcase_broker;
         doc["mqtt_ingame_showcase_enabled"] = snap.mqtt.ingame_showcase_enabled;
+        doc["mqtt_ingame_save_to_sd"] = snap.mqtt.ingame_save_to_sd;
+        doc["mqtt_ingame_override_existing"] = snap.mqtt.ingame_override_existing;
         doc["mqtt_ingame_cycle_mode"] = snap.mqtt.ingame_cycle_mode;
         doc["mqtt_ingame_marquee_interval_sec"] = snap.mqtt.ingame_marquee_interval_sec;
         doc["mqtt_card_style_source"] = snap.mqtt.card_style_source;
@@ -2227,6 +2229,8 @@ void WebServerAPI::setupRoutes() {
             if (!doc["mqtt_allow_overlay"].isNull()) cfg.mqtt.allow_overlay = (bool)doc["mqtt_allow_overlay"];
             if (!doc["mqtt_use_showcase_broker"].isNull()) cfg.mqtt.use_showcase_broker = (bool)doc["mqtt_use_showcase_broker"];
             if (!doc["mqtt_ingame_showcase_enabled"].isNull()) cfg.mqtt.ingame_showcase_enabled = (bool)doc["mqtt_ingame_showcase_enabled"];
+            if (!doc["mqtt_ingame_save_to_sd"].isNull()) cfg.mqtt.ingame_save_to_sd = (bool)doc["mqtt_ingame_save_to_sd"];
+            if (!doc["mqtt_ingame_override_existing"].isNull()) cfg.mqtt.ingame_override_existing = (bool)doc["mqtt_ingame_override_existing"];
             if (!doc["mqtt_ingame_cycle_mode"].isNull()) cfg.mqtt.ingame_cycle_mode = doc["mqtt_ingame_cycle_mode"].as<String>();
             if (!doc["mqtt_ingame_marquee_interval_sec"].isNull()) cfg.mqtt.ingame_marquee_interval_sec = doc["mqtt_ingame_marquee_interval_sec"].as<int>();
             if (!doc["mqtt_card_style_source"].isNull()) cfg.mqtt.card_style_source = doc["mqtt_card_style_source"].as<String>();
@@ -2599,6 +2603,8 @@ void WebServerAPI::setupRoutes() {
             mqtt["allow_overlay"] = snap.mqtt.allow_overlay;
             mqtt["use_showcase_broker"] = snap.mqtt.use_showcase_broker;
             mqtt["ingame_showcase_enabled"] = snap.mqtt.ingame_showcase_enabled;
+            mqtt["ingame_save_to_sd"] = snap.mqtt.ingame_save_to_sd;
+            mqtt["ingame_override_existing"] = snap.mqtt.ingame_override_existing;
             mqtt["ingame_cycle_mode"] = snap.mqtt.ingame_cycle_mode;
             mqtt["ingame_marquee_interval_sec"] = snap.mqtt.ingame_marquee_interval_sec;
             mqtt["card_style_source"] = snap.mqtt.card_style_source;
@@ -2948,6 +2954,8 @@ void WebServerAPI::setupRoutes() {
                 if (!mq["allow_overlay"].isNull()) cfg.mqtt.allow_overlay = mq["allow_overlay"].as<bool>();
                 if (!mq["use_showcase_broker"].isNull()) cfg.mqtt.use_showcase_broker = mq["use_showcase_broker"].as<bool>();
                 if (!mq["ingame_showcase_enabled"].isNull()) cfg.mqtt.ingame_showcase_enabled = mq["ingame_showcase_enabled"].as<bool>();
+                if (!mq["ingame_save_to_sd"].isNull()) cfg.mqtt.ingame_save_to_sd = mq["ingame_save_to_sd"].as<bool>();
+                if (!mq["ingame_override_existing"].isNull()) cfg.mqtt.ingame_override_existing = mq["ingame_override_existing"].as<bool>();
                 if (!mq["ingame_cycle_mode"].isNull()) cfg.mqtt.ingame_cycle_mode = mq["ingame_cycle_mode"].as<String>();
                 if (!mq["ingame_marquee_interval_sec"].isNull()) cfg.mqtt.ingame_marquee_interval_sec = mq["ingame_marquee_interval_sec"].as<int>();
                 if (!mq["card_style_source"].isNull()) cfg.mqtt.card_style_source = mq["card_style_source"].as<String>();
