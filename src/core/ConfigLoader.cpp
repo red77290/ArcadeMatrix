@@ -320,6 +320,8 @@ bool ConfigLoader::parseFromJsonDoc(const JsonDocument& doc) {
         if (m.containsKey("allow_overlay")) mqtt.allow_overlay = m["allow_overlay"].as<bool>();
         if (m.containsKey("use_showcase_broker")) mqtt.use_showcase_broker = m["use_showcase_broker"].as<bool>();
         if (m.containsKey("ingame_showcase_enabled")) mqtt.ingame_showcase_enabled = m["ingame_showcase_enabled"].as<bool>();
+        if (m.containsKey("ingame_save_to_sd")) mqtt.ingame_save_to_sd = m["ingame_save_to_sd"].as<bool>();
+        if (m.containsKey("ingame_override_existing")) mqtt.ingame_override_existing = m["ingame_override_existing"].as<bool>();
         if (m.containsKey("ingame_cycle_mode")) mqtt.ingame_cycle_mode = m["ingame_cycle_mode"].as<String>();
         if (m.containsKey("ingame_marquee_interval_sec")) mqtt.ingame_marquee_interval_sec = m["ingame_marquee_interval_sec"].as<int>();
         if (m.containsKey("card_style_source")) mqtt.card_style_source = m["card_style_source"].as<String>();
@@ -534,6 +536,8 @@ void ConfigLoader::buildJsonScratch(SpiRamJsonDocument& doc) const {
     mObj["allow_overlay"] = mqtt.allow_overlay;
     mObj["use_showcase_broker"] = mqtt.use_showcase_broker;
     mObj["ingame_showcase_enabled"] = mqtt.ingame_showcase_enabled;
+    mObj["ingame_save_to_sd"] = mqtt.ingame_save_to_sd;
+    mObj["ingame_override_existing"] = mqtt.ingame_override_existing;
     mObj["ingame_cycle_mode"] = mqtt.ingame_cycle_mode;
     mObj["ingame_marquee_interval_sec"] = mqtt.ingame_marquee_interval_sec;
     mObj["card_style_source"] = mqtt.card_style_source;

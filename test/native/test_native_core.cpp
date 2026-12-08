@@ -10,6 +10,7 @@
 #include "core/drawing/Hub75BulkEncoder.h"
 #include "core/drawing/Hub75DmaLayout.h"
 #include "core/drawing/DmdzStreamDecoder.h"
+#include "core/drawing/DmdMediaMeta.h"
 #include "core/drawing/LitePngDecoder.h"
 #include "core/drawing/MarqueeFitGeometry.h"
 #include "core/net/DmdzStreamClient.h"
@@ -6208,6 +6209,107 @@ void test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards(void) {
     TEST_ASSERT_TRUE(postComposeSlice.find("vTaskDelay(1);") != std::string::npos);
 }
 
+void test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths(void) {
+    using core::drawing::DmdMediaMeta;
+    using engines::PixelcadeArtResolver;
+
+    // 1. Extension detection (`hasDmdzExtension`)
+    TEST_ASSERT_TRUE(DmdMediaMeta::hasDmdzExtension("/showcase/megadrive/sonic_2.dmdz"));
+    TEST_ASSERT_TRUE(DmdMediaMeta::hasDmdzExtension("/showcase_tate/neogeo/MSLUGX.DMDZ"));
+    TEST_ASSERT_FALSE(DmdMediaMeta::hasDmdzExtension("/showcase/megadrive/sonic_2.gif"));
+    TEST_ASSERT_FALSE(DmdMediaMeta::hasDmdzExtension("a.dz"));
+    TEST_ASSERT_FALSE(DmdMediaMeta::hasDmdzExtension(nullptr));
+
+    // 2. `.dmdz` `DMDM` EOF trailer extraction: `[0x00, 0x00] + "DMDMETA:{...}" + [u16 LE len] + "DMDM"`
+    const char* markerJson =
+        "DMDMETA:{\"v\":1,\"sig\":\"A1B2C3D4E5F60718\",\"w\":128,\"h\":32,\"fps\":15,\"lang\":\"fr\"}";
+    const size_t markerLen = strlen(markerJson);
+    std::vector<uint8_t> dmdzTail;
+    dmdzTail.resize(32U, 0xABU); // simulated end of compressed frame stream
+    dmdzTail.push_back(0x00U);   // 0-byte frame sentinel low
+    dmdzTail.push_back(0x00U);   // 0-byte frame sentinel high
+    dmdzTail.insert(dmdzTail.end(), reinterpret_cast<const uint8_t*>(markerJson),
+                    reinterpret_cast<const uint8_t*>(markerJson) + markerLen);
+    dmdzTail.push_back(static_cast<uint8_t>(markerLen & 0xFFU));
+    dmdzTail.push_back(static_cast<uint8_t>((markerLen >> 8) & 0xFFU));
+    dmdzTail.push_back('D');
+    dmdzTail.push_back('M');
+    dmdzTail.push_back('D');
+    dmdzTail.push_back('M');
+
+    char sig[28] = "";
+    TEST_ASSERT_TRUE(DmdMediaMeta::extractEmbeddedRenderSig(dmdzTail.data(), dmdzTail.size(), sig, sizeof(sig)));
+    TEST_ASSERT_EQUAL_STRING("a1b2c3d4e5f60718", sig);
+
+    // 3. `.gif` `GIF89a` Comment Extension (`0x21 0xFE`) split across two sub-blocks right inside `"sig"`
+    std::vector<uint8_t> gifHead = {
+        'G', 'I', 'F', '8', '9', 'a',
+        0x80, 0x00, 0x20, 0x00, // 128x32
+        0x80, 0x00, 0x00,       // GCT flag=1, size=2 entries (6 bytes)
+        0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, // 6-byte GCT
+        0x21, 0xFE              // Comment Extension
+    };
+    const char* part1 = "DMDMETA:{\"v\":1,\"sig\":\"fedcba98";
+    const char* part2 = "76543210\",\"w\":128,\"h\":32}";
+    gifHead.push_back(static_cast<uint8_t>(strlen(part1)));
+    gifHead.insert(gifHead.end(), reinterpret_cast<const uint8_t*>(part1),
+                   reinterpret_cast<const uint8_t*>(part1) + strlen(part1));
+    gifHead.push_back(static_cast<uint8_t>(strlen(part2)));
+    gifHead.insert(gifHead.end(), reinterpret_cast<const uint8_t*>(part2),
+                   reinterpret_cast<const uint8_t*>(part2) + strlen(part2));
+    gifHead.push_back(0x00U); // Sub-block terminator
+    gifHead.push_back(0x3BU); // GIF trailer
+
+    char gifSig[28] = "";
+    TEST_ASSERT_TRUE(DmdMediaMeta::extractEmbeddedRenderSig(gifHead.data(), gifHead.size(), gifSig, sizeof(gifSig)));
+    TEST_ASSERT_EQUAL_STRING("fedcba9876543210", gifSig);
+
+    // Legacy metadata-less GIF or invalid non-hex sig returns false
+    const uint8_t legacyGif[24] = {
+        'G', 'I', 'F', '8', '9', 'a', 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x3B
+    };
+    TEST_ASSERT_FALSE(DmdMediaMeta::extractEmbeddedRenderSig(legacyGif, sizeof(legacyGif), gifSig, sizeof(gifSig)));
+    TEST_ASSERT_EQUAL_STRING("", gifSig);
+
+    const char* badSigBuf = "DMDMETA:{\"v\":1,\"sig\":\"not_hex_value!!\"}";
+    TEST_ASSERT_FALSE(DmdMediaMeta::extractEmbeddedRenderSig(
+        reinterpret_cast<const uint8_t*>(badSigBuf), strlen(badSigBuf), gifSig, sizeof(gifSig)));
+
+    // 4. Sibling conversion & canonical save path builders (`PixelcadeArtResolver`)
+    char sib[128] = "";
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::toDmdzSiblingPath("/showcase/megadrive/sonic_2.gif", sib, sizeof(sib)));
+    TEST_ASSERT_EQUAL_STRING("/showcase/megadrive/sonic_2.dmdz", sib);
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::toGifSiblingPath("/showcase_tate/neogeo/mslugx.dmdz", sib, sizeof(sib)));
+    TEST_ASSERT_EQUAL_STRING("/showcase_tate/neogeo/mslugx.gif", sib);
+
+    char savePath[128] = "";
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildCanonicalOfflineShowcaseSavePath(
+        "megadrive", "genesis", "sonic_2_world", "./roms/megadrive/Sonic 2 (World).md",
+        false, nullptr, savePath, sizeof(savePath)));
+    TEST_ASSERT_EQUAL_STRING("/showcase/megadrive/sonic_2_world.dmdz", savePath);
+
+    // Server target_relpath hint normalized to `.dmdz` and path traversal rejected
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildCanonicalOfflineShowcaseSavePath(
+        "snes", "snes", "smw", "smw.sfc",
+        true, "showcase_tate/snes/Super Mario World.gif", savePath, sizeof(savePath)));
+    TEST_ASSERT_EQUAL_STRING("/showcase_tate/snes/Super Mario World.dmdz", savePath);
+
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildCanonicalOfflineShowcaseSavePath(
+        "neogeo", "neogeo", "mslugx", "mslugx.zip",
+        false, "showcase/../../etc/passwd.dmdz", savePath, sizeof(savePath)));
+    TEST_ASSERT_EQUAL_STRING("/showcase/neogeo/mslugx.dmdz", savePath);
+
+    // 5. Structural contract checks on ShowcaseStreamPlayer & FrontendSyncEngine
+    const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    const std::string fsyncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(playerCpp.find("spscPayloadLen == 0U") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("commitRenameToTarget") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("sd.remove(gifSibling)") != std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("if_none_match_sig") != std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("\"not_modified\"") != std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("savedOnSdThisSession") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6330,6 +6432,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_offline_showcase_gif_probe_paths_and_cycle_modes);
     RUN_TEST(test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cases);
     RUN_TEST(test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards);
+    RUN_TEST(test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths);
 
     return UNITY_END();
 }

@@ -124,6 +124,20 @@ public:
         size_t maxPaths
     );
 
+    static bool toDmdzSiblingPath(const char* mediaPath, char* outDmdzPath, size_t outCap);
+    static bool toGifSiblingPath(const char* mediaPath, char* outGifPath, size_t outCap);
+
+    static bool buildCanonicalOfflineShowcaseSavePath(
+        const char* cleanSystem,
+        const char* primaryFolder,
+        const char* localStem,
+        const char* rawGame,
+        bool isTate,
+        const char* serverTargetRelpath,
+        char* outPath,
+        size_t outCap
+    );
+
     static OfflineShowcaseCycleAction stepOfflineShowcaseCycle(
         OfflineShowcaseCycleState& state,
         uint32_t nowMs,

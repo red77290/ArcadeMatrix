@@ -233,6 +233,8 @@ paths:
                       allow_overlay: { type: boolean, example: false }
                       use_showcase_broker: { type: boolean, example: true }
                       ingame_showcase_enabled: { type: boolean, example: true }
+                      ingame_save_to_sd: { type: boolean, example: false }
+                      ingame_override_existing: { type: boolean, example: false }
                       ingame_cycle_mode: { type: string, example: "once", enum: [once, loop, alternating] }
                       ingame_marquee_interval_sec: { type: integer, example: 45 }
                       card_style_source: { type: string, example: "showcase_profile", enum: [showcase_profile, custom] }

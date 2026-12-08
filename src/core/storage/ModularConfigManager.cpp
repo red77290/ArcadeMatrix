@@ -356,6 +356,8 @@ bool ModularConfigManager::loadNetwork(WifiConfig& outWifi, MqttConfig& outMqtt,
         else if (m.containsKey("allowOverlay")) outMqtt.allow_overlay = m["allowOverlay"].as<bool>();
         if (m.containsKey("use_showcase_broker")) outMqtt.use_showcase_broker = m["use_showcase_broker"].as<bool>();
         if (m.containsKey("ingame_showcase_enabled")) outMqtt.ingame_showcase_enabled = m["ingame_showcase_enabled"].as<bool>();
+        if (m.containsKey("ingame_save_to_sd")) outMqtt.ingame_save_to_sd = m["ingame_save_to_sd"].as<bool>();
+        if (m.containsKey("ingame_override_existing")) outMqtt.ingame_override_existing = m["ingame_override_existing"].as<bool>();
         if (m.containsKey("ingame_cycle_mode")) outMqtt.ingame_cycle_mode = m["ingame_cycle_mode"].as<String>();
         if (m.containsKey("ingame_marquee_interval_sec")) outMqtt.ingame_marquee_interval_sec = m["ingame_marquee_interval_sec"].as<int>();
         if (m.containsKey("card_style_source")) outMqtt.card_style_source = m["card_style_source"].as<String>();
@@ -427,6 +429,8 @@ bool ModularConfigManager::saveNetwork(const WifiConfig& wifi, const MqttConfig&
     m["allow_overlay"] = mqtt.allow_overlay;
     m["use_showcase_broker"] = mqtt.use_showcase_broker;
     m["ingame_showcase_enabled"] = mqtt.ingame_showcase_enabled;
+    m["ingame_save_to_sd"] = mqtt.ingame_save_to_sd;
+    m["ingame_override_existing"] = mqtt.ingame_override_existing;
     m["ingame_cycle_mode"] = mqtt.ingame_cycle_mode;
     m["ingame_marquee_interval_sec"] = mqtt.ingame_marquee_interval_sec;
     m["card_style_source"] = mqtt.card_style_source;

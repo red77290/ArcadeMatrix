@@ -78,6 +78,8 @@ struct MqttConfig {
     bool allow_overlay = false;
     bool use_showcase_broker = true;
     bool ingame_showcase_enabled = true;
+    bool ingame_save_to_sd = false;
+    bool ingame_override_existing = false;
     String ingame_cycle_mode = "once";
     int ingame_marquee_interval_sec = 45;
     String card_style_source = "showcase_profile";
