@@ -11,34 +11,40 @@ SpriteFrameRef marioClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
     ref.maskColor = _MASK;
     switch (sprite) {
         case CameoSprite::MARIO_IDLE:
-            ref.pixels565 = MARIO_IDLE;
+            ref.packed4bpp = MARIO_IDLE;
+            ref.palette = MARIO_HERO_PAL;
             ref.w = 13;
             ref.h = 16;
             break;
         case CameoSprite::MARIO_RUN: {
             uint8_t idx = frameIndex % 3;
-            ref.pixels565 = MARIO_RUN[idx];
+            ref.packed4bpp = MARIO_RUN[idx];
+            ref.palette = MARIO_HERO_PAL;
             ref.w = MARIO_RUN_W[idx];
             ref.h = 16;
             break;
         }
         case CameoSprite::MARIO_JUMP:
-            ref.pixels565 = MARIO_JUMP;
+            ref.packed4bpp = MARIO_JUMP;
+            ref.palette = MARIO_HERO_PAL;
             ref.w = 17;
             ref.h = 16;
             break;
         case CameoSprite::GOLD_COIN:
-            ref.pixels565 = GOLD_COIN;
+            ref.packed4bpp = GOLD_COIN;
+            ref.palette = MARIO_SCENE_PAL;
             ref.w = 8;
             ref.h = 8;
             break;
         case CameoSprite::KOOPA_SHELL:
-            ref.pixels565 = KOOPA_SHELL;
+            ref.packed4bpp = KOOPA_SHELL;
+            ref.palette = MARIO_SCENE_PAL;
             ref.w = KOOPA_SHELL_W;
             ref.h = KOOPA_SHELL_H;
             break;
         case CameoSprite::GROUND_TILE_MARIO:
-            ref.pixels565 = GROUND;
+            ref.packed4bpp = GROUND;
+            ref.palette = MARIO_SCENE_PAL;
             ref.w = 8;
             ref.h = 8;
             break;
@@ -72,47 +78,15 @@ void MarioClock::draw(const TimeData& t) {
     storedTime = t;
 }
 
-// Straight bitmap blits: the artwork is RGB565 already, and SKY_COLOR doubles as the mask.
-void MarioClock::blitSprite(const uint16_t* data, int w, int h, int x, int y, bool transparent, bool flipH) {
-    if (!matrix || !data) return;
-    const int panelW = matrix->width(), panelH = matrix->height();
-    for (int row = 0; row < h; row++) {
-        int py = y + row;
-        if (py < 0 || py >= panelH) continue;
-        for (int col = 0; col < w; col++) {
-            int px = x + (flipH ? (w - 1 - col) : col);
-            if (px < 0 || px >= panelW) continue;
-            uint16_t c = data[row * w + col];
-            if (transparent && c == _MASK) continue;
-            matrix->drawPixel(px, py, c);
-        }
-    }
+// Zero-SRAM 4-bpp paletted PROGMEM blitter; palette[0] == SKY_COLOR doubles as _MASK.
+void MarioClock::blitSprite(const uint16_t* palette, const uint8_t* packedPixels, int w, int h, int x, int y, bool transparent, bool flipH) {
+    ClockSpriteBank::blitPacked4bpp(
+        matrix, palette, packedPixels,
+        static_cast<int16_t>(w), static_cast<int16_t>(h),
+        static_cast<int16_t>(x), static_cast<int16_t>(y),
+        transparent, flipH
+    );
 }
-
-// 14x14 downscaled Question Block for 32-wide Tate mode
-static const unsigned short BLOCK_14X14[196] = {
-    // Row 0
-    _MASK,  0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, 0x9A40, _MASK,
-    // Row 1
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    // Row 2 (rivets at col 2 and 11)
-    0x9A40, 0xE4E4, 0x0000, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000, 0xE4E4, 0x0000,
-    // Rows 3-10 (golden interior)
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    // Row 11 (rivets at col 2 and 11)
-    0x9A40, 0xE4E4, 0x0000, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000, 0xE4E4, 0x0000,
-    // Row 12
-    0x9A40, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0xE4E4, 0x0000,
-    // Row 13
-    _MASK,  0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, _MASK
-};
 
 static void drawDigit4x6(IDrawingSurface* surf, int px, int py, char c, uint16_t color) {
     if (!surf || c < '0' || c > '9') return;
@@ -141,7 +115,7 @@ static void drawDigit4x6(IDrawingSurface* surf, int px, int py, char c, uint16_t
 
 void MarioClock::drawBlockAt(int x, int y, const char* text, bool downscaled) {
     if (downscaled) {
-        blitSprite(BLOCK_14X14, 14, 14, x, y, true);
+        blitSprite(MARIO_SCENE_PAL, BLOCK_14X14, 14, 14, x, y, true);
         int len = strlen(text);
         if (len == 1) {
             drawDigit4x6(matrix, x + 5, y + 4, text[0], 0x0000);
@@ -150,7 +124,7 @@ void MarioClock::drawBlockAt(int x, int y, const char* text, bool downscaled) {
             drawDigit4x6(matrix, x + 7, y + 4, text[1], 0x0000);
         }
     } else {
-        blitSprite(BLOCK, BLOCK_W, BLOCK_H, x, y, false);
+        blitSprite(MARIO_SCENE_PAL, BLOCK, BLOCK_W, BLOCK_H, x, y, false);
         matrix->setFont(&Super_Mario_Bros__24pt7b);
         matrix->setTextSize(1);
         // Its own font at its own size, and no outline: the digits sit in a 19 px block, where a
@@ -170,54 +144,54 @@ void MarioClock::drawScene(int w, int h) {
     const bool isPortrait = (h > w);
     int groundTop = h - GROUND_H;
     for (int x = 0; x < w; x += GROUND_W) {
-        blitSprite(GROUND, GROUND_W, GROUND_H, x, groundTop, false);
+        blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, x, groundTop, false);
     }
 
     if (isPortrait) {
         if (w >= 64) {
             // Stepped brick platforms in vertical mode (64x256 / 64x128)
             for (int px = 8; px < 56; px += GROUND_W) {
-                blitSprite(GROUND, GROUND_W, GROUND_H, px, 70, false);
+                blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, px, 70, false);
             }
             for (int px = 16; px < 48; px += GROUND_W) {
-                blitSprite(GROUND, GROUND_W, GROUND_H, px, 130, false);
+                blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, px, 130, false);
             }
             for (int px = 8; px < 56; px += GROUND_W) {
-                blitSprite(GROUND, GROUND_W, GROUND_H, px, 190, false);
+                blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, px, 190, false);
             }
-            blitSprite(CLOUD1, CLOUD_W, CLOUD_H, 4, 4, true);
-            blitSprite(CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W - 4, 10, true);
+            blitSprite(MARIO_SCENE_PAL, CLOUD1, CLOUD_W, CLOUD_H, 4, 4, true);
+            blitSprite(MARIO_SCENE_PAL, CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W - 4, 10, true);
         } else {
             // 32-wide Tate (128x32 rotated: w=32, h=128)
             // Platform 1 (top): y=56, spans across the width under both blocks
             for (int px = 0; px < w; px += GROUND_W) {
-                blitSprite(GROUND, GROUND_W, GROUND_H, px, 56, false);
+                blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, px, 56, false);
             }
             // Platform 2 (middle step): y=88, on the right side (x=8..31)
             for (int px = 8; px < w; px += GROUND_W) {
-                blitSprite(GROUND, GROUND_W, GROUND_H, px, 88, false);
+                blitSprite(MARIO_SCENE_PAL, GROUND, GROUND_W, GROUND_H, px, 88, false);
             }
-            blitSprite(CLOUD1, CLOUD_W, CLOUD_H, 2, 2, true);
-            blitSprite(CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W - 1, 6, true);
+            blitSprite(MARIO_SCENE_PAL, CLOUD1, CLOUD_W, CLOUD_H, 2, 2, true);
+            blitSprite(MARIO_SCENE_PAL, CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W - 1, 6, true);
         }
         return;
     }
 
     if (h >= 48) {
-        blitSprite(HILL, HILL_W, HILL_H, 0, groundTop - HILL_H + 2, true);
-        blitSprite(BUSH, BUSH_W, BUSH_H, w - BUSH_W, groundTop - BUSH_H, true);
+        blitSprite(MARIO_SCENE_PAL, HILL, HILL_W, HILL_H, 0, groundTop - HILL_H + 2, true);
+        blitSprite(MARIO_SCENE_PAL, BUSH, BUSH_W, BUSH_H, w - BUSH_W, groundTop - BUSH_H, true);
     }
 
-    blitSprite(CLOUD1, CLOUD_W, CLOUD_H, 0, (h >= 48 ? 14 : 2), true);
-    blitSprite(CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W, (h >= 48 ? 6 : 2), true);
+    blitSprite(MARIO_SCENE_PAL, CLOUD1, CLOUD_W, CLOUD_H, 0, (h >= 48 ? 14 : 2), true);
+    blitSprite(MARIO_SCENE_PAL, CLOUD2, CLOUD_W, CLOUD_H, w - CLOUD_W, (h >= 48 ? 6 : 2), true);
 
     if (w >= 128 && h >= 48) {
-        blitSprite(CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 40, 6, true);
-        blitSprite(CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 72, 14, true);
+        blitSprite(MARIO_SCENE_PAL, CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 40, 6, true);
+        blitSprite(MARIO_SCENE_PAL, CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 72, 14, true);
     }
     if (w >= 256 && h >= 48) {
-        blitSprite(CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 165, 6, true);
-        blitSprite(CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 198, 14, true);
+        blitSprite(MARIO_SCENE_PAL, CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 165, 6, true);
+        blitSprite(MARIO_SCENE_PAL, CLOUD_FULL, CLOUD_FULL_W, CLOUD_FULL_H, 198, 14, true);
     }
 }
 
@@ -718,7 +692,7 @@ void MarioClock::update() {
         float b = blockBounce[jumpTarget];
         int coinLift = (int)(sinf(b * 3.14159f) * 6.0f);
         int targetBx = (jumpTarget == 0) ? hourX : minuteX;
-        blitSprite(GOLD_COIN, 8, 8, targetBx + 3, blockY - 8 - coinLift, true);
+        blitSprite(MARIO_SCENE_PAL, GOLD_COIN, 8, 8, targetBx + 3, blockY - 8 - coinLift, true);
     }
 
     if (isWideTall || isPortrait) {
@@ -754,30 +728,30 @@ void MarioClock::update() {
             }
 
             if (airborne) {
-                blitSprite(MARIO_JUMP, MARIO_JUMP_W, MARIO_H, (int)runnerX, drawY, true, flipH);
+                blitSprite(MARIO_HERO_PAL, MARIO_JUMP, MARIO_JUMP_W, MARIO_H, (int)runnerX, drawY, true, flipH);
             } else {
                 const int f = (((int)runnerX + 1200) / 6) % 3;
-                blitSprite(MARIO_RUN[f], MARIO_RUN_W[f], MARIO_H, (int)runnerX - 2 + MARIO_RUN_LEFT[f], drawY, true, flipH);
+                blitSprite(MARIO_HERO_PAL, MARIO_RUN[f], MARIO_RUN_W[f], MARIO_H, (int)runnerX - 2 + MARIO_RUN_LEFT[f], drawY, true, flipH);
             }
         }
     } else {
         // 128x32: Draw Mario if on screen
         if (runnerX >= -(float)MARIO_W && runnerX < (float)w) {
             if (phase == Phase::Jump) {
-                blitSprite(MARIO_JUMP, MARIO_JUMP_W, MARIO_H, (int)runnerX, (int)runnerY, true);
+                blitSprite(MARIO_HERO_PAL, MARIO_JUMP, MARIO_JUMP_W, MARIO_H, (int)runnerX, (int)runnerY, true);
             } else {
                 const int f = (((int)runnerX + 1200) / 6) % 3;
-                blitSprite(MARIO_RUN[f], MARIO_RUN_W[f], MARIO_H, (int)runnerX - 2 + MARIO_RUN_LEFT[f], (int)runnerY, true);
+                blitSprite(MARIO_HERO_PAL, MARIO_RUN[f], MARIO_RUN_W[f], MARIO_H, (int)runnerX - 2 + MARIO_RUN_LEFT[f], (int)runnerY, true);
             }
         }
         // Draw Koopa: walking turtle with 2-frame animation when waiting/run-in/jump, shell when kicked/run-out
         const bool inShell = (phase == Phase::Kick || phase == Phase::RunOut);
         if (inShell) {
-            blitSprite(KOOPA_SHELL, KOOPA_SHELL_W, KOOPA_SHELL_H, (int)shellX, groundTop - KOOPA_SHELL_H, true);
+            blitSprite(MARIO_SCENE_PAL, KOOPA_SHELL, KOOPA_SHELL_W, KOOPA_SHELL_H, (int)shellX, groundTop - KOOPA_SHELL_H, true);
         } else {
             const int kf = (((int)shellX + 500) / 4) % 2;
             const bool flipH = (shellDir > 0);
-            blitSprite(KOOPA_WALK[kf], KOOPA_W, KOOPA_H, (int)shellX, groundTop - KOOPA_H, true, flipH);
+            blitSprite(MARIO_SCENE_PAL, KOOPA_WALK[kf], KOOPA_W, KOOPA_H, (int)shellX, groundTop - KOOPA_H, true, flipH);
         }
 
         // Draw pop-up coin
@@ -785,7 +759,7 @@ void MarioClock::update() {
             int targetX = (jumpTarget == 0) ? hourX : minuteX;
             float b = blockBounce[jumpTarget];
             int coinLift = (int)(sinf(b * 3.14159f) * 6.0f);
-            blitSprite(GOLD_COIN, 8, 8, targetX + 5, blockY - 4 - coinLift, true);
+            blitSprite(MARIO_SCENE_PAL, GOLD_COIN, 8, 8, targetX + 5, blockY - 4 - coinLift, true);
         }
     }
 }

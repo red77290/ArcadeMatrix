@@ -4363,9 +4363,11 @@ void test_fireworks_lut_renderer_q8_8_integer_physics_and_clock_sprite_bank(void
     TEST_ASSERT_EQUAL_INT8(-6, fw.currentHeaderBounceOffset());
 
     const auto marioJump = ClockSpriteBank::getCameoFrame(CameoSprite::MARIO_JUMP, 0);
+    TEST_ASSERT_TRUE(marioJump.isValid());
     TEST_ASSERT_EQUAL_UINT8(17U, marioJump.w);
     TEST_ASSERT_EQUAL_UINT8(16U, marioJump.h);
-    TEST_ASSERT_NOT_NULL(marioJump.pixels565);
+    TEST_ASSERT_NOT_NULL(marioJump.packed4bpp);
+    TEST_ASSERT_NOT_NULL(marioJump.palette);
 
     const auto sonicRun = ClockSpriteBank::getCameoFrame(CameoSprite::SONIC_SMS_RUN, 0);
     TEST_ASSERT_EQUAL_UINT8(20U, sonicRun.w);
@@ -6669,6 +6671,141 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
     TEST_ASSERT_TRUE(lifeCpp.find("5120,") != std::string::npos);
 }
 
+#include "engines/clocks/MarioAssets.h"
+#include "engines/clocks/MegamanAssets.h"
+#include "engines/clocks/CastlevaniaAssets.h"
+#include "engines/clocks/SonicAssets.h"
+
+void test_palettized_clock_sprites_bit_exact_and_zero_sram(void) {
+    MockPresentationBackend backend(64, 64);
+    CanvasBufferedSurface surf(64, 64, CanvasStorage::SRAM, &backend, true);
+    uint16_t* const fb = surf.getRawCanvasBuffer();
+    TEST_ASSERT_NOT_NULL(fb);
+
+    // Sentinel RGB565 value absent from all Mario, Megaman, Castlevania, and Sonic palettes
+    constexpr uint16_t kSentinel = 0x1235U;
+
+    auto hashBlittedSprite = [&](const uint16_t* pal, const uint8_t* packed,
+                                 int16_t w, int16_t h, bool transparent) -> uint64_t {
+        surf.fillScreen(kSentinel);
+        ClockSpriteBank::blitPacked4bpp(&surf, pal, packed, w, h, 0, 0, transparent, false);
+        uint64_t hash = 0xCBF29CE484222325ULL;
+        for (int16_t y = 0; y < h; ++y) {
+            for (int16_t x = 0; x < w; ++x) {
+                const uint16_t px = fb[y * 64 + x];
+                const uint32_t v = (px == kSentinel) ? 0xFFFF000EU : static_cast<uint32_t>(px);
+                for (int shift = 0; shift < 32; shift += 8) {
+                    hash ^= (v >> shift) & 0xFFULL;
+                    hash *= 0x100000001B3ULL;
+                }
+            }
+        }
+        return hash;
+    };
+
+    // 1. Mario sprites (transparent & opaque modes, odd & even widths)
+    TEST_ASSERT_EQUAL_UINT64(0xD187436D6BA96F1DULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK, 19, 19, true));
+    TEST_ASSERT_EQUAL_UINT64(0x62D3A98FA1327D53ULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK, 19, 19, false));
+    TEST_ASSERT_EQUAL_UINT64(0x2178B128C9A6F7E5ULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK_14X14, 14, 14, true));
+    TEST_ASSERT_EQUAL_UINT64(0xCD4D6CE05F0F6003ULL, hashBlittedSprite(MARIO_SCENE_PAL, BUSH, 21, 9, true));
+    TEST_ASSERT_EQUAL_UINT64(0x679B56E4D5808FD9ULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD1, 13, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC317A53D91B44B89ULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD2, 13, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x32692605D63D0F9DULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD_FULL, 19, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x40239B7137421C15ULL, hashBlittedSprite(MARIO_SCENE_PAL, GROUND, 8, 8, true));
+    TEST_ASSERT_EQUAL_UINT64(0x40239B7137421C15ULL, hashBlittedSprite(MARIO_SCENE_PAL, GROUND, 8, 8, false));
+    TEST_ASSERT_EQUAL_UINT64(0xD2E4DD899E141035ULL, hashBlittedSprite(MARIO_SCENE_PAL, HILL, 20, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0x63D974C15B1013DAULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_WALK1, 16, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x723B543594340AE9ULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_WALK2, 16, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x6FA102F94ABE2E6DULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_SHELL, 16, 15, true));
+    TEST_ASSERT_EQUAL_UINT64(0x5701D143F5125B35ULL, hashBlittedSprite(MARIO_SCENE_PAL, GOLD_COIN, 8, 8, true));
+    TEST_ASSERT_EQUAL_UINT64(0x9FC884CBFDE1060FULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_IDLE, 13, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xBE3337D6125ED901ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_JUMP, 17, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x2E73684C5C40B646ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN1, 13, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x2EF3C2B203A2A398ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN2, 15, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC690182C85A26FF5ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN3, 11, 16, true));
+
+    // 2. Megaman sprites (all 14 sprites against unified 15-color MEGAMAN_PAL)
+    TEST_ASSERT_EQUAL_UINT64(0x7F0A73B5A19D7E31ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_IDLE, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x28F4827758109955ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_BLINK, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xCC2047DA0089F921ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN1, 24, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDF01C24708F8203BULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN2, 21, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0xFFA29B30A68C6B87ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN_PASS1, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xAFEF696AFC383387ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN_PASS2, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC1C8ED7B38FDDAEBULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC254B2020805CD0AULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_JUMP, 26, 28, true));
+    TEST_ASSERT_EQUAL_UINT64(0x343B8E00A8CAB931ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_JUMP_SHOOT, 29, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x56925FE9407F252DULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::BUSTER_BULLET, 8, 6, true));
+    TEST_ASSERT_EQUAL_UINT64(0xA755364624A8E375ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::HIT_SPARK, 12, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x68C9B7842ECD3DF4ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::METOOL_SLEEP, 16, 13, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDCA172C0F63D2758ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::METOOL_PEEK, 16, 13, true));
+    TEST_ASSERT_EQUAL_UINT64(0xA41984B3AC024035ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::GROUND_TILE, 8, 8, false));
+
+    // 3. Castlevania sprites (all 13 4-bpp sprites)
+    TEST_ASSERT_EQUAL_UINT64(0x689A95ED081C6E4AULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_0_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x9761BAC8F0CD5F15ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_1_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0xEDB3A85111E2E21DULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_2_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0xAC9BF52438E51582ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WHIP_WINDUP_PIXELS, 24, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x0154FE4BBDC0BCC5ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WHIP_STRIKE_PIXELS, 20, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x6B9C70B1D0A0E215ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::WHIP_EXTENDED_PIXELS, 40, 6, true));
+    TEST_ASSERT_EQUAL_UINT64(0x8737D89710299FF9ULL, hashBlittedSprite(CastlevaniaAssets::BAT_F0_PAL, CastlevaniaAssets::BAT_F0_PIXELS, 16, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x94C923D845FBAE1DULL, hashBlittedSprite(CastlevaniaAssets::BAT_F1_PAL, CastlevaniaAssets::BAT_F1_PIXELS, 16, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x5149C2BD77191075ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F0_PAL, CastlevaniaAssets::FLAME_F0_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x97054CF14E18BF85ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F1_PAL, CastlevaniaAssets::FLAME_F1_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0xD7466E03AA30BE51ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F2_PAL, CastlevaniaAssets::FLAME_F2_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDFDAADD71BDD07AAULL, hashBlittedSprite(CastlevaniaAssets::SIMON_STAIR_BACK_0_PAL, CastlevaniaAssets::SIMON_STAIR_BACK_0_PIXELS, 17, 32, true));
+    TEST_ASSERT_EQUAL_UINT64(0x0B67AA79B40941BEULL, hashBlittedSprite(CastlevaniaAssets::SIMON_STAIR_BACK_1_PAL, CastlevaniaAssets::SIMON_STAIR_BACK_1_PIXELS, 18, 32, true));
+
+    // 4. Sonic 4-bpp rings & Item Box
+    TEST_ASSERT_EQUAL_UINT64(0x588B7E5B2DCFEE45ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F0_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xD2B5C4AAAA47B89DULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F1_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x62B9170C653E9D29ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F2_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x391E3BB8DC182B08ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F3_PIXELS, 16, 16, true));
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
+    TEST_ASSERT_EQUAL_UINT64(0xE7A024606726609AULL, hashBlittedSprite(SonicAssets::SONIC_ITEM_BOX_PAL, SonicAssets::SONIC_ITEM_BOX_PIXELS, 32, 32, true));
+#endif
+
+    // 5. Horizontal flip (`flipH = true`) & off-screen clipping parity on odd-width sprite (31x24 MEGAMAN_SHOOT)
+    surf.fillScreen(kSentinel);
+    ClockSpriteBank::blitPacked4bpp(&surf, MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, 0, 0, true, false);
+    ClockSpriteBank::blitPacked4bpp(&surf, MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, 32, 0, true, true);
+    for (int16_t y = 0; y < 24; ++y) {
+        for (int16_t x = 0; x < 31; ++x) {
+            TEST_ASSERT_EQUAL_HEX16(fb[y * 64 + x], fb[y * 64 + 32 + (30 - x)]);
+        }
+    }
+    // Off-screen negative/positive clipping must never write outside panel bounds
+    surf.fillScreen(kSentinel);
+    ClockSpriteBank::blitPacked4bpp(&surf, MARIO_HERO_PAL, MARIO_JUMP, 17, 16, -7, -5, true, false);
+    ClockSpriteBank::blitPacked4bpp(&surf, MARIO_HERO_PAL, MARIO_JUMP, 17, 16, 55, 55, true, true);
+    TEST_ASSERT_EQUAL_HEX16(kSentinel, fb[32 * 64 + 32]);
+
+    // 6. ClockSpriteBank cameo frames (used by SyncCelebration & AgendaEngine) all resolve valid 4-bpp / 8-bpp descriptors
+    const ClockSpriteBank::CameoSprite kCameos[] = {
+        ClockSpriteBank::CameoSprite::MARIO_IDLE,
+        ClockSpriteBank::CameoSprite::MARIO_RUN,
+        ClockSpriteBank::CameoSprite::MARIO_JUMP,
+        ClockSpriteBank::CameoSprite::GOLD_COIN,
+        ClockSpriteBank::CameoSprite::KOOPA_SHELL,
+        ClockSpriteBank::CameoSprite::GROUND_TILE_MARIO,
+        ClockSpriteBank::CameoSprite::SONIC_RING,
+        ClockSpriteBank::CameoSprite::MEGAMAN_RUN,
+        ClockSpriteBank::CameoSprite::MEGAMAN_SHOOT,
+        ClockSpriteBank::CameoSprite::MEGAMAN_JUMP_SHOOT,
+        ClockSpriteBank::CameoSprite::BUSTER_BULLET,
+        ClockSpriteBank::CameoSprite::HIT_SPARK,
+        ClockSpriteBank::CameoSprite::METOOL_SLEEP,
+        ClockSpriteBank::CameoSprite::METOOL_PEEK,
+        ClockSpriteBank::CameoSprite::GROUND_TILE_MEGAMAN,
+    };
+    for (size_t i = 0; i < sizeof(kCameos) / sizeof(kCameos[0]); ++i) {
+        const auto ref = ClockSpriteBank::getCameoFrame(kCameos[i], 1U);
+        TEST_ASSERT_TRUE(ref.isValid());
+        TEST_ASSERT_NOT_NULL(ref.packed4bpp);
+        TEST_ASSERT_NOT_NULL(ref.palette);
+        ClockSpriteBank::blitSprite(&surf, ref, 2, 2, false);
+    }
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6797,6 +6934,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
     RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
     RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
+    RUN_TEST(test_palettized_clock_sprites_bit_exact_and_zero_sram);
 
     return UNITY_END();
 }
