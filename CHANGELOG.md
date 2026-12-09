@@ -4,6 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.14] - 2026-12-09
+
+### Fixed
+- **Eliminated Classic ESP32 (`esp32dev`) `gif_preload` Stack Canary Bootloop (`GifEngine::pickNextCandidate`)**:
+  - Removed the `2,048 B` fixed stack array `char subDirs[16][128]` from [`GifEngine::pickNextCandidate()`](src/engines/GifEngine.cpp) (replaced with a `12 B` `std::vector<String>` that allocates zero heap bytes on the nominal `index.txt` path), shrinking the `pickNextCandidate()` stack frame from `2,640 B` down to `< 600 B` so the `4,096 B` `gif_preload` task stack on non-PSRAM `esp32dev` keeps `~2 KB` of free headroom during `SdFat` playlist weight/index lookups while preserving the `4 KB` internal SRAM savings introduced in `v4.3.9`.
+- **Web Installer Release Sync (`.github/workflows/pages.yml`)**:
+  - Added `release: [published]` trigger so the GitHub Pages Web Installer portal stays synchronized with newly published firmware releases.
+
 ## [4.3.13] - 2026-12-09
 
 ### Fixed

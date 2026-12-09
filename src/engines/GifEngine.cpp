@@ -1610,9 +1610,10 @@ bool GifEngine::pickNextCandidate(char* outPath, size_t outMaxLen, bool& outIsPn
 
         if (m_stopPreload.load(std::memory_order_acquire)) return false;
 
-        // Single-folder directory scan fallback if index.txt is not found or empty (v3.1.0 compatibility)
-        char subDirs[16][128];
-        uint8_t subDirCount = 0;
+        // Single-folder directory scan fallback if index.txt is not found or empty (v3.1.0 compatibility).
+        // Keep subDirs off the task stack: on non-PSRAM esp32dev `gif_preload` runs with a 4 KB stack,
+        // and a fixed 2 KB 2D stack array pushed stack usage over the canary during SdFat I/O.
+        std::vector<String> subDirs;
         if (selectedFile[0] == '\0') {
             SdLockGuard guard(pdMS_TO_TICKS(1500));
             if (guard) {
@@ -1629,9 +1630,11 @@ bool GifEngine::pickNextCandidate(char* outPath, size_t outMaxLen, bool& outIsPn
                         if (baseName[0] == '\0' || isMacJunk(baseName)) continue;
 
                         if (isDirectory(fileEntry)) {
-                            if (subDirCount < 16) {
-                                snprintf(subDirs[subDirCount], sizeof(subDirs[0]), "%s/%s", pPath.c_str(), baseName);
-                                subDirCount++;
+                            if (subDirs.size() < 16) {
+                                String subPath = pPath;
+                                subPath += "/";
+                                subPath += baseName;
+                                subDirs.push_back(subPath);
                             }
                         } else if (strstr(baseName, "._") == nullptr && strstr(baseName, "System Volume") == nullptr) {
                             size_t nlen = strlen(baseName);
@@ -1655,10 +1658,10 @@ bool GifEngine::pickNextCandidate(char* outPath, size_t outMaxLen, bool& outIsPn
         }
 
         // If pPath had no flat files but contained subdirectories, expand them:
-        if (selectedFile[0] == '\0' && subDirCount > 0) {
+        if (selectedFile[0] == '\0' && !subDirs.empty()) {
             playlists.erase(playlists.begin() + pIndex);
-            for (uint8_t i = 0; i < subDirCount; ++i) {
-                playlists.push_back(String(subDirs[i]));
+            for (const auto& subPath : subDirs) {
+                playlists.push_back(subPath);
             }
             playlistWeights.clear();
             refreshPlaylistWeights();

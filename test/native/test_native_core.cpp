@@ -6382,6 +6382,11 @@ void test_hub75_signal_damping_config_contract_and_non_regression(void) {
     TEST_ASSERT_TRUE(modCpp.find("doc[\"signalDamping\"] = matrix.signalDamping;") != std::string::npos);
     TEST_ASSERT_TRUE(apiCpp.find("mat[\"signal_damping\"] = snap.matrix.signalDamping;") != std::string::npos);
     TEST_ASSERT_TRUE(apiCpp.find("doc[\"matrix_signal_damping\"] = snap.matrix.signalDamping;") != std::string::npos);
+
+    // 6. GifEngine gif_preload 4 KB stack non-regression guard (no 2 KB subDirs array on stack)
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    TEST_ASSERT_TRUE(gifCpp.find("char subDirs[16][128]") == std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("std::vector<String> subDirs;") != std::string::npos);
 }
 
 // =========================================================================

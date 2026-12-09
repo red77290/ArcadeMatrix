@@ -2024,8 +2024,51 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.13",
+      latest_version: "v4.3.14",
       posts: [
+        {
+          version: "v4.3.14",
+          date: "2026-12-09",
+          tags: ["FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.14",
+          title: {
+            en: "Fix Classic ESP32 (esp32dev) gif_preload Stack Overflow Bootloop",
+            fr: "Correction du Bootloop Stack Overflow gif_preload sur ESP32 Classique (esp32dev)",
+            es: "Corrección del Bootloop por Desbordamiento de Pila gif_preload en ESP32 Clásico (esp32dev)"
+          },
+          summary: {
+            en: "Fixes a Core 0 Stack Canary Watchpoint crash in the gif_preload task on non-PSRAM Classic ESP32 (esp32dev) boards when GIF playlists run in rotation, reclaiming over 2 KB of task stack headroom with zero additional SRAM cost.",
+            fr: "Corrige un crash Stack Canary Watchpoint sur Core 0 dans la tâche gif_preload sur ESP32 classique sans PSRAM (esp32dev) lorsque les playlists GIF tournent en rotation, récupérant plus de 2 Ko de marge pile à coût SRAM nul.",
+            es: "Corrige un fallo Stack Canary Watchpoint en Core 0 dentro de la tarea gif_preload en placas ESP32 clásicas sin PSRAM (esp32dev) cuando las listas de GIF giran en rotación, liberando más de 2 KB de margen de pila sin consumo extra de SRAM."
+          },
+          before_after: {
+            before: {
+              en: "Since v4.3.9 reduced gif_preload task stack to 4 KB on esp32dev, a 2 KB local array (subDirs[16][128]) in GifEngine::pickNextCandidate() could overflow the task stack during SdFat playlist lookups and trigger a 5-second bootloop.",
+              fr: "Depuis la réduction de la pile gif_preload à 4 Ko en v4.3.9 sur esp32dev, un tableau local de 2 Ko (subDirs[16][128]) dans GifEngine::pickNextCandidate() faisait déborder la pile lors des accès SdFat et provoquait un bootloop toutes les 5 secondes.",
+              es: "Desde que la v4.3.9 redujo la pila de gif_preload a 4 KB en esp32dev, un array local de 2 KB (subDirs[16][128]) en GifEngine::pickNextCandidate() desbordaba la pila durante los accesos a SdFat provocando un reinicio cada 5 segundos."
+            },
+            after: {
+              en: "GifEngine::pickNextCandidate() now keeps subdirectory fallback paths off the stack (std::vector<String>, 0 heap bytes on normal index.txt playlists), giving gif_preload ~2 KB of safe stack headroom while keeping the 4 KB SRAM savings on esp32dev.",
+              fr: "GifEngine::pickNextCandidate() retire le tableau de 2 Ko de la pile (std::vector<String>, 0 octet alloué sur le chemin nominal index.txt), redonnant ~2 Ko de marge pile à gif_preload tout en conservant les 4 Ko de SRAM économisés sur esp32dev.",
+              es: "GifEngine::pickNextCandidate() elimina el array de 2 KB de la pila (std::vector<String>, 0 bytes asignados en el flujo normal con index.txt), recuperando ~2 KB de margen seguro en gif_preload y manteniendo el ahorro de 4 KB de SRAM en esp32dev."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (`esp32dev` `gif_preload` Stack Canary Crash) — Replaced `char subDirs[16][128]` (`2,048 B` on stack) with `std::vector<String>` in `GifEngine::pickNextCandidate()`, cutting stack frame size by `> 2 KB` with zero heap overhead on indexed playlists.",
+              "FIX (Web Installer Release Sync) — Added `release: [published]` trigger to `pages.yml` so the Web Installer portal automatically refreshes with newly published firmware binaries."
+            ],
+            fr: [
+              "FIX (Crash Stack Canary `gif_preload` sur `esp32dev`) — Remplacement de `char subDirs[16][128]` (`2 048 o` sur la pile) par `std::vector<String>` dans `GifEngine::pickNextCandidate()`, réduisant la frame de pile de `> 2 Ko` à coût heap nul sur les playlists indexées.",
+              "FIX (Synchronisation Web Installer) — Ajout du déclencheur `release: [published]` dans `pages.yml` pour mettre à jour automatiquement les binaires du portail Web Installer à chaque release."
+            ],
+            es: [
+              "FIX (Fallo Stack Canary `gif_preload` en `esp32dev`) — Sustitución de `char subDirs[16][128]` (`2 048 B` en pila) por `std::vector<String>` en `GifEngine::pickNextCandidate()`, reduciendo la pila en `> 2 KB` sin sobrecoste en listas indexadas.",
+              "FIX (Sincronización del Web Installer) — Añadido el disparador `release: [published]` en `pages.yml` para actualizar automáticamente los binarios del portal Web Installer con cada lanzamiento."
+            ]
+          }
+        },
         {
           version: "v4.3.13",
           date: "2026-12-09",
