@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.12",
+      latest_version: "v4.3.13",
       posts: [
+        {
+          version: "v4.3.13",
+          date: "2026-12-09",
+          tags: ["FIX", "DOCS"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.13",
+          title: {
+            en: "Software HUB75 CLK/LAT Signal Damping (signal_damping) for Passive ESP32 Adapter Boards",
+            fr: "Amortissement Logiciel HUB75 CLK/LAT (signal_damping) pour Cartes d'Adaptation Passives ESP32",
+            es: "Amortiguación por Software HUB75 CLK/LAT (signal_damping) para Placas Adaptadoras Pasivas ESP32"
+          },
+          summary: {
+            en: "Adds an opt-in HUB75 Signal Damping toggle (disabled by default for zero regression) that limits CLK to 10 mA and LAT to 20 mA after panel init, eliminating electrical ringing and garbled Panel #1 blocks on passive adapter boards (DMDos V3, Mortaca, BenFactory) with recent ESP32-D0WD-V3 rev 3.1 boards.",
+            fr: "Ajoute une option d'Amortissement Signal HUB75 (désactivée par défaut, zéro régression) limitant CLK à 10 mA et LAT à 20 mA après l'initialisation, supprimant les rebonds électriques et blocs parasites sur la dalle n°1 avec les cartes passives (DMDos V3, Mortaca, BenFactory) et les lots ESP32-D0WD-V3 rev 3.1 récents.",
+            es: "Añade la opción Amortiguación de Señal HUB75 (desactivada por defecto, cero regresiones) que limita CLK a 10 mA y LAT a 20 mA tras iniciar el panel, eliminando rebotes eléctricos y bloques corruptos en el panel n.º 1 con placas adaptadoras pasivas (DMDos V3, Mortaca, BenFactory) y lotes recientes ESP32-D0WD-V3 rev 3.1."
+          },
+          before_after: {
+            before: {
+              en: "ESP32-HUB75-MatrixPanel-DMA forced all HUB75 pads to 40 mA (GPIO_DRIVE_CAP_3), causing ringing / double-clocking on Panel #1 on passive boards without series damping resistors or 74HCT245 level shifters.",
+              fr: "ESP32-HUB75-MatrixPanel-DMA forçait toutes les broches HUB75 à 40 mA (GPIO_DRIVE_CAP_3), provoquant des rebonds / double-clocking sur la dalle n°1 avec les cartes passives dépourvues de résistances série ou de level-shifter 74HCT245.",
+              es: "ESP32-HUB75-MatrixPanel-DMA forzaba todos los pines HUB75 a 40 mA (GPIO_DRIVE_CAP_3), provocando rebotes / double-clocking en el panel n.º 1 con placas pasivas sin resistencias en serie ni level-shifter 74HCT245."
+            },
+            after: {
+              en: "Enable 'HUB75 Signal Damping (ESP32)' in System → Hardware (optionally combined with Invert CLK Phase) to damp CLK (10 mA) and LAT (20 mA) cleanly across reboots and dynamic color-depth reconfigurations with zero hardware mods.",
+              fr: "Activez « Amortissement Signal HUB75 (ESP32) » dans Système → Matériel (combiné à Inverser la Phase d'Horloge si besoin) pour amortir CLK (10 mA) et LAT (20 mA) de façon persistante, y compris lors des reconfigurations dynamiques de profondeur de couleur, sans modification matérielle.",
+              es: "Activa «Amortiguación de Señal HUB75 (ESP32)» en Sistema → Hardware (combinado con Invertir Fase de Reloj si hace falta) para amortiguar CLK (10 mA) y LAT (20 mA) de forma persistente incluso durante reconfiguraciones dinámicas de profundidad de color, sin modificar el hardware."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (HUB75 `signal_damping`) — Opt-in hardware toggle (`false` by default) applying `GPIO_DRIVE_CAP_1` (`10 mA`) on `CLK` and `GPIO_DRIVE_CAP_2` (`20 mA`) on `LAT` right after `display->begin()` in `MatrixEngine::begin()` (survives Invariant 21 dynamic depth reconfigurations).",
+              "FIX (Full Config, API & Trilingual WebUI Parity) — Persisted in `config/hardware.json`, exposed on `/api/system` & `/api/settings`, controlled via **System → Hardware** (`hw-signal-damping`), and covered by native + ESP32 unit tests (`+34.6 KB` Dual-OTA headroom on `esp32dev`).",
+              "DOCS (Streamlined Onboarding & Troubleshooting) — Updated `README*`, doc index tables/TOCs, `CONFIGURATION*`, `BEGINNER_GUIDE*`, `openapi.yaml`, and Web Installer troubleshooting across `EN` / `FR` / `ES`."
+            ],
+            fr: [
+              "FIX (Amortissement HUB75 `signal_damping`) — Option matérielle dédiée (`false` par défaut) appliquant `GPIO_DRIVE_CAP_1` (`10 mA`) sur `CLK` et `GPIO_DRIVE_CAP_2` (`20 mA`) sur `LAT` juste après `display->begin()` dans `MatrixEngine::begin()` (survit aux reconfigurations dynamiques Invariant 21).",
+              "FIX (Parité Config, API & WebUI Trilingue) — Persisté dans `config/hardware.json`, exposé sur `/api/system` & `/api/settings`, pilotable dans **Système → Matériel** (`hw-signal-damping`), et couvert par tests unitaires natifs + ESP32 (`+34,6 Ko` de marge Dual-OTA sur `esp32dev`).",
+              "DOCS (Onboarding & Dépannage Enrichis) — Mise à jour de `README*`, tables d'index/sommaires, `CONFIGURATION*`, `BEGINNER_GUIDE*`, `openapi.yaml` et dépannage du Web Installer en `EN` / `FR` / `ES`."
+            ],
+            es: [
+              "FIX (Amortiguación HUB75 `signal_damping`) — Interruptor de hardware opcional (`false` por defecto) que aplica `GPIO_DRIVE_CAP_1` (`10 mA`) en `CLK` y `GPIO_DRIVE_CAP_2` (`20 mA`) en `LAT` justo tras `display->begin()` en `MatrixEngine::begin()` (sobrevive a reconfiguraciones dinámicas Invariant 21).",
+              "FIX (Paridad Config, API y WebUI Trilingüe) — Persistido en `config/hardware.json`, expuesto en `/api/system` y `/api/settings`, gestionable desde **Sistema → Hardware** (`hw-signal-damping`), y cubierto por tests nativos + ESP32 (`+34,6 KB` de margen Dual-OTA en `esp32dev`).",
+              "DOCS (Guías e Índices Mejorados) — Actualización de `README*`, índices/tablas de contenido, `CONFIGURATION*`, `BEGINNER_GUIDE*`, `openapi.yaml` y solución de problemas del Web Installer en `EN` / `FR` / `ES`."
+            ]
+          }
+        },
         {
           version: "v4.3.12",
           date: "2026-12-08",

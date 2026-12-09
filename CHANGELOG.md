@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.13] - 2026-12-09
+
+### Fixed
+- **Optional Software HUB75 `CLK` / `LAT` Signal Damping (`signal_damping`) for Passive Adapter Boards (`MatrixEngine` + `ConfigLoader` + `ModularConfigManager` + `WebServerAPI` + WebUI)**:
+  - **Eliminates Electrical Ringing / Double-Clocking Without Hardware Mods**: `ESP32-HUB75-MatrixPanel-DMA` forces all HUB75 pins to `GPIO_DRIVE_CAP_3` (`40 mA`) inside `display->begin()`, which can cause electrical ringing and garbled/unsynchronized blocks on Panel #1 with recent `ESP32-D0WD-V3 rev 3.1` batches on passive adapter boards lacking series damping resistors or `74HCT245` level shifters (`DMDos Board V3`, Mortaca, BenFactory, direct PCB).
+  - **Zero-Regression Opt-In Hardware Toggle (`signalDamping = false` by default)**: Adds a single hardware boolean (`signal_damping` / `signalDamping`, `hw-signal-damping` switch in **System → Hardware**, trilingual `EN` / `FR` / `ES`, OpenAPI & SD `config/hardware.json`). When enabled, [`MatrixEngine::begin()`](src/core/MatrixEngine.cpp) applies `GPIO_DRIVE_CAP_1` (`10 mA`) on `CLK` and `GPIO_DRIVE_CAP_2` (`20 mA`) on `LAT` immediately after `display->begin()`, surviving all dynamic color-depth reconfigurations (Invariant 21) while preserving 100 % identical default behavior (`40 mA`) when disabled.
+
+### Changed
+- **Documentation Onboarding & Navigation**: Streamlined `README*` onboarding and added documentation index tables and TOCs across trilingual `EN` / `FR` / `ES` docs, plus HUB75 Signal Damping troubleshooting guidance across `CONFIGURATION*`, `BEGINNER_GUIDE*`, and the Web Installer.
+
 ## [4.3.12] - 2026-12-08
 
 ### Added
