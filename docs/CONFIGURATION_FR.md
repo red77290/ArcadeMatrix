@@ -56,6 +56,7 @@ Ce bloc configure les paramètres DMA pour la bibliothèque `ESP32-HUB75-MatrixP
 | `limit_refresh_rate_hz` | `int` | Limite le taux de rafraîchissement (`0` = illimité). |
 | `row_address_mode` | `int` | Type d'adressage des lignes (`0`: Direct Binaire, `1`: ShiftReg, `2`: Direct 16, `3`: Direct 32, `4`: Direct 64). |
 | `clk_phase` | `bool` | Inverse le front d'horloge CLK (`false` par défaut ; mettre à `true` si la dalle requiert un front inversé). |
+| `signal_damping` | `bool` | Amortissement logiciel du courant de sortie HUB75 (`false` par défaut = 40 mA ; mettre à `true` pour limiter `CLK` à 10 mA / `CAP_1` et `LAT` à 20 mA / `CAP_2` afin de supprimer les rebonds électriques / double-clocking sur les cartes d'adaptation passives sans résistances série telles que DMDos V3, Mortaca ou BenFactory). |
 | `latch_blanking` | `int` | Nombre de cycles de masquage de latch (`0`–`8`) pour supprimer le ghosting (lignes fantômes). |
 | `render_pipeline` | `String` | Pipeline de rendu et de buffering (`auto`, `canvas_single`, `canvas_double`, `direct_double`, `direct_single`). Défaut `auto`. Résout automatiquement le meilleur agencement mémoire, le placement du canvas et la synchronisation DMA. |
 | `rotation_offset` | `int` | Décalage physique de montage (`0`=0°, `1`=90°, `2`=180°, `3`=270°). |

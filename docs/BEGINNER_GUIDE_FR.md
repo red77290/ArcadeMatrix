@@ -139,6 +139,7 @@ Prenez toujours des **panneaux LED RGB d'intérieur (`Indoor HUB75` / `HUB75E`)*
 - **Couleurs Rouge / Bleu inversées** : dans l'interface Web (**Système → Matériel → Ordre des Couleurs RGB**), passez `RGB` en **`RBG`** (ou `BGR`) et enregistrez.
 - **Écran noir malgré l'alimentation** : vérifiez que la carte est bien sur **`IN` (`J1`)** et non `OUT`, ou passez **Contrôleur Matrice** sur **`FM6124 / FM6126A`**.
 - **Scintillement / lignes baveuses** : activez **Inverser la Phase d'Horloge (`clkphase`)** ou montez **`Latch Blanking`** dans **Système → Matériel**.
+- **Blocs parasites / dalle n°1 désynchronisée sur carte fille passive ESP32 (DMDos V3, Mortaca, BenFactory)** : activez **Amortissement Signal HUB75 (`signal_damping`)** (combiné à **Inverser la Phase d'Horloge** si nécessaire) dans **Système → Matériel**.
 - **Aucun port USB dans le Web Installer** : votre câble USB est un câble « charge seule » — prenez un vrai câble USB de données avec Chrome ou Edge.
 
 ---

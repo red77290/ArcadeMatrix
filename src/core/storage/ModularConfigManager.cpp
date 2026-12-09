@@ -143,7 +143,7 @@ bool ModularConfigManager::loadHardware(MatrixConfig& outMatrix) {
     if (!_storage.readString("/config/hardware.json", content)) {
         return false;
     }
-    StaticJsonDocument<1024> doc;
+    StaticJsonDocument<1280> doc;
     if (deserializeJson(doc, content) || !doc.is<JsonObjectConst>()) return false;
 
     outMatrix.width = doc["width"] | outMatrix.width;
@@ -180,6 +180,9 @@ bool ModularConfigManager::loadHardware(MatrixConfig& outMatrix) {
     if (doc.containsKey("clk_phase")) outMatrix.clkPhase = doc["clk_phase"].as<bool>();
     else if (doc.containsKey("clkPhase")) outMatrix.clkPhase = doc["clkPhase"].as<bool>();
 
+    if (doc.containsKey("signal_damping")) outMatrix.signalDamping = doc["signal_damping"].as<bool>();
+    else if (doc.containsKey("signalDamping")) outMatrix.signalDamping = doc["signalDamping"].as<bool>();
+
     if (doc.containsKey("latch_blanking")) outMatrix.latchBlanking = doc["latch_blanking"].as<int>();
     else if (doc.containsKey("latchBlanking")) outMatrix.latchBlanking = doc["latchBlanking"].as<int>();
 
@@ -215,7 +218,7 @@ bool ModularConfigManager::loadHardware(MatrixConfig& outMatrix) {
 }
 
 bool ModularConfigManager::saveHardware(const MatrixConfig& matrix) {
-    StaticJsonDocument<1024> doc;
+    StaticJsonDocument<1280> doc;
     doc["width"] = matrix.width;
     doc["height"] = matrix.height;
     doc["panelType"] = matrix.panelType;
@@ -229,6 +232,7 @@ bool ModularConfigManager::saveHardware(const MatrixConfig& matrix) {
     doc["limitRefreshRateHz"] = matrix.limitRefreshRateHz;
     doc["driverChip"] = matrix.driverChip;
     doc["clkPhase"] = matrix.clkPhase;
+    doc["signalDamping"] = matrix.signalDamping;
     doc["latchBlanking"] = matrix.latchBlanking;
     doc["rowAddressMode"] = matrix.rowAddressMode;
     doc["rotation_offset"] = matrix.rotation_offset;

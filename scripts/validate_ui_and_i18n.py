@@ -414,6 +414,7 @@ def test_hardware_isolation():
         'id="hw-row-addr-type"',
         'id="hw-latch-blanking"',
         'id="hw-clk-phase"',
+        'id="hw-signal-damping"',
         'id="hw-render-pipeline"',
         'id="btn-save-hw"',
     ]
@@ -430,6 +431,7 @@ def test_hardware_isolation():
         forbidden_esp_in_rpi = [
             'id="hw-caps-grid"',
             'id="hw-clk-phase"',
+            'id="hw-signal-damping"',
         ]
         for term in forbidden_esp_in_rpi:
             if term in rpi_content:

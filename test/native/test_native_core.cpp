@@ -6332,6 +6332,58 @@ void test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths(void) {
     TEST_ASSERT_TRUE(fsyncCpp.find("anyCycleSucceeded") != std::string::npos);
 }
 
+void test_hub75_signal_damping_config_contract_and_non_regression(void) {
+    // 1. Default MatrixConfig must keep signalDamping == false (zero regression)
+    MatrixConfig defaultMat;
+    TEST_ASSERT_FALSE(defaultMat.signalDamping);
+
+    // 2. ConfigSnapshot::clone() must preserve signalDamping across SRSW publication
+    ConfigSnapshot snap;
+    TEST_ASSERT_FALSE(snap.matrix.signalDamping);
+    snap.matrix.signalDamping = true;
+    ConfigSnapshot cloned = snap.clone();
+    TEST_ASSERT_TRUE(cloned.matrix.signalDamping);
+
+    // 3. Reference SD hardware.json must deserialize cleanly into StaticJsonDocument<1280>
+    //    with zero overflow and signalDamping == false
+    const std::string hwJson = readRepoFileForNativeTest("release/sdCard/config/hardware.json");
+    TEST_ASSERT_TRUE(hwJson.size() > 32);
+    StaticJsonDocument<1280> doc;
+    DeserializationError err = deserializeJson(doc, hwJson);
+    TEST_ASSERT_FALSE(err);
+    TEST_ASSERT_FALSE(doc.overflowed());
+    TEST_ASSERT_TRUE(doc.containsKey("signalDamping"));
+    TEST_ASSERT_FALSE(doc["signalDamping"].as<bool>());
+
+    // 4. Non-regression structural contract:
+    //    - MatrixEngine::begin() applies drive capability ONLY AFTER display->begin() and ONLY when config.signalDamping is true
+    //    - CLK -> GPIO_DRIVE_CAP_1 (10 mA), LAT -> GPIO_DRIVE_CAP_2 (20 mA)
+    const std::string matrixCpp = readRepoFileForNativeTest("src/core/MatrixEngine.cpp");
+    const size_t posBeginCall = matrixCpp.find("display->begin()");
+    const size_t posDampingGuard = matrixCpp.find("if (config.signalDamping)");
+    const size_t posClkCap = matrixCpp.find("gpio_set_drive_capability((gpio_num_t)_pins.clk, GPIO_DRIVE_CAP_1)");
+    const size_t posLatCap = matrixCpp.find("gpio_set_drive_capability((gpio_num_t)_pins.lat, GPIO_DRIVE_CAP_2)");
+    TEST_ASSERT_TRUE(posBeginCall != std::string::npos);
+    TEST_ASSERT_TRUE(posDampingGuard != std::string::npos);
+    TEST_ASSERT_TRUE(posClkCap != std::string::npos);
+    TEST_ASSERT_TRUE(posLatCap != std::string::npos);
+    TEST_ASSERT_TRUE(posDampingGuard > posBeginCall);
+    TEST_ASSERT_TRUE(posClkCap > posDampingGuard);
+    TEST_ASSERT_TRUE(posLatCap > posDampingGuard);
+
+    // 5. ConfigLoader, ModularConfigManager & WebServerAPI dual snake_case/camelCase parity
+    const std::string cfgCpp = readRepoFileForNativeTest("src/core/ConfigLoader.cpp");
+    const std::string modCpp = readRepoFileForNativeTest("src/core/storage/ModularConfigManager.cpp");
+    const std::string apiCpp = readRepoFileForNativeTest("src/api/WebServerAPI.cpp");
+    TEST_ASSERT_TRUE(cfgCpp.find("matrix.signalDamping = false;") != std::string::npos);
+    TEST_ASSERT_TRUE(cfgCpp.find("\"signal_damping\"") != std::string::npos);
+    TEST_ASSERT_TRUE(cfgCpp.find("\"signalDamping\"") != std::string::npos);
+    TEST_ASSERT_TRUE(modCpp.find("\"signal_damping\"") != std::string::npos);
+    TEST_ASSERT_TRUE(modCpp.find("doc[\"signalDamping\"] = matrix.signalDamping;") != std::string::npos);
+    TEST_ASSERT_TRUE(apiCpp.find("mat[\"signal_damping\"] = snap.matrix.signalDamping;") != std::string::npos);
+    TEST_ASSERT_TRUE(apiCpp.find("doc[\"matrix_signal_damping\"] = snap.matrix.signalDamping;") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6455,6 +6507,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_offline_showcase_e2e_arbiter_preemption_stack_celebration_and_edge_cases);
     RUN_TEST(test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards);
     RUN_TEST(test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths);
+    RUN_TEST(test_hub75_signal_damping_config_contract_and_non_regression);
 
     return UNITY_END();
 }

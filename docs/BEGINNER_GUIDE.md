@@ -139,6 +139,7 @@ Always buy **Indoor RGB `HUB75` / `HUB75E` LED Panels** (avoid *Outdoor* panels)
 - **Red / Blue colors swapped**: in the Web UI (**System → Hardware → RGB Color Order**), switch `RGB` to **`RBG`** (or `BGR`) and Save.
 - **Dark panel despite power**: check that the board is plugged into **`IN` (`J1`)** rather than `OUT`, or set **Matrix Driver** to **`FM6124 / FM6126A`**.
 - **Flickering / ghosting**: enable **Invert Clock Phase (`clkphase`)** or increase **`Latch Blanking`** in **System → Hardware**.
+- **Garbled blocks / panel #1 fails to sync on passive ESP32 boards (DMDos V3, Mortaca, BenFactory)**: enable **HUB75 Signal Damping (`signal_damping`)** (and try **Invert CLK Phase** if needed) in **System → Hardware**.
 - **No USB port in Web Installer**: you are using a charge-only USB cable — swap to a real USB data cable in Chrome or Edge.
 
 ---

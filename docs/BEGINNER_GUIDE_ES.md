@@ -139,6 +139,7 @@ Compra siempre **paneles LED RGB de interior (`Indoor HUB75` / `HUB75E`)** (evit
 - **Colores Rojo / Azul invertidos**: en la Web (**Sistema → Hardware → Orden de Color RGB**), cambia `RGB` por **`RBG`** (o `BGR`) y guarda.
 - **Pantalla en negro con corriente**: comprueba que la placa está conectada en **`IN` (`J1`)** y no en `OUT`, o cambia **Controlador Matriz** a **`FM6124 / FM6126A`**.
 - **Parpadeo / líneas fantasma**: activa **Invertir Fase de Reloj (`clkphase`)** o sube **`Latch Blanking`** en **Sistema → Hardware**.
+- **Bloques corruptos / panel n.º 1 sin sincronizar en placas adaptadoras pasivas ESP32 (DMDos V3, Mortaca, BenFactory)**: activa **Amortiguación de Señal HUB75 (`signal_damping`)** (combinado con **Invertir Fase de Reloj** si es necesario) en **Sistema → Hardware**.
 - **No sale puerto USB en Web Installer**: el cable USB es «solo carga»; usa un cable USB de datos real con Chrome o Edge.
 
 ---

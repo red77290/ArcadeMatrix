@@ -1966,6 +1966,15 @@ select.input option {
                 </div>
               </div>
               <div class="form-group">
+                <label><span data-i18n="hw_signal_damping_label">HUB75 Signal Damping (ESP32)</span> <span class="tooltip-icon tooltip-lg" data-i18n-tooltip="tt_hw_signal_damping">?</span></label>
+                <div style="display: flex; align-items: center; height: 100%;">
+                  <label class="switch">
+                    <input type="checkbox" id="hw-signal-damping">
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="form-group">
                 <label>
                   <span data-i18n="hw_dynamic_color_depth_label">Dynamic Presentation Pipeline</span>
                   <span class="badge" style="background:var(--accent-info); font-size:0.7rem; padding:0.1rem 0.4rem; border-radius:4px; margin-left:0.35rem;" data-i18n="hw_recommended_esp32">Recommended for ESP32</span>
@@ -3527,6 +3536,7 @@ const translations = {
     hw_latch_blanking_label: "Latch Blanking (Cycles)",
     hw_refresh_rate_label: "Target Refresh Rate (Hz)",
     hw_clk_phase_label: "Invert CLK Phase (ESP32)",
+    hw_signal_damping_label: "HUB75 Signal Damping (ESP32)",
     hw_single_buffer_label: "Force Single Buffer (Low SRAM)",
     hw_pipeline_label: "Rendering & Buffering Pipeline",
     tt_hw_pipeline: "Selects display buffering & surface architecture:\n• Auto (Recommended): Automatically picks the optimal mode based on PSRAM & internal RAM. On classic ESP32, allocates Canvas SRAM + Single DMA to eliminate all flicker while preserving memory.\n• Canvas Buffered + Single DMA: Virtual offscreen canvas in SRAM. All drawing is tear-free and flicker-free; halves DMA RAM usage.\n• Canvas Buffered + Double DMA: Virtual offscreen canvas with hardware DMA double-buffering. Recommended if PSRAM is available.\n• Direct DMA Double Buffer: Direct drawing into back-buffer. Requires two full DMA buffers.\n• Direct DMA Single Buffer: Ultra-low RAM mode. Direct drawing into active DMA buffer; may flicker.",
@@ -3544,6 +3554,7 @@ const translations = {
     tt_hw_color_depth: "Color depth per RGB channel. In Auto mode (0), dynamically adapts to hardware and memory constraints (e.g. on standard ESP32 128×32, Auto mode may select 4-bit when a TLS engine is configured to preserve sufficient contiguous memory).",
     tt_hw_latch_blanking: "Blanking cycles inserted around the latch pulse. Raise it to suppress ghosting on fast panels. 4 is the default.",
     tt_hw_clk_phase: "Inverts the HUB75 clock phase. Enable it only if the panel shows shifted or duplicated columns.",
+    tt_hw_signal_damping: "Reduces ESP32 drive strength on CLK (10 mA) and LAT (20 mA) to damp electrical ringing on passive adapter boards without series resistors (e.g. DMDos V3, Mortaca, BenFactory). Enable if panel #1 shows garbled blocks or fails to sync.",
     tt_hw_single_buffer: "Forces a single DMA framebuffer instead of double buffering. Halves SRAM usage at the cost of possible tearing.",
     radio_title: "WebRadio & Audio Streaming Hub",
     radio_desc: "Stream live Web Radios or broadcast music from your phone/PC via DLNA/UPnP (AudioCast, RiMusic, BubbleUPnP, VLC).",
@@ -4682,6 +4693,7 @@ const translations = {
     hw_latch_blanking_label: "Latch Blanking (cycles)",
     hw_refresh_rate_label: "Fréquence de Rafraîchissement Cible (Hz)",
     hw_clk_phase_label: "Inverser la Phase d'Horloge (ESP32)",
+    hw_signal_damping_label: "Amortissement Signal HUB75 (ESP32)",
     hw_single_buffer_label: "Forcer le Simple Buffer (SRAM faible)",
     hw_pipeline_label: "Pipeline de Rendu & Buffering",
     tt_hw_pipeline: "Architecture de mémoire tampon et de surface :\n• Auto (Recommandé) : Sélectionne automatiquement le mode optimal selon la PSRAM et la RAM interne. Sur ESP32 classique, alloue Canvas SRAM + Simple DMA pour éliminer 100% du scintillement tout en préservant la mémoire.\n• Canvas Buffered + Simple DMA : Canvas virtuel hors-écran en SRAM. Rendu sans aucun scintillement ; divise par 2 la RAM DMA requise.\n• Canvas Buffered + Double DMA : Canvas hors-écran avec double buffer DMA matériel. Idéal avec de la PSRAM.\n• Direct DMA Double Buffer : Dessin direct dans le back-buffer DMA. Nécessite deux buffers DMA complets.\n• Direct DMA Single Buffer : Mode ultra-économe en RAM. Dessin direct dans le buffer DMA actif (peut scintiller).",
@@ -4699,6 +4711,7 @@ const translations = {
     tt_hw_color_depth: "Profondeur de couleur par canal RGB. En mode Auto (0), s'adapte dynamiquement au matériel et à la mémoire (ex : sur ESP32 standard 128×32, le mode Auto peut sélectionner 4 bits lorsqu'un moteur TLS est configuré afin de préserver suffisamment de mémoire contiguë).",
     tt_hw_latch_blanking: "Cycles de blanking insérés autour de l'impulsion de latch. Augmentez-les pour supprimer les effets fantômes sur les dalles rapides. 4 par défaut.",
     tt_hw_clk_phase: "Inverse la phase d'horloge HUB75. À activer uniquement si la dalle affiche des colonnes décalées ou dupliquées.",
+    tt_hw_signal_damping: "Réduit le courant de sortie ESP32 sur CLK (10 mA) et LAT (20 mA) pour amortir les rebonds électriques sur les cartes d'adaptation passives sans résistances (ex. DMDos V3, Mortaca, BenFactory). À activer si la dalle n°1 affiche des blocs parasites ou ne se synchronise pas.",
     tt_hw_single_buffer: "Force un unique framebuffer DMA au lieu du double buffering. Divise par deux la SRAM utilisée au prix d'un possible tearing.",
     radio_title: "WebRadio & Streaming Audio",
     radio_desc: "Diffusez des web-radios en direct ou envoyez le son de votre smartphone/PC via DLNA (AudioCast, RiMusic, BubbleUPnP, VLC).",
@@ -5837,6 +5850,7 @@ const translations = {
     hw_latch_blanking_label: "Latch Blanking (ciclos)",
     hw_refresh_rate_label: "Frecuencia de Refresco Objetivo (Hz)",
     hw_clk_phase_label: "Invertir Fase de Reloj (ESP32)",
+    hw_signal_damping_label: "Amortiguación de Señal HUB75 (ESP32)",
     hw_single_buffer_label: "Forzar Búfer Simple (SRAM baja)",
     hw_pipeline_label: "Canalización de Renderizado y Búfer",
     tt_hw_pipeline: "Arquitectura de búfer de pantalla y superficie:\n• Auto (Recomendado): Selecciona automáticamente el modo óptimo según PSRAM y RAM interna. En ESP32 clásico, asigna Canvas SRAM + DMA Simple para eliminar parpadeos preservando memoria.\n• Canvas Buffered + DMA Simple: Lienzo virtual fuera de pantalla en SRAM. Renderizado sin parpadeos; reduce a la mitad la RAM DMA.\n• Canvas Buffered + Doble DMA: Lienzo fuera de pantalla con doble búfer DMA por hardware. Ideal con PSRAM.\n• Direct DMA Doble Búfer: Dibujo directo en el back-buffer DMA. Requiere dos búferes DMA completos.\n• Direct DMA Búfer Simple: Modo de memoria ultra baja. Dibujo directo en el búfer DMA activo (puede parpadear).",
@@ -5854,6 +5868,7 @@ const translations = {
     tt_hw_color_depth: "Profundidad de color por canal RGB. En modo Auto (0), se adapta dinámicamente al hardware y a las restricciones de memoria (p. ej. en ESP32 estándar 128×32, el modo Auto puede seleccionar 4 bits cuando se configura un motor TLS para preservar suficiente memoria contigua).",
     tt_hw_latch_blanking: "Ciclos de blanking insertados alrededor del pulso de latch. Auméntalos para eliminar el ghosting en paneles rápidos. 4 por defecto.",
     tt_hw_clk_phase: "Invierte la fase de reloj HUB75. Actívalo solo si el panel muestra columnas desplazadas o duplicadas.",
+    tt_hw_signal_damping: "Reduce la corriente de salida del ESP32 en CLK (10 mA) y LAT (20 mA) para amortiguar rebotes eléctricos en placas adaptadoras pasivas sin resistencias en serie (p. ej. DMDos V3, Mortaca, BenFactory). Actívalo si el panel n.º 1 muestra bloques corruptos o no sincroniza.",
     tt_hw_single_buffer: "Fuerza un único framebuffer DMA en lugar de doble búfer. Reduce a la mitad el uso de SRAM a costa de posible tearing.",
     radio_title: "WebRadio y Streaming de Audio",
     radio_desc: "Transmita radios web en vivo o reproduzca audio desde su teléfono/PC mediante DLNA (AudioCast, RiMusic, BubbleUPnP, VLC).",
@@ -11607,6 +11622,7 @@ async function initSettings() {
     setVal('hw-latch-blanking', matrix.latch_blanking ?? 4);
     setVal('hw-limit-refresh', matrix.limit_refresh_rate_hz ?? 0);
     setChk('hw-clk-phase', matrix.clk_phase ?? false);
+    setChk('hw-signal-damping', matrix.signal_damping ?? matrix.signalDamping ?? false);
     setChk('hw-dynamic-color-depth', matrix.dynamic_color_depth ?? matrix.dynamicColorDepth ?? false);
     const updateDynDepthUI = () => {
       const dynChk = document.getElementById('hw-dynamic-color-depth');
@@ -11959,6 +11975,7 @@ async function initSettings() {
         latch_blanking: numOr('hw-latch-blanking', 4),
         limit_refresh_rate_hz: numOr('hw-limit-refresh', 0),
         clk_phase: document.getElementById('hw-clk-phase')?.checked ?? false,
+        signal_damping: document.getElementById('hw-signal-damping')?.checked ?? false,
         dynamic_color_depth: document.getElementById('hw-dynamic-color-depth')?.checked ?? false,
         dynamicColorDepth: document.getElementById('hw-dynamic-color-depth')?.checked ?? false,
         render_pipeline: document.getElementById('hw-render-pipeline')?.value || 'auto',

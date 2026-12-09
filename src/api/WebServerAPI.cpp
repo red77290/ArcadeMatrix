@@ -1817,6 +1817,7 @@ void WebServerAPI::setupRoutes() {
         doc["matrix_render_pipeline"] = snap.matrix.render_pipeline;
         doc["matrix_driver_chip"] = snap.matrix.driverChip;
         doc["matrix_clk_phase"] = snap.matrix.clkPhase;
+        doc["matrix_signal_damping"] = snap.matrix.signalDamping;
         doc["matrix_latch_blanking"] = snap.matrix.latchBlanking;
         doc["matrix_row_address_mode"] = snap.matrix.rowAddressMode;
         doc["matrix_limit_refresh_rate_hz"] = snap.matrix.limitRefreshRateHz;
@@ -2038,6 +2039,7 @@ void WebServerAPI::setupRoutes() {
             if (!doc["matrix_limit_refresh_rate_hz"].isNull()) cfg.matrix.limitRefreshRateHz = doc["matrix_limit_refresh_rate_hz"].as<int>();
             if (!doc["matrix_driver_chip"].isNull()) cfg.matrix.driverChip = doc["matrix_driver_chip"].as<String>();
             if (!doc["matrix_clk_phase"].isNull()) cfg.matrix.clkPhase = doc["matrix_clk_phase"].as<bool>();
+            if (!doc["matrix_signal_damping"].isNull()) cfg.matrix.signalDamping = doc["matrix_signal_damping"].as<bool>();
             if (!doc["matrix_latch_blanking"].isNull()) cfg.matrix.latchBlanking = doc["matrix_latch_blanking"].as<int>();
             if (!doc["matrix_row_address_mode"].isNull()) cfg.matrix.rowAddressMode = doc["matrix_row_address_mode"].as<int>();
             if (!doc["rotation_offset"].isNull()) {
@@ -2563,6 +2565,7 @@ void WebServerAPI::setupRoutes() {
             mat["dynamic_color_depth"] = snap.matrix.dynamicColorDepth;
             mat["limit_refresh_rate_hz"] = snap.matrix.limitRefreshRateHz;
             mat["clk_phase"] = snap.matrix.clkPhase;
+            mat["signal_damping"] = snap.matrix.signalDamping;
             mat["latch_blanking"] = snap.matrix.latchBlanking;
             mat["render_pipeline"] = snap.matrix.render_pipeline;
             mat["rotation_offset"] = snap.matrix.rotation_offset;
@@ -2895,6 +2898,8 @@ void WebServerAPI::setupRoutes() {
                 if (!mat["limit_refresh_rate_hz"].isNull()) { cfg.matrix.limitRefreshRateHz = mat["limit_refresh_rate_hz"].as<int>(); willReboot = true; }
                 if (!mat["clk_phase"].isNull()) { cfg.matrix.clkPhase = mat["clk_phase"].as<bool>(); willReboot = true; }
                 else if (!mat["clkPhase"].isNull()) { cfg.matrix.clkPhase = mat["clkPhase"].as<bool>(); willReboot = true; }
+                if (!mat["signal_damping"].isNull()) { cfg.matrix.signalDamping = mat["signal_damping"].as<bool>(); willReboot = true; }
+                else if (!mat["signalDamping"].isNull()) { cfg.matrix.signalDamping = mat["signalDamping"].as<bool>(); willReboot = true; }
                 if (!mat["latch_blanking"].isNull()) { cfg.matrix.latchBlanking = constrain(mat["latch_blanking"].as<int>(), 1, 8); willReboot = true; }
                 else if (!mat["latchBlanking"].isNull()) { cfg.matrix.latchBlanking = constrain(mat["latchBlanking"].as<int>(), 1, 8); willReboot = true; }
                 if (!mat["render_pipeline"].isNull()) { cfg.matrix.render_pipeline = mat["render_pipeline"].as<String>(); willReboot = true; }

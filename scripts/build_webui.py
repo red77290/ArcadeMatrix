@@ -55,6 +55,7 @@ try:
         "hw-row-addr-type",
         "hw-latch-blanking",
         "hw-clk-phase",
+        "hw-signal-damping",
         "hw-render-pipeline",
     ]
     for term in REQUIRED_ESP32_TERMS:

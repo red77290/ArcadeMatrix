@@ -56,6 +56,7 @@ Este bloque configura los parámetros DMA para la biblioteca `ESP32-HUB75-Matrix
 | `limit_refresh_rate_hz` | `int` | Limita la frecuencia de refresco (`0` = sin límite). |
 | `row_address_mode` | `int` | Modo de direccionamiento de filas (`0`: Directo Binario, `1`: ShiftReg, `2`: Directo 16, `3`: Directo 32, `4`: Directo 64). |
 | `clk_phase` | `bool` | Invierte la fase de reloj CLK (`false` por defecto; poner en `true` si el panel lo requiere). |
+| `signal_damping` | `bool` | Amortiguación por software de la corriente de salida HUB75 (`false` por defecto = 40 mA; poner en `true` para limitar `CLK` a 10 mA / `CAP_1` y `LAT` a 20 mA / `CAP_2` y eliminar rebotes eléctricos / double-clocking en placas adaptadoras pasivas sin resistencias en serie como DMDos V3, Mortaca o BenFactory). |
 | `latch_blanking` | `int` | Ciclos de ocultación de latch (`0`–`8`) para reducir el ghosting (líneas fantasma). |
 | `render_pipeline` | `String` | Canalización de renderizado y búfer (`auto`, `canvas_single`, `canvas_double`, `direct_double`, `direct_single`). Por defecto `auto`. Resuelve automáticamente la mejor disposición de memoria, la ubicación del canvas y la sincronización DMA. |
 | `rotation_offset` | `int` | Desfase de orientación física (`0`=0°, `1`=90°, `2`=180°, `3`=270°). |

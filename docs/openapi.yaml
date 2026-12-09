@@ -209,6 +209,7 @@ paths:
                       pwm_bits: { type: integer, example: 0, description: "Alias for color_depth" }
                       limit_refresh_rate_hz: { type: integer, example: 90 }
                       clk_phase: { type: boolean, example: false }
+                      signal_damping: { type: boolean, example: false, description: "Software HUB75 drive-strength damping (CLK=10 mA / CAP_1, LAT=20 mA / CAP_2) to suppress ringing on passive adapter boards without series resistors" }
                       latch_blanking: { type: integer, example: 4, minimum: 1, maximum: 8 }
                       render_pipeline: { type: string, example: "auto", enum: [auto, canvas_single, canvas_double, direct_double, direct_single] }
                       rotation_offset: { type: integer, example: 0 }

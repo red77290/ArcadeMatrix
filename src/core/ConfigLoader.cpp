@@ -152,6 +152,7 @@ void ConfigLoader::setDefaults() {
     matrix.limitRefreshRateHz = 90;
     matrix.driverChip = "SHIFTREG";
     matrix.clkPhase = false;
+    matrix.signalDamping = false;
     matrix.latchBlanking = 4;
     matrix.rowAddressMode = 0;
     matrix.matrix_power = true;
@@ -272,6 +273,9 @@ bool ConfigLoader::parseFromJsonDoc(const JsonDocument& doc) {
         
         if (disp.containsKey("clk_phase")) matrix.clkPhase = disp["clk_phase"].as<bool>();
         else if (disp.containsKey("clkPhase")) matrix.clkPhase = disp["clkPhase"].as<bool>();
+        
+        if (disp.containsKey("signal_damping")) matrix.signalDamping = disp["signal_damping"].as<bool>();
+        else if (disp.containsKey("signalDamping")) matrix.signalDamping = disp["signalDamping"].as<bool>();
         
         if (disp.containsKey("latch_blanking")) matrix.latchBlanking = disp["latch_blanking"].as<int>();
         else if (disp.containsKey("latchBlanking")) matrix.latchBlanking = disp["latchBlanking"].as<int>();
@@ -511,6 +515,7 @@ void ConfigLoader::buildJsonScratch(SpiRamJsonDocument& doc) const {
     dispObj["limitRefreshRateHz"] = matrix.limitRefreshRateHz;
     dispObj["driverChip"] = matrix.driverChip;
     dispObj["clkPhase"] = matrix.clkPhase;
+    dispObj["signalDamping"] = matrix.signalDamping;
     dispObj["latchBlanking"] = matrix.latchBlanking;
     dispObj["rowAddressMode"] = matrix.rowAddressMode;
     dispObj["rotation_offset"] = matrix.rotation_offset;

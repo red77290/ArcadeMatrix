@@ -11,6 +11,7 @@
   "limitRefreshRateHz": 90,
   "driverChip": "SHIFTREG",
   "clkPhase": false,
+  "signalDamping": false,
   "latchBlanking": 4,
   "rowAddressMode": 0,
   "rotation_offset": 0,

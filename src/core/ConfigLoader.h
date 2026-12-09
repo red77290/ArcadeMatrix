@@ -50,6 +50,7 @@ struct MatrixConfig {
     int limitRefreshRateHz;
     String driverChip;
     bool clkPhase;
+    bool signalDamping = false;
     int latchBlanking;
     int rowAddressMode;
     bool matrix_power = true;

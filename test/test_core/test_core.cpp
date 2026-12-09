@@ -3231,6 +3231,53 @@ void test_modular_config_migration_and_partitioning(void) {
     TEST_ASSERT_EQUAL_STRING("canvas_single", dualHw.render_pipeline.c_str());
 }
 
+void test_modular_hardware_signal_damping_round_trip(void) {
+    MemoryConfigStorage storage;
+    ModularConfigManager mgr(storage);
+
+    // 1. Default must be false (zero regression on existing boards)
+    MatrixConfig defHw;
+    TEST_ASSERT_FALSE(defHw.signalDamping);
+
+    ConfigLoader cfg;
+    TEST_ASSERT_FALSE(cfg.matrix.signalDamping);
+
+    // 2. Missing key in existing hardware.json preserves false default
+    storage.writeStringAtomic("/config/hardware.json", "{\"width\":64,\"height\":32,\"clkPhase\":true}");
+    MatrixConfig legacyHw;
+    TEST_ASSERT_TRUE(mgr.loadHardware(legacyHw));
+    TEST_ASSERT_TRUE(legacyHw.clkPhase);
+    TEST_ASSERT_FALSE(legacyHw.signalDamping);
+
+    // 3. Full saveHardware + loadHardware round-trip with signalDamping=true
+    MatrixConfig fullHw = cfg.matrix;
+    fullHw.clkPhase = true;
+    fullHw.signalDamping = true;
+    TEST_ASSERT_TRUE(mgr.saveHardware(fullHw));
+
+    MatrixConfig reloaded;
+    TEST_ASSERT_TRUE(mgr.loadHardware(reloaded));
+    TEST_ASSERT_TRUE(reloaded.clkPhase);
+    TEST_ASSERT_TRUE(reloaded.signalDamping);
+
+    // 4. snake_case parsing in hardware.json
+    storage.writeStringAtomic("/config/hardware.json", "{\"signal_damping\":true,\"clk_phase\":false}");
+    MatrixConfig snakeHw;
+    TEST_ASSERT_TRUE(mgr.loadHardware(snakeHw));
+    TEST_ASSERT_TRUE(snakeHw.signalDamping);
+    TEST_ASSERT_FALSE(snakeHw.clkPhase);
+
+    // 5. ConfigLoader monolithic JSON parse & serialize round-trip
+    TEST_ASSERT_TRUE(cfg.parseFromJson("{\"display\":{\"signal_damping\":true}}"));
+    TEST_ASSERT_TRUE(cfg.matrix.signalDamping);
+    String serialized = cfg.serializeToJson();
+    TEST_ASSERT_TRUE(serialized.indexOf("\"signalDamping\":true") >= 0);
+
+    ConfigLoader cfg2;
+    TEST_ASSERT_TRUE(cfg2.parseFromJson(serialized.c_str()));
+    TEST_ASSERT_TRUE(cfg2.matrix.signalDamping);
+}
+
 void test_config_loader_heap_backup_auto_heal_and_matrix_fallback(void) {
     MemoryConfigStorage storage;
     ModularConfigManager mgr(storage);
@@ -4347,6 +4394,7 @@ void setup() {
     RUN_TEST(test_memory_config_storage_crud);
     RUN_TEST(test_working_set_cache_synchronization_and_eviction);
     RUN_TEST(test_modular_config_migration_and_partitioning);
+    RUN_TEST(test_modular_hardware_signal_damping_round_trip);
     RUN_TEST(test_config_loader_heap_backup_auto_heal_and_matrix_fallback);
     RUN_TEST(test_modular_playlist_long_rotation_round_trip);
     RUN_TEST(test_modular_network_keeps_data_mqtt);

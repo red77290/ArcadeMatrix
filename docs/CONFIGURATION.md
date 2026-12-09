@@ -56,6 +56,7 @@ This block configures the DMA parameters for the `ESP32-HUB75-MatrixPanel-I2S-DM
 | `limit_refresh_rate_hz` | `int` | Cap the refresh rate (`0` = uncapped). |
 | `row_address_mode` | `int` | Row addressing mode (`0`: Direct Binary, `1`: ShiftReg, `2`: Direct 16, `3`: Direct 32, `4`: Direct 64). |
 | `clk_phase` | `bool` | Invert CLK clock phase (`false` default; set `true` if panel requires inverted clock latching). |
+| `signal_damping` | `bool` | Software HUB75 drive-strength damping (`false` default = 40 mA; set `true` to limit `CLK` to 10 mA / `CAP_1` and `LAT` to 20 mA / `CAP_2` to eliminate electrical ringing/double-clocking on passive adapter boards without series resistors such as DMDos V3, Mortaca, or BenFactory). |
 | `latch_blanking` | `int` | Latch blanking cycles (`0`–`8`) for ghosting/phantom line reduction. |
 | `render_pipeline` | `String` | Drawing and presentation pipeline (`auto`, `canvas_single`, `canvas_double`, `direct_double`, `direct_single`). Default `auto`. Automatically resolves optimal buffer layout, intermediate canvas placement, and DMA synchronization. |
 | `rotation_offset` | `int` | Mounting orientation offset (`0`=0°, `1`=90°, `2`=180°, `3`=270°). |

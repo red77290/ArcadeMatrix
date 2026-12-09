@@ -7,6 +7,9 @@
 #if defined(ESP32)
 #include <esp_heap_caps.h>
 #endif
+#if defined(ESP32) && !defined(UNIT_TEST)
+#include <driver/gpio.h>
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(UNIT_TEST)
 #if __has_include(<soc/gdma_struct.h>) && __has_include(<soc/gdma_channel.h>) && __has_include(<soc/lcd_cam_struct.h>) && __has_include(<hal/dma_types.h>)
 #include <soc/gdma_struct.h>
@@ -156,6 +159,19 @@ bool MatrixEngine::begin(const MatrixConfig& config, uint8_t effectiveColorDepth
     }
     esp_task_wdt_reset();
     LOGI("MatrixEngine", "display->begin() succeeded.");
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (config.signalDamping) {
+        if (_pins.clk >= 0) {
+            gpio_set_drive_capability((gpio_num_t)_pins.clk, GPIO_DRIVE_CAP_1);
+        }
+        if (_pins.lat >= 0) {
+            gpio_set_drive_capability((gpio_num_t)_pins.lat, GPIO_DRIVE_CAP_2);
+        }
+        LOGI("MatrixEngine", "HUB75 signal damping enabled (CLK=%d: CAP_1/10mA, LAT=%d: CAP_2/20mA)",
+             (int)_pins.clk, (int)_pins.lat);
+    }
+#endif
 
     m_doubleBuffered = mxconfig.double_buff;
     m_panel->setBuffering(m_doubleBuffered);
