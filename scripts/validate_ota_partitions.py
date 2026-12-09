@@ -54,7 +54,7 @@ REQUIRED_PROD_ENVS = ("esp32dev", "esp32s3_waveshare", "esp32s3_n16r8")
 
 BT_AND_PNGDEC_BANNED_RE = re.compile(
     r"""
-    \#\s*include\s*[<"](?:esp_bt\.h|esp_bt_main\.h|esp_bt_device\.h|esp_gap_bt_api\.h|esp_a2dp_api\.h|esp_avrc_api\.h|PNGdec\.h|JPEGDEC\.h)[>"]
+    \#\s*include\s*[<"](?:esp_bt\.h|esp_bt_main\.h|esp_bt_device\.h|esp_gap_bt_api\.h|esp_a2dp_api\.h|esp_avrc_api\.h|PNGdec\.h|JPEGDEC\.h|PubSubClient\.h)[>"]
     | \besp_bt_controller_(?:init|enable|get_status)\b
     | \besp_bluedroid_(?:init|enable|get_status)\b
     | \besp_a2d_sink_(?:init|deinit|register_data_callback)\b

@@ -5327,9 +5327,13 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(pioIni.find("no_ota.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("board_build.partitions = partitions/esp32dev_ota_4MB.csv") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec, JPEGDEC") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("PubSubClient") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-D AM_CAP_JPEGDEC=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-Os") != std::string::npos);
+    const std::string mqttDataCpp = readRepoFileForNativeTest("src/engines/MqttDataEngine.cpp");
+    TEST_ASSERT_TRUE(mqttDataCpp.find("PubSubClient") == std::string::npos);
+    TEST_ASSERT_TRUE(mqttDataCpp.find("RawMqttSocket.h") != std::string::npos);
 
     // 2. partitions/esp32dev_ota_4MB.csv: exact 64 KB alignment, symmetric 0x1F0000 (2,031,616 B) ota_0/ota_1, total == 4 MB
     const std::string partCsv = readRepoFileForNativeTest("partitions/esp32dev_ota_4MB.csv");
@@ -6806,6 +6810,172 @@ void test_palettized_clock_sprites_bit_exact_and_zero_sram(void) {
     }
 }
 
+void test_mqttdata_raw_mqtt_stream_parser_retained_truncated_and_keepalive(void) {
+    const mqd::Limits lim = mqd::limitsFor(false); // Classic esp32dev budget: 4096 B payload, 4 topics, 12 KB JSON
+    TEST_ASSERT_EQUAL_UINT32(4096U, static_cast<uint32_t>(lim.payloadBytes));
+    TEST_ASSERT_EQUAL_UINT8(4U, lim.maxTopics);
+
+    char topics[4][mqd::TOPIC_LEN] = {0};
+    const uint8_t count = mqd::parseTopics(
+        "arcadematrix/value/solar, arcadematrix/table/energy, arcadematrix/graph/power, arcadematrix/weather/home",
+        topics,
+        lim.maxTopics
+    );
+    TEST_ASSERT_EQUAL_UINT8(4U, count);
+
+    const mqd::Allocator hostAlloc{
+        [](size_t n) -> void* { return malloc(n); },
+        [](void* p) { free(p); }
+    };
+
+    mqd::Session session;
+    TEST_ASSERT_TRUE(session.create(lim, topics, count, hostAlloc));
+
+    DynamicJsonDocument doc(lim.jsonBytes);
+    std::vector<char> payloadBuf(lim.payloadBytes + 1U, '\0');
+    net::MqttStreamParser parser;
+    parser.attachBuffer(payloadBuf.data(), payloadBuf.size());
+
+    struct StreamBridge {
+        mqd::Session* sess;
+        JsonDocument* doc;
+        char* buf;
+        uint32_t publishCalls = 0U;
+        uint32_t truncatedCalls = 0U;
+        uint32_t pubAckCalls = 0U;
+        uint16_t lastAckId = 0U;
+
+        static void onPublish(void* raw, const char* topic, const char*, size_t len, bool truncated) {
+            StreamBridge* b = static_cast<StreamBridge*>(raw);
+            b->publishCalls++;
+            if (truncated) b->truncatedCalls++;
+            b->sess->handleStreamPublish(topic, b->buf, len, truncated, *b->doc);
+        }
+        static void onPubAck(void* raw, uint16_t pktId) {
+            StreamBridge* b = static_cast<StreamBridge*>(raw);
+            b->pubAckCalls++;
+            b->lastAckId = pktId;
+        }
+    } bridge{&session, &doc, payloadBuf.data()};
+
+    auto appendPublish = [](std::vector<uint8_t>& out, const char* topic, const std::string& body, bool retain, uint16_t qos1Id = 0U) {
+        const uint16_t tLen = static_cast<uint16_t>(strlen(topic));
+        const bool qos1 = (qos1Id != 0U);
+        const size_t rem = 2U + tLen + (qos1 ? 2U : 0U) + body.size();
+        uint8_t hdr[8];
+        hdr[0] = static_cast<uint8_t>(0x30U | (qos1 ? 0x02U : 0x00U) | (retain ? 0x01U : 0x00U));
+        const size_t rl = net::encodeMqttRemainingLength(hdr + 1, rem);
+        out.insert(out.end(), hdr, hdr + 1U + rl);
+        out.push_back(static_cast<uint8_t>((tLen >> 8) & 0xFFU));
+        out.push_back(static_cast<uint8_t>(tLen & 0xFFU));
+        out.insert(out.end(), topic, topic + tLen);
+        if (qos1) {
+            out.push_back(static_cast<uint8_t>((qos1Id >> 8) & 0xFFU));
+            out.push_back(static_cast<uint8_t>(qos1Id & 0xFFU));
+        }
+        out.insert(out.end(), body.begin(), body.end());
+    };
+
+    // 1. Coalesced CONNACK + 4 SUBACKs + 4 retained PUBLISH payloads (value, table, graph, weather) fed in 7-byte TCP chunks
+    std::vector<uint8_t> burst;
+    const uint8_t connAck[4] = {0x20U, 0x02U, 0x00U, 0x00U};
+    burst.insert(burst.end(), connAck, connAck + 4);
+    for (uint16_t id = 1U; id <= 4U; ++id) {
+        const uint8_t subAck[5] = {0x90U, 0x03U, 0x00U, static_cast<uint8_t>(id), 0x00U};
+        burst.insert(burst.end(), subAck, subAck + 5);
+    }
+    appendPublish(burst, "arcadematrix/value/solar", "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"1.8 kW\",\"seconds\":8}", true);
+    appendPublish(burst, "arcadematrix/table/energy", "{\"type\":\"table\",\"title\":\"ENERGY\",\"tiles\":[{\"label\":\"GRID\",\"value\":\"320W\"}]}", true);
+    appendPublish(burst, "arcadematrix/graph/power", "{\"type\":\"graph\",\"title\":\"POWER\",\"series\":[{\"data\":[10,20,30,25]}]}", true);
+    appendPublish(burst, "arcadematrix/weather/home", "{\"type\":\"weather\",\"city\":\"LYON\",\"current\":{\"temp\":21,\"condition\":\"clear\"},\"days\":[{\"day\":\"MON\",\"min\":12,\"max\":24,\"condition\":\"clear\"}]}", true);
+
+    for (size_t off = 0U; off < burst.size(); off += 7U) {
+        const size_t n = (off + 7U <= burst.size()) ? 7U : (burst.size() - off);
+        TEST_ASSERT_TRUE(parser.feed(burst.data() + off, n, &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    }
+
+    TEST_ASSERT_TRUE(parser.connAckReceived);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, parser.lastConnAckRc);
+    TEST_ASSERT_EQUAL_UINT16(4U, parser.subAckCount);
+    TEST_ASSERT_EQUAL_UINT32(4U, bridge.publishCalls);
+    TEST_ASSERT_EQUAL_UINT32(0U, bridge.truncatedCalls);
+
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+    TEST_ASSERT_EQUAL_UINT16(8U, session.view().seconds);
+    TEST_ASSERT_TRUE(session.snapshot(1));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Table), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(2));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Graph), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(3));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Weather), static_cast<int>(session.view().kind));
+
+    // 2. Exact boundary 4096-byte JSON payload must NOT truncate (`payloadCap = 4097` reserves 1 byte for NUL)
+    std::string exactJson = "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"4096W\",\"pad\":\"";
+    exactJson.append(4096U - exactJson.size() - 2U, 'A');
+    exactJson += "\"}";
+    TEST_ASSERT_EQUAL_UINT32(4096U, static_cast<uint32_t>(exactJson.size()));
+
+    std::vector<uint8_t> exactPkt;
+    appendPublish(exactPkt, "arcadematrix/value/solar", exactJson, false);
+    TEST_ASSERT_TRUE(parser.feed(exactPkt.data(), exactPkt.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_EQUAL_UINT32(0U, bridge.truncatedCalls);
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+
+    // 3. Oversized 5000-byte payload (> 4096 B) coalesced with a valid QoS 1 PUBLISH + PINGRESP:
+    //    must mark topic 0 as Unsupported WITHOUT disconnecting or corrupting framing for subsequent packets!
+    std::string hugeJson = "{\"type\":\"value\",\"title\":\"TOO BIG\",\"value\":\"9999W\",\"pad\":\"";
+    hugeJson.append(5000U - hugeJson.size() - 2U, 'Z');
+    hugeJson += "\"}";
+    TEST_ASSERT_EQUAL_UINT32(5000U, static_cast<uint32_t>(hugeJson.size()));
+
+    std::vector<uint8_t> mixedStream;
+    appendPublish(mixedStream, "arcadematrix/value/solar", hugeJson, false);
+    appendPublish(
+        mixedStream,
+        "arcadematrix/table/energy",
+        "{\"type\":\"table\",\"title\":\"ENERGY\",\"tiles\":[{\"label\":\"GRID\",\"value\":\"510W\"}]}",
+        false,
+        0x4242U
+    );
+    mixedStream.push_back(0xD0U); // PINGRESP
+    mixedStream.push_back(0x00U);
+
+    for (size_t off = 0U; off < mixedStream.size(); off += 13U) {
+        const size_t n = (off + 13U <= mixedStream.size()) ? 13U : (mixedStream.size() - off);
+        TEST_ASSERT_TRUE(parser.feed(mixedStream.data() + off, n, &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.truncatedCalls);
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.pubAckCalls);
+    TEST_ASSERT_EQUAL_HEX16(0x4242U, bridge.lastAckId);
+    TEST_ASSERT_TRUE(parser.takePingResp());
+    TEST_ASSERT_FALSE(parser.takePingResp());
+
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Unsupported), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(1));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Table), static_cast<int>(session.view().kind));
+
+    // 4. Empty retained PUBLISH (0-byte payload = retained clear) immediately after a truncated/non-empty message:
+    //    must reset topic 0 cleanly to Kind::None (NO DATA) and recover back to Kind::Value on next valid payload!
+    std::vector<uint8_t> clearAndRecover;
+    appendPublish(clearAndRecover, "arcadematrix/value/solar", "", true);
+    TEST_ASSERT_TRUE(parser.feed(clearAndRecover.data(), clearAndRecover.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.truncatedCalls); // Must NOT increment truncatedCalls!
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::None), static_cast<int>(session.view().kind));
+
+    clearAndRecover.clear();
+    appendPublish(clearAndRecover, "arcadematrix/value/solar", "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"2.4 kW\"}", true);
+    TEST_ASSERT_TRUE(parser.feed(clearAndRecover.data(), clearAndRecover.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+
+    session.destroy();
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6860,6 +7030,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_mqttdata_session_pages_types_and_handoff);
     RUN_TEST(test_mqttdata_page_cycle);
     RUN_TEST(test_mqttdata_blueprint_payloads);
+    RUN_TEST(test_mqttdata_raw_mqtt_stream_parser_retained_truncated_and_keepalive);
 
     // CompatibilityEvaluator Tests
     RUN_TEST(test_compatibility_evaluator_hardware_gating);
