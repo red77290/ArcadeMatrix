@@ -133,7 +133,6 @@ Un immense merci à la communauté open source et aux créateurs des formidables
 - **[AnimatedGIF](https://github.com/bitbank2/AnimatedGIF)** & **[PNGdec](https://github.com/bitbank2/PNGdec)** par bitbank2
 - **[ESPAsyncWebServer](https://github.com/mathieucarbou/ESPAsyncWebServer)** par mathieucarbou
 - **[ArduinoJson](https://github.com/bblanchon/ArduinoJson)** par bblanchon
-- **[PubSubClient](https://github.com/knolleary/pubsubclient)** par knolleary
 - **[PicoMQTT](https://github.com/mlesniew/PicoMQTT)** par mlesniew
 - **[Adafruit GFX](https://github.com/adafruit/Adafruit-GFX-Library)** par Adafruit
 - **[SdFat](https://github.com/greiman/SdFat)** par greiman

@@ -196,6 +196,20 @@ bool Session::handle(const char* topic, char* payload, size_t length, JsonDocume
     return ok;
 }
 
+bool Session::handleStreamPublish(
+    const char* topic,
+    char* mutablePayloadBuf,
+    size_t payloadLen,
+    bool truncated,
+    JsonDocument& doc
+) {
+    char empty = '\0';
+    if (truncated) {
+        return handle(topic, mutablePayloadBuf ? mutablePayloadBuf : &empty, m_limits.payloadBytes + 1U, doc);
+    }
+    return handle(topic, (payloadLen > 0U && mutablePayloadBuf) ? mutablePayloadBuf : &empty, payloadLen, doc);
+}
+
 uint32_t Session::cycleMs() const {
     uint32_t total = 0;
     for (uint8_t i = 0; m_pages && i < m_count; i++) total += m_pages[i].cycleMs.load(std::memory_order_acquire);
