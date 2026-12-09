@@ -586,7 +586,7 @@ Para plataformas con limitaciones severas de memoria (como el ESP32 clásico con
 8. **Consolidación de la Disposición del Heap en el Arranque:** Empaquetar las clausuras de rutas bajo `0x3ffee000` deja libre y continuo el heap superior para los búferes de pantalla y red.
 9. **Ciclo de Vida en Dos Etapas (Invariantes 15 y 16):** `deactivate()` no bloqueante en Core 1 para quiescencia lógica frente a `shutdownForDestruction()` en Core 0 para finalización de tareas y liberación de pila.
 10. **Consolidación de Transacciones de Red:** Consultas agrupadas y sesiones persistentes HTTP/1.1 keep-alive (`net::SecureHttpSession`), reduciendo N handshakes aislados a un solo handshake TLS por lote.
-11. **Jerarquía de Caché de Iconos en 3 Niveles:** Mapas de bits RGB565 en RAM (L1), almacenamiento persistente en SD (L2) y proxy HTTP ligero `images.weserv.nl` + `JPEGDEC` (L3) consumiendo únicamente ~2,5 KB de RAM (ahorro de más del 92% respecto al decodificador PNG).
+11. **Jerarquía de Caché de Iconos en 3 Niveles:** Mapas de bits RGB565 en RAM (L1), almacenamiento persistente en SD (L2) y proxy HTTP plano `images.weserv.nl` (L3, decodificado mediante `LitePngDecoder` paginado con `&output=png` en `esp32dev` con `AM_CAP_JPEGDEC=0`, o `JPEGDEC` + `PNGdec` en destinos ESP32-S3 con PSRAM, eliminando las asignaciones `PNGdec` de ~34 KB en SRAM interna).
 
 El análisis arquitectónico detallado, las pruebas de rendimiento y las comparaciones cuantitativas se documentan en [MEMORY_OPTIMIZATIONS_ES.md](MEMORY_OPTIMIZATIONS_ES.md).
 

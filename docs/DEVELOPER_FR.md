@@ -212,7 +212,7 @@ Le `DisplayArbiter` résout les sources d'affichage de manière déterministe vi
     - Toutes les icônes de marché et d'interface DOIVENT utiliser `IconService` :
       * **L1 (Cache RAM) :** Bitmaps RGB565 en mémoire pour rendu instantané.
       * **L2 (Cache SD) :** Cache local persistant (`/crypto_icons/`, `/stock_icons/`).
-      * **L3 (Proxy Réseau) :** Téléchargement HTTP simple via `images.weserv.nl` transcodé en JPEG, décodé via `JPEGDEC` en ~2,5 Ko de RAM.
+      * **L3 (Proxy Réseau) :** Téléchargement HTTP simple via `images.weserv.nl` (`&output=png` décodé par `LitePngDecoder` paginé sur `esp32dev` avec `AM_CAP_JPEGDEC=0`, ou `JPEGDEC`/`PNGdec` sur cibles S3 PSRAM).
       * Si le proxy ou le réseau est indisponible, se replier sur le cache SD ou afficher du texte élégamment sans icône.
 21. **Règle d'Or #21 — Sondage Réseau Différé Sensible à la Présentation :**
     - Sur le matériel sans PSRAM (`!psramFound()`), le sondage réseau d'arrière-plan DOIT être différé pendant qu'un panneau 4 bits présente activement si des données initiales sont déjà en cache. Cela élimine les contentions transitoires du tas et prévient les micro-saccades visuelles.
@@ -783,7 +783,7 @@ void MyNetworkEngine::workerTaskEntry(void* arg) {
 #### Règles de Conception pour Moteurs Réseau :
 1. **Déclarer `needsTls = true` :** Déclenche automatiquement l'adaptation à 4 bits de profondeur sur ESP32 standard, récupérant 18 Ko de RAM DMA.
 2. **Réutiliser les Sessions Keep-Alive (Règle d'Or #19) :** Utiliser `net::SecureHttpSession` pour regrouper plusieurs requêtes avec **une seule poignée de main TLS**.
-3. **Utiliser `IconService` + `JPEGDEC` (Règle d'Or #20) :** Ne JAMAIS instancier dynamiquement `new PNG()` sur ESP32 standard (l'empreinte de 34 Ko provoque un crash). Passer par `IconService` et le transcodage proxy JPEG décodé en ~2,5 Ko de RAM.
+3. **Utiliser `IconService` + `LitePngDecoder` (Règle d'Or #20) :** Ne JAMAIS instancier dynamiquement `new PNG()` (`PNGdec`) sur ESP32 standard (l'empreinte de 34 Ko provoque un crash). Passer par `IconService` et le proxy HTTP clair PNG décodé via `LitePngDecoder` paginé (`AM_CAP_JPEGDEC=0` sur `esp32dev`).
 4. **Différer le Sondage pendant la Présentation Active (Règle d'Or #21) :** Sur matériel sans PSRAM, différer les requêtes réseau pendant la présentation active d'un panneau 4 bits si des données initiales sont présentes en cache.
 
 ---
@@ -1069,7 +1069,7 @@ rtk pio run -e esp32s3_waveshare
 ### Optimisations Réseau & Médias
 - [ ] Les moteurs de données distantes et de graphiques implémentent `prefetchData()` via `fetchCombined()` en keep-alive pendant la fenêtre de transition avant l'allocation du panneau.
 - [ ] Les moteurs réseau utilisent le regroupement keep-alive `net::SecureHttpSession` pour les requêtes multiples (une seule poignée de main TLS par lot).
-- [ ] Toutes les icônes utilisent `IconService` + `JPEGDEC` en ~2,5 Ko de RAM ; l'instanciation dynamique de `new PNG()` / `PNGdec` est **strictement proscrite** sur ESP32 standard.
+- [ ] Toutes les icônes utilisent `IconService` (`LitePngDecoder` paginé sur `esp32dev` avec `AM_CAP_JPEGDEC=0`) ; l'instanciation dynamique de `new PNG()` / `PNGdec` est **strictement proscrite** sur ESP32 standard.
 - [ ] Le sondage réseau d'arrière-plan est différé pendant la présentation active 4 bits sur matériel sans PSRAM.
 
 ### Internationalisation & Validation

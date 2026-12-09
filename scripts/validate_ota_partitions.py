@@ -54,7 +54,7 @@ REQUIRED_PROD_ENVS = ("esp32dev", "esp32s3_waveshare", "esp32s3_n16r8")
 
 BT_AND_PNGDEC_BANNED_RE = re.compile(
     r"""
-    \#\s*include\s*[<"](?:esp_bt\.h|esp_bt_main\.h|esp_bt_device\.h|esp_gap_bt_api\.h|esp_a2dp_api\.h|esp_avrc_api\.h|PNGdec\.h)[>"]
+    \#\s*include\s*[<"](?:esp_bt\.h|esp_bt_main\.h|esp_bt_device\.h|esp_gap_bt_api\.h|esp_a2dp_api\.h|esp_avrc_api\.h|PNGdec\.h|JPEGDEC\.h)[>"]
     | \besp_bt_controller_(?:init|enable|get_status)\b
     | \besp_bluedroid_(?:init|enable|get_status)\b
     | \besp_a2d_sink_(?:init|deinit|register_data_callback)\b
@@ -266,6 +266,8 @@ def validate_platformio_ini(ini_path: Path, errors: List[str]) -> Dict[str, int]
             lib_ignore = [t.strip() for t in cfg.get("lib_ignore", "").replace("\n", ",").split(",") if t.strip()]
             if "PNGdec" not in lib_ignore:
                 errors.append("platformio.ini [env:esp32dev]: 'PNGdec' must be listed in 'lib_ignore'")
+            if "JPEGDEC" not in lib_ignore:
+                errors.append("platformio.ini [env:esp32dev]: 'JPEGDEC' must be listed in 'lib_ignore'")
             build_flags = cfg.get("build_flags", "")
             if "-Os" not in build_flags:
                 errors.append("platformio.ini [env:esp32dev]: '-Os' size optimization flag is required")
@@ -302,7 +304,7 @@ def _eval_cpp_cond(expr: str, symbols: Dict[str, int]) -> bool:
 
 
 def scan_esp32dev_source_guards(errors: List[str]) -> int:
-    """Verify zero Classic Bluetooth or PNGdec lines are active under HARDWARE_PROFILE_ESP32_DEV."""
+    """Verify zero Classic Bluetooth, PNGdec, or JPEGDEC lines are active under HARDWARE_PROFILE_ESP32_DEV."""
     esp32dev_LocationSymbols = {
         "ARDUINO": 1,
         "ESP32": 1,
@@ -318,6 +320,7 @@ def scan_esp32dev_source_guards(errors: List[str]) -> int:
         "AM_CAP_ENV_SENSORS": 0,
         "AM_CAP_PSRAM_FEATURES": 0,
         "AM_CAP_PNGDEC": 0,
+        "AM_CAP_JPEGDEC": 0,
         "AM_CAP_COMPACT_LOGGING": 1,
     }
 
@@ -475,6 +478,7 @@ def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> 
             ("btc_init", "Bluedroid BTC stack"),
             ("esp_a2d_sink_init", "A2DP Sink stack"),
             ("_ZN3PNG4open", "PNGdec 34 KB decoder"),
+            ("_ZN7JPEGDEC7openRAM", "JPEGDEC decoder"),
             ("_ZN11MusicEngine6render", "MusicEngine audio UI"),
             ("_ZN16VisualizerEngine6render", "VisualizerEngine I2S FFT"),
             ("_ZN13DecibelEngine6render", "DecibelEngine I2S mic"),
@@ -502,12 +506,13 @@ def audit_elf_capabilities(env_name: str, elf_path: Path, errors: List[str]) -> 
                 errors.append(
                     f"{env_name}: required capability symbol '{label}' ('{needle}') missing or stubbed in firmware.elf (size={sz})"
                 )
-        return f"ELF .symtab verified ({len(symbols):,} symbols: 0 forbidden BT/PNGdec/audio/sensor symbols, LitePng+Sync+Fighter32+Logger active)"
+        return f"ELF .symtab verified ({len(symbols):,} symbols: 0 forbidden BT/PNGdec/JPEGDEC/audio/sensor symbols, LitePng+Sync+Fighter32+Logger active)"
 
     if env_name in ("esp32s3_waveshare", "esp32s3_n16r8"):
         required_s3_full = (
             ("_ZN13FighterEngine6render", 32, "FighterEngine::render"),
             ("_ZN3PNG4open", 16, "PNGdec PNG::open"),
+            ("_ZN7JPEGDEC7openRAM", 16, "JPEGDEC::openRAM"),
             ("_ZN11MusicEngine6render", 32, "MusicEngine::render"),
             ("_ZN16VisualizerEngine6render", 32, "VisualizerEngine::render"),
             ("_ZN13DecibelEngine6render", 32, "DecibelEngine::render"),
@@ -636,7 +641,7 @@ def main() -> int:
         f"binary ceiling <= {esp_slot - SAFETY_MARGIN_BYTES:,} B)."
     )
     print(
-        f"  ✓ Preprocessor source scan clean ({scanned_files} C/C++ files: 0 Classic Bluetooth / PNGdec "
+        f"  ✓ Preprocessor source scan clean ({scanned_files} C/C++ files: 0 Classic Bluetooth / PNGdec / JPEGDEC "
         "symbols active on HARDWARE_PROFILE_ESP32_DEV)."
     )
     for binfo in checked_bins:

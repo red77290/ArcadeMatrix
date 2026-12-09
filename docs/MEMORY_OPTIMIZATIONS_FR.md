@@ -224,19 +224,18 @@ Interroger les cotations de 4 cryptos et 4 actions individuellement déclenchait
 
 ---
 
-### 2.14 Hiérarchie de Cache d'Icônes à 3 Niveaux & JPEGDEC Léger (S16)
+### 2.14 Hiérarchie de Cache d'Icônes à 3 Niveaux & Unification `LitePngDecoder` (`AM_CAP_JPEGDEC=0` sur `esp32dev`) (S16)
 
-#### Le Problème : Empreinte Incurable du Décodeur PNG
-`DashboardDataProvider` tentait historiquement de décoder les icônes de marché 8×8 via `PNGdec`. L'objet `PNG` embarque une fenêtre glissante zlib interne de 32 Ko (`sizeof(PNG) = 34 288 octets`). L'appel à `new PNG()` sur un ESP32 classique avec panneau 4 bits actif provoquait systématiquement un crash par `std::bad_alloc`.
+#### Le Problème : Empreinte Incurable de `PNGdec` & Duplication Flash de Deux Décodeurs
+`DashboardDataProvider` tentait historiquement de décoder les icônes de marché 8×8 via `PNGdec`. L'objet `PNG` embarque une fenêtre glissante zlib interne de 32 Ko (`sizeof(PNG) = 34 288 octets`). L'appel à `new PNG()` sur un ESP32 classique avec panneau 4 bits actif provoquait systématiquement un crash par `std::bad_alloc`, tandis que l'embarquement simultané de `LitePngDecoder` et `JPEGDEC` sur `esp32dev` Dual-OTA 4 Mo coûtait ~28 Ko de Flash redondante.
 
 #### La Solution Architecturale
-ArcadeMatrix a remplacé `PNGdec` par une **Architecture de Cache d'Icônes à 3 Niveaux** coordonnée par `IconService` :
+ArcadeMatrix a remplacé `PNGdec` sur les cartes sans PSRAM par une **Architecture de Cache d'Icônes à 3 Niveaux** coordonnée par `IconService` (et le proxy unifié de pochettes dans `ArtworkService`) :
 1. **L1 (Cache RAM) :** Bitmaps RGB565 décodées en mémoire (`CachedIcon`), accès instantané sans I/O.
-2. **L2 (Cache Carte SD) :** Fichiers locaux persistants sous `/crypto_icons/<sym>.jpg` et `/stock_icons/<sym>.jpg`.
+2. **L2 (Cache Carte SD) :** Fichiers locaux persistants sous `/crypto_icons/<sym>.png` et `/stock_icons/<sym>.png` (auto-migration transparente depuis d'anciens fichiers `.jpg` sur `esp32dev`).
 3. **L3 (Proxy Réseau via `images.weserv.nl`) :**
-   - Le téléchargement transite par `images.weserv.nl` en **HTTP clair** (zéro empreinte TLS sur l'ESP32).
-   - Le proxy transcode les icônes web en JPEG et les redimensionne.
-   - Les images sont décodées via `JPEGDEC`, qui ne requiert que **~2 500 octets de heap** (soit une réduction de plus de 92 % par rapport à `PNGdec`).
+   - Le téléchargement d'icônes et de pochettes publiques transite par `images.weserv.nl` en **HTTP clair** (`&output=png`, zéro empreinte TLS sur `esp32dev`, évitant un second contexte `mbedTLS` sur les pochettes HTTPS Spotify/Cast).
+   - Sur `esp32dev` (`AM_CAP_JPEGDEC=0`), `LitePngDecoder` décode les PNG pré-redimensionnés (`8×8` à `64×64`) en `< 20 Ko` de RAM temporaire paginée tout en économisant ~28 Ko de Flash `JPEGDEC` ; les cibles `ESP32-S3` PSRAM (`AM_CAP_JPEGDEC=1`) conservent le décodage direct `JPEGDEC` + `PNGdec`.
 * **Résilience :** Si le réseau ou le proxy est indisponible, le cache SD (L2) prend le relais ; si l'icône est absente de la SD, le moteur se replie proprement sur un affichage textuel sans icône (zéro crash).
 
 ---
@@ -295,7 +294,7 @@ Mesures relevées sur **ESP32dev (Xtensa Dual-Core 240 MHz, Sans PSRAM)** pilota
 | **Plus Grand Bloc après Démontage** | 18 420 o – 27 636 o (fragmenté) | **50 000 o – 64 000 o** | **Tas unifié et coalescé** |
 | **Allocation DMA (8 bits vs 4 bits dynamique)** | 36 480 octets (fixe) | **18 240 octets (dynamique)** | **+18 240 octets en phase TLS** |
 | **Handshakes TLS par Cycle Dashboard** | 8 à 16 handshakes isolés | **1 GET CoinGecko + 1 session Yahoo** | **Sessions consolidées** |
-| **Mémoire de Décodage d'Icône** | 34 288 octets (`PNGdec`) | **~2 500 octets (`JPEGDEC`)** | **-92.7 % de RAM consommée** |
+| **Décodage Icônes & Pochettes (`esp32dev`)** | 34 288 o (`PNGdec`) + ~28 Ko Flash `JPEGDEC` | **`LitePngDecoder` paginé (`< 20 Ko` RAM, `AM_CAP_JPEGDEC=0`)** | **Zéro OOM `PNGdec` & ~28 Ko Flash gagnés** |
 | **Aborts OOM / Paniques Système** | 5 vecteurs de crash identifiés | **0 abort sur soak validé** | **Stabilité déterministe** |
 
 ---

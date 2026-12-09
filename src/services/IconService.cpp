@@ -4,6 +4,7 @@
  */
 #include "IconService.h"
 #include "../core/Logger.h"
+#include "../hal/BuildCapabilities.h"
 
 #if defined(ARDUINO)
 #include "../core/SDUtils.h"
@@ -12,7 +13,7 @@
 #include <WiFiClient.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PNGDEC
 #include "../core/drawing/LitePngDecoder.h"
 #else
 #include <PNGdec.h>
@@ -29,6 +30,7 @@
 #undef MOTOLONG
 #endif
 #endif
+#if AM_CAP_JPEGDEC
 #include <JPEGDEC.h>
 #ifdef INTELSHORT
 #undef INTELSHORT
@@ -43,6 +45,7 @@
 #undef MOTOLONG
 #endif
 #endif
+#endif
 
 IconService iconService;
 
@@ -53,7 +56,7 @@ static int s_targetH = 16;
 static int s_srcW = 16;
 static int s_srcH = 16;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PNGDEC
 static bool iconLitePngRowCallback(int y, int width, const uint16_t* rgb565Row, void* /*userCtx*/) {
     if (!s_targetBuf || !rgb565Row || width <= 0 || s_targetW <= 0 || s_targetH <= 0) return false;
     const int srcH = (s_srcH > 0) ? s_srcH : s_targetH;
@@ -98,6 +101,7 @@ static int iconPngDrawCallback(PNGDRAW* pDraw) {
 }
 #endif
 
+#if AM_CAP_JPEGDEC
 static int iconJpegDrawCallback(JPEGDRAW* pDraw) {
     if (!s_targetBuf || s_targetW <= 0 || s_targetH <= 0) return 0;
     int srcW = pDraw->iWidth;
@@ -116,6 +120,7 @@ static int iconJpegDrawCallback(JPEGDRAW* pDraw) {
     return 1;
 }
 #endif
+#endif
 
 String IconService::sanitizeSymbol(const String& symbol) {
     String clean = symbol;
@@ -133,7 +138,7 @@ String IconService::sanitizeSymbol(const String& symbol) {
 String IconService::getSdPath(const char* category, const String& symbol) {
     String safe = sanitizeSymbol(symbol);
     String basePath = "/" + String(category) + "_icons/" + safe;
-#if defined(ARDUINO)
+#if defined(ARDUINO) && AM_CAP_JPEGDEC
     SdLockGuard guard(pdMS_TO_TICKS(500));
     if (guard) {
         if (sd.exists((basePath + ".png").c_str())) return basePath + ".png";
@@ -205,7 +210,11 @@ bool IconService::downloadIconToSd(const char* category, const String& symbol, c
     for (const auto& candUrl : candidates) {
         esp_task_wdt_reset();
 
+#if AM_CAP_JPEGDEC
         const char* outFormat = psramFound() ? "png" : "jpg";
+#else
+        const char* outFormat = "png";
+#endif
         String proxyUrl = "http://images.weserv.nl/?url=" + candUrl + "&w=" + String(width) + "&h=" + String(height) + "&output=" + outFormat;
         LOGI("IconService", "Downloading %s icon for %s via proxy: %s", category, symbol.c_str(), proxyUrl.c_str());
 
@@ -285,6 +294,7 @@ bool IconService::decodeIconFromSd(const char* category, const String& symbol, u
 
     // 1. Check if file is JPEG (header 0xFF 0xD8)
     if (size >= 2 && buf[0] == 0xFF && buf[1] == 0xD8) {
+#if AM_CAP_JPEGDEC
         std::lock_guard<std::mutex> decodeLock(m_mutex);
         auto* jpg = new (std::nothrow) JPEGDEC();
         if (jpg) {
@@ -305,13 +315,14 @@ bool IconService::decodeIconFromSd(const char* category, const String& symbol, u
             delete jpg;
             s_targetBuf = nullptr;
         }
+#endif
         free(buf);
         return success;
     }
 
     // 2. Decode as PNG
     std::lock_guard<std::mutex> decodeLock(m_mutex);
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PNGDEC
     memset(outPixels, 0, width * height * sizeof(uint16_t));
     s_targetBuf = outPixels;
     s_targetW = width;

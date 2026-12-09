@@ -232,7 +232,7 @@ The `DisplayArbiter` resolves display sources deterministically via a static pri
     - All market and UI icons MUST use `IconService`:
       * **L1 (RAM Cache):** In-memory RGB565 bitmaps for instant rendering.
       * **L2 (SD Cache):** Persistent local cache (`/crypto_icons/`, `/stock_icons/`).
-      * **L3 (Network Proxy):** Plain HTTP fetch via `images.weserv.nl` transcoded to JPEG, decoded via `JPEGDEC` in ~2.5 KB RAM.
+      * **L3 (Network Proxy):** Plain HTTP fetch via `images.weserv.nl` (`&output=png` decoded by paged `LitePngDecoder` on `esp32dev` with `AM_CAP_JPEGDEC=0`, or `JPEGDEC`/`PNGdec` on PSRAM S3 targets).
       * If proxy or network is unavailable, fall back to SD cache or render text gracefully without an icon.
 21. **Golden Rule #21 — Presentation-Aware Deferred Network Polling:**
     - On non-PSRAM hardware (`!psramFound()`), background network polling MUST be deferred while a 4-bit panel is actively presenting if initial data is already cached. This eliminates transient heap contention and prevents visual micro-stuttering.
@@ -816,7 +816,7 @@ void MyNetworkEngine::workerTaskEntry(void* arg) {
 #### Network Engine Design Rules:
 1. **Declare `needsTls = true`:** Automatically enables 4-bit presentation depth on classic ESP32, reclaiming 18 KB of DMA RAM.
 2. **Reuse Keep-Alive Sessions (Golden Rule #19):** Use `net::SecureHttpSession` to execute multi-request batches with **one TLS handshake**.
-3. **Use `IconService` + `JPEGDEC` (Golden Rule #20):** NEVER instantiate `new PNG()` on classic ESP32 (34 KB memory footprint triggers crash). Use `IconService` with proxy transcoding to JPEG decoded in ~2.5 KB RAM.
+3. **Use `IconService` + `LitePngDecoder` (Golden Rule #20):** NEVER instantiate `new PNG()` (`PNGdec`) on classic ESP32 (34 KB memory footprint triggers crash). Use `IconService` with plain-HTTP PNG proxy transcoding decoded via paged `LitePngDecoder` (`AM_CAP_JPEGDEC=0` on `esp32dev`).
 4. **Defer Polling During Active Presentation (Golden Rule #21):** On non-PSRAM devices, avoid network polling during active 4-bit presentation if cached data is present.
 
 ---
@@ -1215,7 +1215,7 @@ rtk python3 scripts/validate_webinstaller.py
 ### Network & Asset Optimization
 - [ ] Remote data and chart engines implement `prefetchData()` using `fetchCombined()` keep-alive batching during the transition window before panel allocation.
 - [ ] Network engines use `net::SecureHttpSession` keep-alive batching for multi-item requests (one TLS handshake per batch).
-- [ ] All icons use `IconService` + `JPEGDEC` in ~2.5 KB RAM; dynamic `new PNG()` / `PNGdec` is **strictly avoided** on classic ESP32.
+- [ ] All icons use `IconService` (paged `LitePngDecoder` on `esp32dev` with `AM_CAP_JPEGDEC=0`); dynamic `new PNG()` / `PNGdec` is **strictly avoided** on classic ESP32.
 - [ ] Background network polling is deferred during active 4-bit presentation on non-PSRAM hardware.
 
 ### Localization & Validation
