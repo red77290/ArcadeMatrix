@@ -22,6 +22,7 @@
 #include "engines/PixelcadeArtResolver.h"
 #include "engines/WebUiSyncEngine.h"
 #include "services/IconService.h"
+#include "services/ArtworkService.h"
 #include "../../include/core/EngineContract.h"
 #include "engines/mqttdata/GraphPayload.h"
 #include "engines/mqttdata/FeedPayloads.h"
@@ -1297,6 +1298,73 @@ void test_icon_service_sanitization_and_paths() {
     TEST_ASSERT_EQUAL_STRING("/stock_icons/aapl.png", IconService::getSdPath("stock", "AAPL").c_str());
     TEST_ASSERT_EQUAL_STRING("/stock_icons/_gspc.png", IconService::getSdPath("stock", "^GSPC").c_str());
     TEST_ASSERT_EQUAL_STRING("/media_icons/spotify.png", IconService::getSdPath("media", "Spotify").c_str());
+}
+
+void test_artwork_service_png_proxy_and_lan_bypass_contract() {
+    // 1. Spotify HTTPS cover -> plain HTTP weserv PNG proxy on esp32dev (usePngProxy = true), direct HTTP on PSRAM S3
+    const String spotifyUrl = "https://i.scdn.co/image/ab67616d0000b2731234567890abcdef";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2731234567890abcdef&w=32&h=32&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(spotifyUrl, 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://i.scdn.co/image/ab67616d0000b2731234567890abcdef",
+        ArtworkService::resolveArtworkDownloadUrl(spotifyUrl, 64, 64, false).c_str()
+    );
+
+    // 2. Google Cast / YouTube Music CDN -> upstream thumbnail size normalized to =w64-h64-c before weserv PNG proxy
+    const String castUrl = "https://lh3.googleusercontent.com/xyz987=w544-h544-l90-rj";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Flh3.googleusercontent.com%2Fxyz987%3Dw64-h64-c&w=32&h=32&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(castUrl, 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://lh3.googleusercontent.com/xyz987=w64-h64-c",
+        ArtworkService::resolveArtworkDownloadUrl(castUrl, 64, 64, false).c_str()
+    );
+
+    // 3. Signed CDN URLs preserve query parameters via percent-encoding
+    const String signedUrl = "https://cdn.example.com/cover.jpg?token=a+b&exp=123";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Fcdn.example.com%2Fcover.jpg%3Ftoken%3Da%2Bb%26exp%3D123&w=52&h=52&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(signedUrl, 52, 52, true).c_str()
+    );
+
+    // 4. Private RFC1918, loopback, link-local, .local mDNS, and single-label LAN hosts bypass public proxy
+    TEST_ASSERT_EQUAL_STRING(
+        "http://192.168.1.50:8008/cover.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://192.168.1.50:8008/cover.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://10.0.0.12:8443/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("https://10.0.0.12:8443/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://172.20.4.5/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://172.20.4.5/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://127.0.0.1:9000/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://127.0.0.1:9000/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://cast-livingroom.local:8008/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://cast-livingroom.local:8008/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://jellyfin:8096/Items/1/Images/Primary",
+        ArtworkService::resolveArtworkDownloadUrl("http://jellyfin:8096/Items/1/Images/Primary", 32, 32, true).c_str()
+    );
+
+    // 5. Public 172.32.x.x (outside 172.16.0.0/12) IS proxied; already-proxied weserv URL is idempotent
+    TEST_ASSERT_TRUE(
+        ArtworkService::resolveArtworkDownloadUrl("http://172.32.0.10/cover.jpg", 32, 32, true)
+            .startsWith("http://images.weserv.nl/?url=")
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=foo.bar/a.jpg&w=32&h=32&output=png",
+        ArtworkService::resolveArtworkDownloadUrl("https://images.weserv.nl/?url=foo.bar/a.jpg&w=32&h=32", 32, 32, true).c_str()
+    );
 }
 
 void test_pipeline_selection_effective_color_depth(void) {
@@ -5256,7 +5324,8 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(pioIni.find("huge_app.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("no_ota.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("board_build.partitions = partitions/esp32dev_ota_4MB.csv") != std::string::npos);
-    TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec, JPEGDEC") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("-D AM_CAP_JPEGDEC=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-Os") != std::string::npos);
 
@@ -5279,11 +5348,13 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     );
     TEST_ASSERT_TRUE(halCpp.find("_capabilities.audio.bluetoothClassic = false;") != std::string::npos);
 
-    // 4. IconService & ArtworkService use LitePngDecoder (zero <PNGdec.h>) on HARDWARE_PROFILE_ESP32_DEV
+    // 4. IconService & ArtworkService use LitePngDecoder (zero <PNGdec.h> and zero <JPEGDEC.h>) on esp32dev
     const std::string iconCpp = readRepoFileForNativeTest("src/services/IconService.cpp");
     const std::string artCpp = readRepoFileForNativeTest("src/services/ArtworkService.cpp");
-    TEST_ASSERT_TRUE(iconCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
-    TEST_ASSERT_TRUE(artCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(iconCpp.find("#if !AM_CAP_PNGDEC\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(artCpp.find("#if !AM_CAP_PNGDEC\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(iconCpp.find("#if AM_CAP_JPEGDEC\n#include <JPEGDEC.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(artCpp.find("#if AM_CAP_JPEGDEC\n#include <JPEGDEC.h>\n#endif") != std::string::npos);
 
     // 5. Critical 60 FPS HUB75 & streaming loops preserve explicit O2 optimization under global -Os
     const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
@@ -6660,8 +6731,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_compatibility_evaluator_multi_issue_bitmask);
     RUN_TEST(test_e2e_gif_to_clock_transition_and_catalog_invariance);
 
-    // IconService Tests
+    // IconService & ArtworkService Tests
     RUN_TEST(test_icon_service_sanitization_and_paths);
+    RUN_TEST(test_artwork_service_png_proxy_and_lan_bypass_contract);
 
     // Color Depth & Pipeline Selection Tests
     RUN_TEST(test_pipeline_selection_effective_color_depth);

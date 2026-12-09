@@ -752,7 +752,7 @@ Pour les cibles matérielles contraintes (telles que l'ESP32 classique pilotant 
 6. **Consolidation de la Disposition du Tas au Démarrage :** Le pré-positionnement des closures de routes sous `0x3ffee000` préserve le haut de la DRAM pour les buffers d'affichage et réseau.
 7. **Cycle de Vie en Deux Étapes (Invariants 15 & 16) :** `deactivate()` non-bloquant sur Core 1 pour la quiescence logique et l'abort de sockets vs `shutdownForDestruction()` sur Core 0 pour la terminaison des tâches et la libération de leur pile.
 8. **Consolidation des Transactions Réseau :** Regroupement des cotations en lot et sessions persistantes HTTP/1.1 keep-alive (`net::SecureHttpSession`), ramenant N handshakes isolés à un seul handshake TLS par session.
-9. **Architecture de Cache d'Icônes à 3 Niveaux :** Bitmaps RGB565 en RAM (L1), stockage persistant sur SD (L2) et proxy HTTP léger `images.weserv.nl` + `JPEGDEC` (L3) ne consommant que ~2,5 Ko de RAM (réduction de plus de 92 % par rapport à l'ancien décodeur PNG).
+9. **Architecture de Cache d'Icônes à 3 Niveaux :** Bitmaps RGB565 en RAM (L1), stockage persistant sur SD (L2) et proxy HTTP clair `images.weserv.nl` (L3, décodé via `LitePngDecoder` paginé avec `&output=png` sur `esp32dev` où `AM_CAP_JPEGDEC=0`, ou `JPEGDEC` + `PNGdec` sur cibles ESP32-S3 PSRAM, éliminant les allocations `PNGdec` de ~34 Ko en SRAM interne).
 
 L'analyse architecturale détaillée, les benchmarks et les comparaisons quantitatives de référence sont documentés dans [docs/MEMORY_OPTIMIZATIONS_FR.md](MEMORY_OPTIMIZATIONS_FR.md).
 

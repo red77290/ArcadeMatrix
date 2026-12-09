@@ -851,7 +851,7 @@ For constrained hardware (such as ESP32 classic driving 128×32 matrix geometrie
 6. **Boot Heap Layout Consolidation:** Pre-allocating route closures below `0x3ffee000` leaves upper DRAM unbroken for volatile display and network buffers.
 7. **Two-Stage Lifecycle Separation (Invariants 15 & 16):** Non-blocking `deactivate()` on Core 1 for immediate logical rendering quiescence and scoped socket abort vs Core 0 `shutdownForDestruction()` for physical task join and stack reclamation.
 8. **Network Transaction Consolidation:** Multi-symbol quote batching and HTTP/1.1 keep-alive sessions (`net::SecureHttpSession`) consolidating N separate handshakes into a single TLS handshake per batch.
-9. **3-Level Icon Cache Architecture:** In-memory RGB565 bitmaps (L1), persistent SD storage (L2), and lightweight HTTP proxying via `images.weserv.nl` + `JPEGDEC` (L3) consuming only ~2.5 KB RAM (a >92% reduction over legacy PNGdec).
+9. **3-Level Icon Cache Architecture:** In-memory RGB565 bitmaps (L1), persistent SD storage (L2), and plain-HTTP proxying via `images.weserv.nl` (L3, decoded via paged `LitePngDecoder` with `&output=png` on `esp32dev` where `AM_CAP_JPEGDEC=0`, or `JPEGDEC` + `PNGdec` on PSRAM ESP32-S3 targets, eliminating heavy `PNGdec` ~34 KB internal SRAM allocations).
 
 Detailed architectural analysis, benchmarks, and quantitative baseline comparisons are documented in [docs/MEMORY_OPTIMIZATIONS.md](MEMORY_OPTIMIZATIONS.md).
 

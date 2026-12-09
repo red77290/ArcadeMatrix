@@ -185,7 +185,7 @@ public:
     - Todos los iconos de mercado y de interfaz DEBEN usar `IconService`:
       * **L1 (Caché RAM):** Mapas de bits RGB565 en memoria para renderizado instantáneo.
       * **L2 (Caché SD):** Caché local persistente (`/crypto_icons/`, `/stock_icons/`).
-      * **L3 (Proxy de Red):** Descarga HTTP simple vía `images.weserv.nl` transcodificada a JPEG, decodificada mediante `JPEGDEC` en ~2,5 KB de RAM.
+      * **L3 (Proxy de Red):** Descarga HTTP simple vía `images.weserv.nl` (`&output=png` decodificada por `LitePngDecoder` paginado en `esp32dev` con `AM_CAP_JPEGDEC=0`, o `JPEGDEC`/`PNGdec` en destinos S3 con PSRAM).
       * Si el proxy o la red no están disponibles, recurrir a la caché SD o mostrar texto de forma elegante sin icono.
 21. **Regla de Oro #21 — Sondeo de Red Diferido Sensible a la Presentación:**
     - En hardware sin PSRAM (`!psramFound()`), el sondeo de red en segundo plano DEBE diferirse mientras un panel de 4 bits esté presentando activamente si ya existen datos iniciales en caché. Esto elimina la contención transitoria del heap y previene micro-tirones visuales.
@@ -756,7 +756,7 @@ void MyNetworkEngine::workerTaskEntry(void* arg) {
 #### Reglas de Diseño para Motores de Red:
 1. **Declarar `needsTls = true`:** Adapta automáticamente a 4 bits de profundidad en ESP32 clásico, recuperando 18 KB de RAM DMA.
 2. **Reutilizar Sesiones Keep-Alive (Regla de Oro #19):** Utilizar `net::SecureHttpSession` para agrupar peticiones con **un solo handshake TLS**.
-3. **Usar `IconService` + `JPEGDEC` (Regla de Oro #20):** NUNCA instanciar `new PNG()` en ESP32 clásico (su huella de 34 KB colapsa el sistema). Usar `IconService` con transcodificación a JPEG decodificado en ~2,5 KB de RAM.
+3. **Usar `IconService` + `LitePngDecoder` (Regla de Oro #20):** NUNCA instanciar `new PNG()` (`PNGdec`) en ESP32 clásico (su huella de 34 KB colapsa el sistema). Usar `IconService` con proxy HTTP plano a PNG decodificado mediante `LitePngDecoder` paginado (`AM_CAP_JPEGDEC=0` en `esp32dev`).
 4. **Diferir Sondeo durante Presentación Activa (Regla de Oro #21):** En hardware sin PSRAM, posponer peticiones de red mientras un panel de 4 bits presenta activamente si los datos iniciales están en caché.
 
 ---
@@ -1003,7 +1003,7 @@ rtk pio run -e esp32s3_waveshare
 ### Optimizaciones de Red y Multimedia
 - [ ] Los motores de datos remotos y gráficos implementan `prefetchData()` vía `fetchCombined()` en keep-alive durante la ventana de transición antes de asignar el panel.
 - [ ] Los motores de red utilizan agrupamiento keep-alive `net::SecureHttpSession` para peticiones múltiples (un solo handshake TLS por lote).
-- [ ] Todos los iconos usan `IconService` + `JPEGDEC` en ~2,5 KB de RAM; la instanciación dinámica de `new PNG()` / `PNGdec` está **estrictamente prohibida** en ESP32 clásico.
+- [ ] Todos los iconos usan `IconService` (`LitePngDecoder` paginado en `esp32dev` con `AM_CAP_JPEGDEC=0`); la instanciación dinámica de `new PNG()` / `PNGdec` está **estrictamente prohibida** en ESP32 clásico.
 - [ ] El sondeo de red en segundo plano se pospone durante la presentación activa a 4 bits en hardware sin PSRAM.
 
 ### Internacionalización y Validación

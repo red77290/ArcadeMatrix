@@ -107,6 +107,7 @@ def main():
         os.path.join(PROJECT_ROOT, "src", "engines", "PixelcadeArtResolver.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "WebUiSyncEngine.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "IconService.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "services", "ArtworkService.cpp"),
         os.path.join(PROJECT_ROOT, "test", "native", "test_native_core.cpp"),
     ]
 

@@ -262,19 +262,18 @@ Fetching market data for 4 cryptos and 4 stocks individually triggered up to 8 d
 
 ---
 
-### 2.14 3-Level Icon Cache Hierarchy & Lightweight JPEGDEC (S16)
+### 2.14 3-Level Icon Cache Hierarchy & Unified `LitePngDecoder` Proxy (`AM_CAP_JPEGDEC=0` on `esp32dev`) (S16)
 
-#### The Problem: Fatal PNG Decoder Footprint
-`DashboardDataProvider` historically attempted to decode 8×8 market icons using `PNGdec`. The `PNG` object embeds a 32 KB internal zlib sliding window (`sizeof(PNG) = 34,288 B`). Calling `new PNG()` on a classic ESP32 running a 4-bit panel (where the largest free block is ~18-25 KB) reliably caused `std::bad_alloc` aborts.
+#### The Problem: Fatal `PNGdec` Footprint & Dual-Decoder Flash Duplication
+`DashboardDataProvider` historically attempted to decode 8×8 market icons using `PNGdec`. The `PNG` object embeds a 32 KB internal zlib sliding window (`sizeof(PNG) = 34,288 B`). Calling `new PNG()` on a classic ESP32 running a 4-bit panel (where the largest free block is ~18-25 KB) reliably caused `std::bad_alloc` aborts, while linking both `LitePngDecoder` and `JPEGDEC` into 4 MB Dual-OTA `esp32dev` consumed ~28 KB of duplicate Flash.
 
 #### The Architectural Solution
-ArcadeMatrix completely replaced `PNGdec` with a **3-Level Icon Cache Architecture** coordinated by `IconService`:
+ArcadeMatrix replaced `PNGdec` on non-PSRAM boards with a **3-Level Icon Cache Architecture** coordinated by `IconService` (and unified album art proxying in `ArtworkService`):
 1. **L1 (RAM Cache):** In-memory decoded RGB565 bitmaps (`CachedIcon`), providing instant access without disk or network I/O.
-2. **L2 (SD Card Cache):** Persistent local files under `/crypto_icons/<sym>.jpg` and `/stock_icons/<sym>.jpg`.
+2. **L2 (SD Card Cache):** Persistent local files under `/crypto_icons/<sym>.png` and `/stock_icons/<sym>.png` (auto-migrated transparently from legacy `.jpg` cache entries on `esp32dev`).
 3. **L3 (Network Proxy via `images.weserv.nl`):**
-   - Icon downloads route through `images.weserv.nl` over **plain HTTP** (zero TLS RAM overhead on the ESP32).
-   - The proxy transcodes web icons to JPEG and resizes them.
-   - Images are decoded using `JPEGDEC`, which requires only **~2,500 bytes of heap** (a >92% reduction compared to `PNGdec`).
+   - Icon and public album-art downloads route through `images.weserv.nl` over **plain HTTP** (`&output=png`, zero TLS RAM overhead on `esp32dev`, avoiding second `mbedTLS` contexts on Spotify/Cast HTTPS covers).
+   - On `esp32dev` (`AM_CAP_JPEGDEC=0`), `LitePngDecoder` decodes pre-resized `8×8`–`64×64` PNGs in paged `< 20 KB` temporary RAM while freeing ~28 KB of `JPEGDEC` Flash; PSRAM `ESP32-S3` targets (`AM_CAP_JPEGDEC=1`) retain direct `JPEGDEC` + `PNGdec` decoding.
 * **Resilience:** If the network or proxy is unreachable, the engine serves icons from SD (L2); if absent from SD, it gracefully renders text without an icon, eliminating crashes.
 
 ---
@@ -333,7 +332,7 @@ Measurements taken on **ESP32dev (Xtensa Dual-Core 240 MHz, No PSRAM)** driving 
 | **Largest Contiguous Block Post-Teardown** | 18,420 B – 27,636 B (fragmented) | **50,000 B – 64,000 B** | **Unbroken coalesced heap** |
 | **DMA Allocation (8-bit vs 4-bit dynamic)** | 36,480 bytes (fixed) | **18,240 bytes (dynamic)** | **+18,240 bytes during TLS** |
 | **TLS Handshakes per Dashboard Cycle** | 8 to 16 individual handshakes | **1 CoinGecko GET + 1 Yahoo session** | **Consolidated sessions** |
-| **Icon Decoding Memory** | 34,288 bytes (`PNGdec`) | **~2,500 bytes (`JPEGDEC`)** | **-92.7% heap reduction** |
+| **Icon & Cover Art Decoding (`esp32dev`)** | 34,288 B (`PNGdec`) + ~28 KB `JPEGDEC` Flash | **Paged `LitePngDecoder` (`< 20 KB` RAM, `AM_CAP_JPEGDEC=0`)** | **Zero `PNGdec` OOM & ~28 KB Flash saved** |
 | **OOM Aborts / System Panics** | 5 distinct crash vectors | **0 aborts on validated soak** | **Deterministic stability** |
 
 ---
