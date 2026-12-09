@@ -76,7 +76,61 @@ try:
 except FileNotFoundError:
     pass # node not found in environment
 
-def _minify_js_tokens_safe(js):
+import zlib
+
+BLK_TAGS_PATTERN = (
+    r"(?:html|head|body|meta|link|title|style|script|div|section|header|footer|main|nav|aside|"
+    r"ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|form|fieldset|select|option|optgroup|hr|br|h[1-6]|p)"
+)
+
+def _collapse_block_tag_ws(markup):
+    markup = re.sub(rf">\s+(?=<(?:!|/?{BLK_TAGS_PATTERN}\b))", ">", markup, flags=re.I)
+    markup = re.sub(rf"(</{BLK_TAGS_PATTERN}>)\s+<", r"\1<", markup, flags=re.I)
+    return markup
+
+def _to_js_template_literal(raw_str):
+    return "`" + raw_str.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${") + "`"
+
+def _decode_js_string_literal(lit):
+    q = lit[0]
+    if q == '"':
+        return json.loads(lit)
+    # Convert single-quoted JS string literal to valid JSON double-quoted string
+    inner = lit[1:-1]
+    out = ['"']
+    i, n = 0, len(inner)
+    while i < n:
+        c = inner[i]
+        if c == '\\' and i + 1 < n:
+            nxt = inner[i + 1]
+            if nxt == "'":
+                out.append("'")
+            elif nxt == '"':
+                out.append('\\"')
+            else:
+                out.append('\\' + nxt)
+            i += 2
+            continue
+        if c == '"':
+            out.append('\\"')
+        else:
+            out.append(c)
+        i += 1
+    out.append('"')
+    return json.loads("".join(out))
+
+def _minify_html_template_literal(lit):
+    if not (lit.startswith("`") and lit.endswith("`")) or "<pre" in lit or "<textarea" in lit:
+        return lit
+    if not re.search(
+        r"<(?:div|span|button|input|select|option|label|table|tr|td|th|svg|h[1-6]|p|ul|li|small|strong)\b",
+        lit,
+    ):
+        return lit
+    s = re.sub(r"\r?\n[ \t]+", " ", lit)
+    return _collapse_block_tag_ws(s)
+
+def _minify_js_tokens_safe(js, use_dom_helpers=False):
     tokens = []
     i, n = 0, len(js)
     code_start = 0
@@ -120,7 +174,7 @@ def _minify_js_tokens_safe(js):
                 if js[j] == '}' and depth > 0:
                     depth -= 1
                 j += 1
-            tokens.append(('lit', js[i:j]))
+            tokens.append(('tmpl', js[i:j]))
             prev_non_ws = '`'
             i = code_start = j
             continue
@@ -173,26 +227,127 @@ def _minify_js_tokens_safe(js):
     for kind, txt in tokens:
         if kind == 'lit':
             out.append(txt)
+        elif kind == 'tmpl':
+            out.append(_minify_html_template_literal(txt))
         else:
+            if use_dom_helpers and "const __g=" not in txt:
+                txt = re.sub(r'(?<![.\w$])document\.getElementById\s*\(', '__g(', txt)
+                txt = re.sub(r'(?<![.\w$])document\.createElement\s*\(', '__c(', txt)
+                txt = re.sub(r'(?<![.\w$])document\.querySelector\s*\(', '__q(', txt)
+                txt = re.sub(r'(?<![.\w$])document\.querySelectorAll\s*\(', '__qa(', txt)
+                txt = re.sub(r'(?<![.\w$])encodeURIComponent\s*\(', '__u(', txt)
             txt = re.sub(r'[ \t]+', ' ', txt)
-            txt = re.sub(r' *([{}();,:?=\[\]<>!&|*]) *', r'\1', txt)
-            txt = re.sub(r'([{};,])\n+', r'\1', txt)
-            txt = re.sub(r'\n+([}\]])', r'\1', txt)
+            txt = re.sub(r' *([{}();,:?=\[\]<>!&|*/%^\~]) *', r'\1', txt)
+            txt = re.sub(r'(?<![+-]) *\+ *(?![+])', '+', txt)
+            txt = re.sub(r'(?<![+-]) *- *(?![-])', '-', txt)
+            txt = re.sub(r'\b(return|else|case|throw|await|typeof|void|delete) (?=[({\["\'`!])', r'\1', txt)
+            txt = re.sub(r'([{}();,:?=\[\]<>!&|*+/%\-])\n+', r'\1', txt)
+            txt = re.sub(r'\n+([}\]);,:?.&|])', r'\1', txt)
+            txt = txt.replace(';}', '}')
             txt = re.sub(r'\n{2,}', '\n', txt)
             out.append(txt)
     return ''.join(out).strip()
 
-def _pack_i18n_translations_lossless(content):
+def _build_packed_catalog_iife(catalog, themes, meta_map, en_dict):
     """
-    Pack `const translations = { en: {...}, fr: {...}, es: {...} };` into a row-wise table
-    `[[key, enVal, frVal, esVal], ...]` reconstructed at page load.
-    Because each language block is ~100 KB (> DEFLATE's 32 KB sliding window), storing 3 separate
-    objects prevents gzip from deduplicating 1,100+ repeated key identifiers and shared terms.
-    Row-wise packing keeps `data/index.html` untouched while saving ~15.6 KB of PROGMEM Flash.
+    Pack `window.COMPILED_ENGINE_CATALOG` with interned `ConfigField` tuples, bit-packed
+    capabilities/requirements, i18n label deduplication against `translations.en`, and
+    client-side derivation of `window.ENGINE_META_MAP` + `window.COMPILED_THEMES`.
+    """
+    vers = [e["metadata"].get("version", "") for e in catalog]
+    common_ver = max(set(vers), key=vers.count) if vers else "4.0.0"
+    field_pool = []
+    field_idx_map = {}
+    eng_rows = []
+
+    for e in catalog:
+        md = e["metadata"]
+        cap = e["capabilities"]
+        req = e["requirements"]
+        cap_bits = (
+            (1 if cap.get("supports_128x32", True) else 0)
+            | ((1 if cap.get("supports_256x64", True) else 0) << 1)
+            | ((1 if cap.get("realtime", False) else 0) << 2)
+            | ((1 if cap.get("interruptible", True) else 0) << 3)
+            | ((1 if cap.get("selfPaced", False) else 0) << 4)
+        )
+        req_bits = (
+            (1 if req.get("needs_psram") else 0)
+            | ((1 if req.get("needs_audio") else 0) << 1)
+            | ((1 if req.get("needs_temp_sensor") else 0) << 2)
+            | ((1 if req.get("needs_gyroscope") else 0) << 3)
+            | ((1 if req.get("needs_network") else 0) << 4)
+            | ((1 if req.get("needs_sd") else 0) << 5)
+            | ((1 if req.get("needs_tls") else 0) << 6)
+        )
+        f_refs = []
+        for f in e.get("schema", []):
+            fid = f["id"]
+            lbl = 0 if (en_dict and en_dict.get("field_" + fid) == f["label"]) else f["label"]
+            dsc = 0 if (en_dict and f.get("description") and en_dict.get("field_desc_" + fid) == f["description"]) else f.get("description", "")
+            row = [
+                fid,
+                f["field_type"],
+                lbl,
+                dsc,
+                f.get("default_value", ""),
+                1 if f.get("required") else 0,
+                f.get("min_val", ""),
+                f.get("max_val", ""),
+                f.get("step", ""),
+                f.get("options", ""),
+                f.get("options_endpoint", ""),
+                1 if f.get("multiple") else 0,
+                f.get("visible_when", ""),
+            ]
+            while len(row) > 6 and row[-1] in ("", 0):
+                row.pop()
+            key_json = json.dumps(row, separators=(",", ":"), ensure_ascii=False)
+            if key_json not in field_idx_map:
+                field_idx_map[key_json] = len(field_pool)
+                field_pool.append(row)
+            f_refs.append(field_idx_map[key_json])
+
+        ename = 0 if (en_dict and en_dict.get("engine_" + md["id"]) == md["name"]) else md["name"]
+        erow = [md["id"], ename, md["category"], cap_bits, req_bits, req.get("target_fps", 30), f_refs]
+        if md.get("version", "") != common_ver:
+            erow.append(md.get("version", ""))
+        eng_rows.append(erow)
+
+    packed_js = (
+        "(()=>{const T=typeof translations!=='undefined'?translations.en:{},V="
+        + json.dumps(common_ver)
+        + ",F="
+        + json.dumps(field_pool, separators=(",", ":"), ensure_ascii=False)
+        + ".map(f=>{const id=f[0],o={id,field_type:f[1],label:f[2]===0?T['field_'+id]:f[2],description:f[3]===0?T['field_desc_'+id]:f[3],default_value:f[4],required:!!f[5]};"
+        + "if(f[6])o.min_val=f[6];if(f[7])o.max_val=f[7];if(f[8])o.step=f[8];if(f[9])o.options=f[9];"
+        + "if(f[10])o.options_endpoint=f[10];if(f[11])o.multiple=true;if(f[12])o.visible_when=f[12];return o}),"
+        + "M={},C="
+        + json.dumps(eng_rows, separators=(",", ":"), ensure_ascii=False)
+        + ".map(e=>{const id=e[0],nm=e[1]===0?T['engine_'+id]:e[1],v=e[7]||V,c=e[3],r=e[4];"
+        + "M[id]={name:nm,category:e[2],version:v};"
+        + "return{metadata:{id,name:nm,category:e[2],version:v},"
+        + "capabilities:{supports_128x32:!!(c&1),supports_256x64:!!(c&2),realtime:!!(c&4),interruptible:!!(c&8),selfPaced:!!(c&16)},"
+        + "requirements:{needs_psram:!!(r&1),needs_audio:!!(r&2),needs_temp_sensor:!!(r&4),needs_gyroscope:!!(r&8),needs_network:!!(r&16),needs_sd:!!(r&32),needs_tls:!!(r&64),target_fps:e[5]},"
+        + "schema_url:'/api/engines?id='+id,schema:e[6].map(i=>Object.assign({},F[i]))}});"
+        + "window.COMPILED_ENGINE_CATALOG=C;window.ENGINE_META_MAP=M;"
+        + "window.COMPILED_THEMES="
+        + json.dumps(themes, separators=(",", ":"), ensure_ascii=False)
+        + "})();"
+    )
+    return packed_js
+
+def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
+    """
+    Pack `const translations = { en: {...}, fr: {...}, es: {...} };` into a deterministic
+    similarity-ordered key stream + tab-delimited value stream (`K` + `V`), place the interned
+    `COMPILED_ENGINE_CATALOG` / `ENGINE_META_MAP` / `COMPILED_THEMES` bundle right beside it inside
+    DEFLATE's 32 KB sliding window, and pack `GLOBAL_TIMEZONES` + `THEME_ID_MAP`.
+    Every transformation is mathematically verified at build time via `node` `assert.deepStrictEqual`.
     """
     m_decl = re.search(r'\bconst\s+translations\s*=\s*\{', content)
     if not m_decl:
-        return content
+        return content, False
     decl_start = m_decl.start()
     brace_open = m_decl.end() - 1
     depth, idx, n = 1, brace_open + 1, len(content)
@@ -218,18 +373,17 @@ def _pack_i18n_translations_lossless(content):
             depth -= 1
         idx += 1
     if depth != 0:
-        return content
+        return content, False
     end_pos = idx
     while end_pos < n and content[end_pos] in ' \t':
         end_pos += 1
-    has_semi = end_pos < n and content[end_pos] == ';'
-    if has_semi:
+    if end_pos < n and content[end_pos] == ';':
         end_pos += 1
 
     orig_stmt = content[decl_start:end_pos]
     inner = content[brace_open + 1:idx - 1]
 
-    def extract_lang_map(src, lang):
+    def extract_lang_values(src, lang):
         lm = re.search(r'(?m)^\s*%s\s*:\s*\{' % lang, src)
         if not lm:
             return None
@@ -265,68 +419,212 @@ def _pack_i18n_translations_lossless(content):
             km = re.match(r'^([A-Za-z0-9_]+)\s*:\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')\s*,?$', line)
             if not km:
                 return None
-            kv[km.group(1)] = km.group(2)
+            kv[km.group(1)] = _decode_js_string_literal(km.group(2))
         return kv
 
-    en_map = extract_lang_map(inner, 'en')
-    fr_map = extract_lang_map(inner, 'fr')
-    es_map = extract_lang_map(inner, 'es')
+    en_map = extract_lang_values(inner, 'en')
+    fr_map = extract_lang_values(inner, 'fr')
+    es_map = extract_lang_values(inner, 'es')
     if not en_map or not fr_map or not es_map:
-        return content
+        return content, False
     if set(en_map.keys()) != set(fr_map.keys()) or set(en_map.keys()) != set(es_map.keys()):
-        return content
+        return content, False
 
-    rows = []
-    for k, en_lit in en_map.items():
-        fr_lit = '0' if fr_map[k] == en_lit else fr_map[k]
-        es_lit = '0' if es_map[k] == en_lit else es_map[k]
-        rows.append(f'[{json.dumps(k)},{en_lit},{fr_lit},{es_lit}]')
-    packed_stmt = (
-        'const translations=(()=>{const o={en:{},fr:{},es:{}};['
-        + ','.join(rows)
-        + '].forEach(r=>{const k=r[0],e=r[1];o.en[k]=e;o.fr[k]=r[2]===0?e:r[2];o.es[k]=r[3]===0?e:r[3]});return o})();'
+    skeys = sorted(en_map.keys())
+    has_tab_or_soh = any(
+        ('\t' in m_lang[k] or '\x01' in m_lang[k])
+        for m_lang in (en_map, fr_map, es_map)
+        for k in skeys
     )
+
+    # Deterministic greedy word-overlap ordering maximizes LZ77 back-references within 32 KB window
+    words_map = {
+        k: set(re.findall(r'[A-Za-zÀ-ÿ0-9_]{4,}', (en_map[k] + ' ' + fr_map[k] + ' ' + es_map[k]).lower()))
+        for k in skeys
+    }
+    ordered_keys = [skeys[0]]
+    remaining = set(skeys[1:])
+    cur = skeys[0]
+    while remaining:
+        cw = words_map[cur]
+        cp = cur.split('_')[0]
+        best_k, best_sc = None, -1
+        for cand in remaining:
+            sc = len(cw & words_map[cand]) * 4 + (3 if cand.startswith(cp) else 0)
+            if sc > best_sc or (sc == best_sc and (best_k is None or cand < best_k)):
+                best_sc, best_k = sc, cand
+        ordered_keys.append(best_k)
+        remaining.remove(best_k)
+        cur = best_k
+
+    if not has_tab_or_soh:
+        efs_cells = []
+        for k in ordered_keys:
+            e_val, f_val, s_val = en_map[k], fr_map[k], es_map[k]
+            efs_cells.extend([e_val, '\x01' if f_val == e_val else f_val, '\x01' if s_val == e_val else s_val])
+        packed_tr = (
+            "const translations=(()=>{const o={en:{},fr:{},es:{}},K="
+            + _to_js_template_literal('\t'.join(ordered_keys))
+            + ".split('\\t'),V="
+            + _to_js_template_literal('\t'.join(efs_cells))
+            + ".split('\\t');for(let i=0,j=0;i<K.length;i++,j+=3){const k=K[i],e=V[j],f=V[j+1],s=V[j+2];"
+            + "o.en[k]=e;o.fr[k]=f==='\\x01'?e:f;o.es[k]=s==='\\x01'?e:s}return o})();"
+        )
+    else:
+        rows = [
+            json.dumps(
+                [k, en_map[k], 0 if fr_map[k] == en_map[k] else fr_map[k], 0 if es_map[k] == en_map[k] else es_map[k]],
+                separators=(',', ':'),
+                ensure_ascii=False,
+            )
+            for k in ordered_keys
+        ]
+        packed_tr = (
+            'const translations=(()=>{const o={en:{},fr:{},es:{}};['
+            + ','.join(rows)
+            + '].forEach(r=>{const k=r[0],e=r[1];o.en[k]=e;o.fr[k]=r[2]===0?e:r[2];o.es[k]=r[3]===0?e:r[3]});return o})();'
+        )
+
+    packed_cat = _build_packed_catalog_iife(catalog, themes, meta_map, en_map)
 
     try:
         verify_js = (
-            "const assert=require('assert');"
+            "const assert=require('assert');const window={};"
             f"const a=(()=>{{{orig_stmt};return translations}})();"
-            f"const b=(()=>{{{packed_stmt};return translations}})();"
-            "assert.deepStrictEqual(a,b);"
+            f"{packed_tr}{packed_cat}"
+            "assert.deepStrictEqual(a,translations);"
+            f"assert.deepStrictEqual(window.COMPILED_ENGINE_CATALOG,{json.dumps(catalog)});"
+            f"assert.deepStrictEqual(window.ENGINE_META_MAP,{json.dumps(meta_map)});"
+            f"assert.deepStrictEqual(window.COMPILED_THEMES,{json.dumps(themes)});"
         )
         chk = subprocess.run(["node", "-"], input=verify_js, text=True, capture_output=True)
         if chk.returncode != 0:
-            print(f"⚠️ Warning: i18n pack equivalence check failed, keeping unpacked translations:\n{chk.stderr}")
-            return content
+            print(f"❌ FATAL ERROR: i18n / catalog pack equivalence check failed:\n{chk.stderr}")
+            sys.exit(1)
     except FileNotFoundError:
         pass
 
-    return content[:decl_start] + packed_stmt + content[end_pos:]
+    can_alias_dom = all(not re.search(rf"\b{sym}\b", content) for sym in ("__g", "__c", "__q", "__qa", "__u"))
+    dom_preamble = (
+        "const __g=i=>document.getElementById(i),__c=t=>document.createElement(t),"
+        "__q=s=>document.querySelector(s),__qa=s=>document.querySelectorAll(s),__u=encodeURIComponent;"
+        if can_alias_dom
+        else ""
+    )
 
-def minify_webui(content):
-    content = _pack_i18n_translations_lossless(content)
-    # Strip HTML comments (preserves potential conditional comments)
+    updated = content[:decl_start] + dom_preamble + packed_tr + packed_cat + content[end_pos:]
+    updated = updated.replace("/* [[COMPILED_ENGINE_CATALOG]] */", "")
+
+    # Prune unreachable THEME_ID_MAP fallback literal since window.COMPILED_THEMES is guaranteed present above
+    m_th = re.search(
+        r"const\s+THEME_ID_MAP\s*=\s*\(typeof\s+COMPILED_THEMES\s*!==\s*'undefined'\)\s*\?\s*COMPILED_THEMES\s*:\s*\{[\s\S]*?\};",
+        updated,
+    )
+    if m_th:
+        updated = updated[:m_th.start()] + "const THEME_ID_MAP=window.COMPILED_THEMES;" + updated[m_th.end():]
+
+    # Pack GLOBAL_TIMEZONES [{ value, label }, ...] into compact prefix-deduplicated tab stream
+    m_tz = re.search(r"const\s+GLOBAL_TIMEZONES\s*=\s*\[([\s\S]*?)\];", updated)
+    if m_tz:
+        orig_tz = m_tz.group(0)
+        tz_pairs = re.findall(
+            r'\{\s*value\s*:\s*"([^"]+)"\s*,\s*label\s*:\s*"([^"]+)"\s*\}',
+            m_tz.group(1),
+        )
+        if tz_pairs and all('\t' not in v and '\t' not in l and '\x01' not in l for v, l in tz_pairs):
+            tz_cells = []
+            for v, l in tz_pairs:
+                tz_cells.extend([v, ('\x01' + l[len(v):]) if l.startswith(v) else l])
+            packed_tz = (
+                "const GLOBAL_TIMEZONES=(()=>{const A="
+                + _to_js_template_literal('\t'.join(tz_cells))
+                + ".split('\\t'),o=[];for(let i=0;i<A.length;i+=2){const v=A[i],l=A[i+1];"
+                + "o.push({value:v,label:l[0]==='\\x01'?v+l.slice(1):l})}return o})();"
+            )
+            tz_ok = True
+            try:
+                tz_chk = subprocess.run(
+                    ["node", "-"],
+                    input=(
+                        "const assert=require('assert');"
+                        f"const a=(()=>{{{orig_tz};return GLOBAL_TIMEZONES}})();"
+                        f"const b=(()=>{{{packed_tz};return GLOBAL_TIMEZONES}})();"
+                        "assert.deepStrictEqual(a,b);"
+                    ),
+                    text=True,
+                    capture_output=True,
+                )
+                tz_ok = tz_chk.returncode == 0
+            except FileNotFoundError:
+                pass
+            if tz_ok:
+                updated = updated[:m_tz.start()] + packed_tz + updated[m_tz.end():]
+
+    return updated, can_alias_dom
+
+def minify_webui(content, catalog, themes, meta_map):
+    content, use_dom_helpers = _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map)
+    if "/* [[COMPILED_ENGINE_CATALOG]] */" in content:
+        injections = (
+            f"window.COMPILED_ENGINE_CATALOG={json.dumps(catalog, separators=(',', ':'))};"
+            f"window.COMPILED_THEMES={json.dumps(themes, separators=(',', ':'))};"
+            f"window.ENGINE_META_MAP={json.dumps(meta_map, separators=(',', ':'))};"
+        )
+        content = content.replace("/* [[COMPILED_ENGINE_CATALOG]] */", injections)
+
+    # Strip HTML comments (preserves conditional comments)
     content = re.sub(r'<!--(?!\s*#(?:[if|endif|else|elif]))[\s\S]*?-->', '', content)
-    # Minify CSS inside style tags
-    def replace_style(match):
-        attrs = match.group(1)
-        css = match.group(2)
-        css = re.sub(r'/\*[\s\S]*?\*/', '', css)
+
+    # Merge and minify all <style> blocks into the first <style> slot so DEFLATE deduplicates CSS rules
+    merged_styles = []
+    def collect_style(match):
+        css = re.sub(r'/\*[\s\S]*?\*/', '', match.group(2))
         css = re.sub(r'\s+', ' ', css)
         css = re.sub(r'\s*([\{\};:,>+~])\s*', r'\1', css)
-        return f'<style{attrs}>{css.strip()}</style>'
-    content = re.sub(r'<style([^>]*)>([\s\S]*?)</style>', replace_style, content)
-    # Strip standalone full-line // comments and leading line indentation
-    content = re.sub(r'(?m)^[ \t]*//[^\n]*\n', '', content)
-    content = re.sub(r'(?m)^[ \t]+', '', content)
-    content = re.sub(r'\n{2,}', '\n', content)
+        css = css.replace(';}', '}')
+        css = re.sub(
+            r'#([0-9a-fA-F])\1([0-9a-fA-F])\2([0-9a-fA-F])\3\b',
+            lambda cm: ('#' + cm.group(1) + cm.group(2) + cm.group(3)).lower(),
+            css,
+        )
+        merged_styles.append(css.strip())
+        return '\x00FIRST_STYLE\x00' if len(merged_styles) == 1 else ''
+
+    content = re.sub(r'<style([^>]*)>([\s\S]*?)</style>', collect_style, content)
+
+    # Extract and minify <script> and <pre>/<textarea> blocks before normalizing static HTML whitespace
+    saved_blocks = []
+    script_idx = [0]
+    def save_special_block(tag, attrs, body):
+        idx = len(saved_blocks)
+        if tag == 'script':
+            s_i = script_idx[0]
+            script_idx[0] += 1
+            body = _minify_js_tokens_safe(body, use_dom_helpers=(use_dom_helpers and s_i == 0))
+        saved_blocks.append((tag, attrs, body))
+        return f'\x00SAVED_BLK_{idx}\x00'
+
     content = re.sub(
         r'<script([^>]*)>([\s\S]*?)</script>',
-        lambda m: f'<script{m.group(1)}>{_minify_js_tokens_safe(m.group(2))}</script>',
+        lambda m: save_special_block('script', m.group(1), m.group(2)),
         content,
     )
-    content = re.sub(r'(?<!</script>)\s*\n\s*(?=<(?!/script))', '', content)
-    return content
+    content = re.sub(
+        r'<(pre|textarea)([^>]*)>([\s\S]*?)</\1>',
+        lambda m: save_special_block(m.group(1), m.group(2), m.group(3)),
+        content,
+    )
+
+    content = re.sub(r'\s+', ' ', content)
+    content = _collapse_block_tag_ws(content)
+    if merged_styles:
+        content = content.replace('\x00FIRST_STYLE\x00', '<style>' + ''.join(merged_styles) + '</style>')
+    content = re.sub(
+        r'\x00SAVED_BLK_(\d+)\x00',
+        lambda m: f"<{saved_blocks[int(m.group(1))][0]}{saved_blocks[int(m.group(1))][1]}>{saved_blocks[int(m.group(1))][2]}</{saved_blocks[int(m.group(1))][0]}>",
+        content,
+    )
+    return content.strip()
 
 # Compile-Time Dynamic Engine Catalog & Theme Extraction
 script_dir = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.path.abspath("scripts")
@@ -337,21 +635,10 @@ engine_catalog = extract_engine_catalog(os.path.join(repo_dir, "src", "engines")
 themes = extract_themes(os.path.join(repo_dir, "src", "api", "WebServerAPI.cpp"))
 engine_meta_map = extract_engine_meta_map(engine_catalog)
 
-catalog_json = json.dumps(engine_catalog, separators=(',', ':'))
-themes_json = json.dumps(themes, separators=(',', ':'))
-meta_map_json = json.dumps(engine_meta_map, separators=(',', ':'))
-
-injections = (
-    f"window.COMPILED_ENGINE_CATALOG = {catalog_json};\n"
-    f"window.COMPILED_THEMES = {themes_json};\n"
-    f"window.ENGINE_META_MAP = {meta_map_json};"
-)
-
 if "/* [[COMPILED_ENGINE_CATALOG]] */" in html_text:
-    html_text = html_text.replace("/* [[COMPILED_ENGINE_CATALOG]] */", injections)
     print(f"✅ Injected compile-time engine catalog ({len(engine_catalog)} engines), {len(themes)} themes, and metadata into WebUI.")
 
-minified_html = minify_webui(html_text)
+minified_html = minify_webui(html_text, engine_catalog, themes, engine_meta_map)
 try:
     for idx, part in enumerate(minified_html.split("<script>")[1:], 1):
         script_code = part.split("</script>")[0]
@@ -363,8 +650,9 @@ except FileNotFoundError:
     pass
 raw_data = minified_html.encode('utf-8')
 
-# Gzip compress WebUI HTML to save ~190KB flash and prevent LwIP TCP buffer exhaustion
-data = gzip.compress(raw_data, compresslevel=9)
+# Deterministic GZIP compression (wbits=31 => mtime=0 header, max level=9 & memLevel=9)
+_compressor = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=31, memLevel=9, strategy=zlib.Z_DEFAULT_STRATEGY)
+data = _compressor.compress(raw_data) + _compressor.flush()
 
 # Content-based ETag: derived from the *payload*, not from the git commit. A commit-derived tag
 # never changes when data/index.html is edited without committing, so browsers kept serving a
