@@ -1658,5 +1658,86 @@
     "amstradcpc",
     "amstrad_cpc",
     "default-amstradcpc"
+  ],
+  "fds": [
+    "nintendo_famicom_disk_system",
+    "default-nintendo_famicom_disk_system",
+    "fds",
+    "default-fds"
+  ],
+  "virtualboy": [
+    "virtualboy",
+    "default-virtualboy",
+    "nintendo_virtual_boy"
+  ],
+  "intellivision": [
+    "intellivision",
+    "default-intellivision",
+    "mattel_intellivision"
+  ],
+  "pcfx": [
+    "nec_pc-fx",
+    "nec_pc_fx",
+    "default-nec_pc-fx",
+    "pcfx"
+  ],
+  "supergrafx": [
+    "nec_supergrafx",
+    "supergrafx",
+    "default-nec_supergrafx",
+    "default-supergrafx"
+  ],
+  "pcenginecd": [
+    "nec_pc_engine-cd",
+    "default-nec_pc_engine-cd",
+    "pcengine",
+    "default-pcengine"
+  ],
+  "ngpc": [
+    "ngpc",
+    "default-ngpc",
+    "snk_neo_geo_pocket_color",
+    "default-snk_neo_geo_pocket_color"
+  ],
+  "pc": [
+    "pc",
+    "default-pc",
+    "dos",
+    "windows"
+  ],
+  "neogeocd": [
+    "snk_neo_geo_cd",
+    "default-snk_neo_geo_cd",
+    "neogeo",
+    "default-neogeo"
+  ],
+  "mame": [
+    "mame",
+    "default-mame",
+    "arcade",
+    "default-arcade"
+  ],
+  "atari800": [
+    "atari800",
+    "default-atari800",
+    "zatari",
+    "default-zatari"
+  ],
+  "cdi": [
+    "cdi",
+    "default-cdi",
+    "PHILIPS_CD-I",
+    "default-philips_cd-i"
+  ],
+  "x68000": [
+    "x68000",
+    "default-x68000",
+    "SHARP_X68000",
+    "default-sharp_x68000"
+  ],
+  "console": [
+    "console",
+    "consoles",
+    "default-consoles"
   ]
 }

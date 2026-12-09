@@ -8,7 +8,7 @@
 - [2. Préparation de la Carte SD](#2-préparation-de-la-carte-sd)
 - [3. Flash ou Compilation du Firmware](#3-flash-ou-compilation-du-firmware)
 - [4. Connexion au Tableau de Bord Web](#4-connexion-au-tableau-de-bord-web)
-- [5. Optionnel : Relier Recalbox / Batocera / RetroPie & Showcase en Jeu](#5-optionnel--relier-recalbox--batocera--retropie--showcase-en-jeu)
+- [5. Optionnel : Relier Recalbox / Batocera / RetroPie / MiSTer FPGA & Showcase en Jeu](#5-optionnel--relier-recalbox--batocera--retropie--mister-fpga--showcase-en-jeu)
 
 ---
 
@@ -54,8 +54,8 @@ pio run -e esp32s3_waveshare -t upload
 
 ---
 
-## 5. Optionnel : Relier Recalbox / Batocera / RetroPie & Showcase en Jeu
-1. **Installer le script sur la console (une seule fois)** : Lancez `tools/recalbox_daemon/install.sh` (macOS/Linux) ou `tools/recalbox_daemon/install.ps1` (Windows) en indiquant **uniquement l'IP de votre ArcadeMatrix** (la console interroge dynamiquement le DMD pour connaître le broker MQTT actif, sans jamais nécessiter de réinstallation).
+## 5. Optionnel : Relier Recalbox / Batocera / RetroPie / MiSTer FPGA & Showcase en Jeu
+1. **Installer le script sur la console (une seule fois)** : Lancez `tools/recalbox_daemon/install.sh` (macOS/Linux) ou `tools/recalbox_daemon/install.ps1` (Windows) pour Recalbox, Batocera, RetroPie ou MiSTer FPGA (`root` / `1`) en indiquant **uniquement l'IP de votre ArcadeMatrix** (la console interroge dynamiquement le DMD pour connaître le broker MQTT actif, sans jamais nécessiter de réinstallation).
 2. **Activer les Marquees** : Dans la WebUI, ouvrez **Système → MQTT & API → 🎮 FrontendSync** et activez **MQTT**. La navigation dans les menus de la console affiche immédiatement les marquees Pixelcade (`0 ms`).
 3. **Activer les Fiches & Vidéos de Gameplay en Jeu** (avec **[dmd_media_showcase](https://github.com/red77290/dmd_media_showcase)** sur votre réseau) :
    - Dans **🎬 DMD Media Showcase**, activez le serveur Showcase (`🟢 Communication OK`).

@@ -4507,14 +4507,14 @@ void WebServerAPI::setupRoutes() {
     });
     server.addHandler(wifiHandler);
 
-    // API: MQTT SSH helpers (Parity stubs for ESP32)
+    // API: MQTT SSH helpers (Parity stubs for ESP32 — ADR-0006 preserves Dual-OTA Flash/SRAM by avoiding libssh2)
     server.on("/api/mqtt/install", HTTP_POST, [](AsyncWebServerRequest *request){
         if (!checkAuth(request)) return;
-        request->send(200, "application/json", "{\"success\":false,\"message\":\"SSH install is only available on Raspberry Pi. On ESP32, configure Recalbox/Batocera/RetroPie manually with tools/rpi_emulationstation_base_os_setup.sh to send MQTT to this device's IP.\"}");
+        request->send(200, "application/json", "{\"success\":false,\"message\":\"Direct on-device SSH client is only available on Raspberry Pi. On ESP32, run recalbox_daemon/install.sh (macOS/Linux) or recalbox_daemon/install.ps1 (Windows) from ArcadeMatrix-tools.zip to configure Recalbox, Batocera, RetroPie, or MiSTer FPGA.\"}");
     });
     server.on("/api/mqtt/logs", HTTP_POST, [](AsyncWebServerRequest *request){
         if (!checkAuth(request)) return;
-        request->send(200, "application/json", "{\"success\":true,\"logs\":\"SSH logs are only available on Raspberry Pi.\"}");
+        request->send(200, "application/json", "{\"success\":true,\"logs\":\"Direct SSH log viewer is only available on Raspberry Pi. On ESP32, run recalbox_daemon/install.sh or install.ps1 (Action 2: Check Logs) from ArcadeMatrix-tools.zip.\"}");
     });
 
     // API: Marquee & Upload endpoints — Supports multipart file upload (GIF/PNG/JPG saved to /marquees/marquee.<ext>)

@@ -324,7 +324,7 @@ args_file, out_script_file, out_stdin_file = sys.argv[1], sys.argv[2], sys.argv[
 with open(args_file, "r", encoding="utf-8") as af:
     args = json.load(af)
 
-_REMAP_RE = re.compile(r"(?<![A-Za-z0-9_])(/recalbox|/userdata|/opt/retropie|/tmp/arcadematrix_|/tmp/am_|/tmp/es_state\\.inf|/tmp/retroarch)")
+_REMAP_RE = re.compile(r"(?<![A-Za-z0-9_])(/media/fat|/recalbox|/userdata|/opt/retropie|/tmp/arcadematrix_|/tmp/am_|/tmp/es_state\\.inf|/tmp/retroarch|/tmp/ra_debug\\.log)")
 
 def remap(text: str) -> str:
     text = _REMAP_RE.sub(lambda m: root + m.group(1), text)
@@ -449,7 +449,7 @@ import sys
 
 root = os.environ["AM_MOCK_CONSOLE_ROOT"]
 http_port = os.environ.get("AM_MOCK_HTTP_PORT", "8080")
-_REMAP_RE = re.compile(r"(?<![A-Za-z0-9_])(/recalbox|/userdata|/opt/retropie|/tmp/arcadematrix_|/tmp/am_|/tmp/es_state\\.inf|/tmp/retroarch)")
+_REMAP_RE = re.compile(r"(?<![A-Za-z0-9_])(/media/fat|/recalbox|/userdata|/opt/retropie|/tmp/arcadematrix_|/tmp/am_|/tmp/es_state\\.inf|/tmp/retroarch|/tmp/ra_debug\\.log)")
 
 if "-d" in sys.argv[1:] or "--decode" in sys.argv[1:]:
     raw = base64.b64decode(sys.stdin.buffer.read())
@@ -812,7 +812,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
     def test_03_recalbox_and_retropie_install_sh_live_daemon_and_logs(self) -> None:
         install_sh = os.path.join(self.tools_dir, "recalbox_daemon", "install.sh")
 
-        # --- 3A. Recalbox Auto-Detect + Live Daemon Startup + Action 2 Check Logs ---
+        # --- 3A. Recalbox Auto-Detect + Live Daemon Startup + Virtual Arcade + Action 2 Check Logs ---
         rb_root = os.path.join(self.work_dir, "recalbox_sh")
         os.makedirs(os.path.join(rb_root, "recalbox", "share"), exist_ok=True)
         rb_bin = os.path.join(self.work_dir, "bin_rb_sh")
@@ -839,6 +839,44 @@ class CompanionToolsE2ETest(unittest.TestCase):
                 lambda t, p: t == "system/playing/recalbox" and p.get("status") == "browsing" and p.get("system") == "neogeo"
             )
             self.assertIsNotNone(rb_evt, f"Live Recalbox daemon did not publish browsing event; got {self.mqtt.snapshot()}")
+
+            # Non-regression: Virtual Arcade sub-system (`ActionData=cps1`) browsing -> playing -> rundemo -> stopped
+            write_text(
+                es_inf,
+                "State=browsing\nAction=gamelistbrowsing\nSystemId=arcade\nActionData=cps1\n"
+                "GamePath=/recalbox/share/roms/fbneo/1941.zip\nGame=1941: Counter Attack\n",
+            )
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/recalbox"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "cps1"
+                    and p.get("game") == "1941"
+                    and p.get("title") == "1941: Counter Attack"
+                ),
+                f"Recalbox virtual arcade browsing regression: {self.mqtt.snapshot()}",
+            )
+
+            write_text(
+                es_inf,
+                "State=playing\nAction=rungame\nSystemId=arcade\nActionData=cps1\n"
+                "GamePath=/recalbox/share/roms/fbneo/1941.zip\nGame=1941: Counter Attack\n",
+            )
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/recalbox"
+                    and p.get("status") == "playing"
+                    and p.get("system") == "cps1"
+                    and p.get("game") == "1941"
+                ),
+                f"Recalbox playing regression: {self.mqtt.snapshot()}",
+            )
+
+            write_text(es_inf, "State=stopped\nAction=endgame\nSystemId=\nGamePath=\nGame=\n")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(lambda t, p: t == "system/playing/recalbox" and p.get("status") == "stopped"),
+                f"Recalbox stopped regression: {self.mqtt.snapshot()}",
+            )
 
             log_res = subprocess.run(
                 ["bash", install_sh],
@@ -874,6 +912,38 @@ class CompanionToolsE2ETest(unittest.TestCase):
             self.assertIn("Console identified as: retropie (User: pi)", res.stdout)
             self.assertIn("RetroPie Daemon PID", res.stdout)
 
+            sys_sel = os.path.join(
+                rp_root, "opt", "retropie", "configs", "all", "emulationstation", "scripts", "system-select", "arcadematrix_es.sh"
+            )
+            game_sel = os.path.join(
+                rp_root, "opt", "retropie", "configs", "all", "emulationstation", "scripts", "game-select", "arcadematrix_es.sh"
+            )
+            subprocess.run(["/bin/sh", sys_sel, "snes"], check=True)
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/retropie"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "snes"
+                    and p.get("type") == "system"
+                ),
+                f"RetroPie system-select hook failed: {self.mqtt.snapshot()}",
+            )
+
+            subprocess.run(
+                ["/bin/sh", game_sel, "snes", "/home/pi/RetroPie/roms/snes/smw.sfc", "Super Mario World"],
+                check=True,
+            )
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/retropie"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "snes"
+                    and p.get("game") == "smw"
+                    and p.get("title") == "Super Mario World"
+                ),
+                f"RetroPie game-select hook failed: {self.mqtt.snapshot()}",
+            )
+
             onstart = os.path.join(rp_root, "opt", "retropie", "configs", "all", "runcommand-onstart.sh")
             onend = os.path.join(rp_root, "opt", "retropie", "configs", "all", "runcommand-onend.sh")
             subprocess.run(["/bin/sh", onstart, "arcade", "lr-fbneo", "/home/pi/RetroPie/roms/arcade/pacman.zip"], check=True)
@@ -894,7 +964,7 @@ class CompanionToolsE2ETest(unittest.TestCase):
     # ------------------------------------------------------------------
     # 4. PowerShell `install.ps1` E2E (>600 KB Base64 Auto-Detect Payload)
     # ------------------------------------------------------------------
-    def test_04_install_ps1_powershell_e2e_all_three_consoles(self) -> None:
+    def test_04_install_ps1_powershell_e2e_all_consoles(self) -> None:
         if not PWSH_BIN:
             self.skipTest("pwsh not installed on this host")
 
@@ -949,70 +1019,76 @@ class CompanionToolsE2ETest(unittest.TestCase):
             "install.ps1 Base64 transfer corrupted 150 KB arcadematrix_companion_sync.py!",
         )
 
-        # --- 4B. Recalbox + RetroPie (root -> pi fallback) + Action 2 Check Logs via install.ps1 ---
-        for sys_name, rel_marker, deny_root in (
-            ("recalbox", os.path.join("recalbox", "share"), False),
-            ("retropie", os.path.join("opt", "retropie", "configs", "all"), True),
+        # --- 4B. Recalbox + RetroPie (root -> pi fallback) + MiSTer FPGA + Action 2 Check Logs ---
+        for sys_name, rel_marker, deny_root, os_choices in (
+            ("recalbox", os.path.join("recalbox", "share"), False, ("1",)),
+            ("retropie", os.path.join("opt", "retropie", "configs", "all"), True, ("1",)),
+            ("mister", os.path.join("media", "fat", "_Arcade"), False, ("1", "5")),
         ):
-            c_root = os.path.join(self.work_dir, f"{sys_name}_ps1")
-            os.makedirs(os.path.join(c_root, rel_marker), exist_ok=True)
-            c_bin = os.path.join(self.work_dir, f"bin_{sys_name}_ps1")
-            c_env = create_mock_ssh_bin(c_bin, c_root, rewrite_stdin_and_b64=True, http_port=self.http.port)
-            if deny_root:
-                c_env["AM_MOCK_DENY_ROOT"] = "1"
+            for os_choice in os_choices:
+                c_root = os.path.join(self.work_dir, f"{sys_name}_ps1_{os_choice}")
+                os.makedirs(os.path.join(c_root, rel_marker), exist_ok=True)
+                c_bin = os.path.join(self.work_dir, f"bin_{sys_name}_ps1_{os_choice}")
+                c_env = create_mock_ssh_bin(c_bin, c_root, rewrite_stdin_and_b64=True, http_port=self.http.port)
+                if deny_root:
+                    c_env["AM_MOCK_DENY_ROOT"] = "1"
 
-            try:
-                r_ins = subprocess.run(
-                    [
-                        PWSH_BIN,
-                        "-NoLogo",
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-File",
-                        install_ps1,
-                        "-TargetIp",
-                        "10.0.0.22",
-                        "-Action",
-                        "1",
-                        "-DmdIp",
-                        "127.0.0.1",
-                        "-OsChoice",
-                        "1",
-                    ],
-                    cwd=ROOT_DIR,
-                    capture_output=True,
-                    text=True,
-                    env=c_env,
-                    timeout=35,
-                )
-                self.assertEqual(r_ins.returncode, 0, f"install.ps1 {sys_name} failed:\n{r_ins.stdout}\n{r_ins.stderr}")
-                self.assertIn(f"Done! {sys_name} is configured", r_ins.stdout)
+                try:
+                    r_ins = subprocess.run(
+                        [
+                            PWSH_BIN,
+                            "-NoLogo",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-File",
+                            install_ps1,
+                            "-TargetIp",
+                            "10.0.0.22",
+                            "-Action",
+                            "1",
+                            "-DmdIp",
+                            "127.0.0.1",
+                            "-OsChoice",
+                            os_choice,
+                        ],
+                        cwd=ROOT_DIR,
+                        capture_output=True,
+                        text=True,
+                        env=c_env,
+                        timeout=35,
+                    )
+                    self.assertEqual(
+                        r_ins.returncode,
+                        0,
+                        f"install.ps1 {sys_name} (OsChoice={os_choice}) failed:\n{r_ins.stdout}\n{r_ins.stderr}",
+                    )
+                    self.assertIn(f"Done! {sys_name} is configured", r_ins.stdout)
 
-                r_log = subprocess.run(
-                    [
-                        PWSH_BIN,
-                        "-NoLogo",
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-File",
-                        install_ps1,
-                        "-TargetIp",
-                        "10.0.0.22",
-                        "-Action",
-                        "2",
-                        "-OsChoice",
-                        "1",
-                    ],
-                    cwd=ROOT_DIR,
-                    capture_output=True,
-                    text=True,
-                    env=c_env,
-                    timeout=20,
-                )
-                self.assertEqual(r_log.returncode, 0, f"install.ps1 Action 2 {sys_name} failed:\n{r_log.stdout}")
-                self.assertIn(f"Detected: {sys_name}", r_log.stdout)
-            finally:
-                stop_sandbox_daemons(c_root)
+                    r_log = subprocess.run(
+                        [
+                            PWSH_BIN,
+                            "-NoLogo",
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-File",
+                            install_ps1,
+                            "-TargetIp",
+                            "10.0.0.22",
+                            "-Action",
+                            "2",
+                            "-OsChoice",
+                            os_choice,
+                        ],
+                        cwd=ROOT_DIR,
+                        capture_output=True,
+                        text=True,
+                        env=c_env,
+                        timeout=20,
+                    )
+                    self.assertEqual(r_log.returncode, 0, f"install.ps1 Action 2 {sys_name} failed:\n{r_log.stdout}")
+                    self.assertIn(f"Detected: {sys_name}", r_log.stdout)
+                finally:
+                    stop_sandbox_daemons(c_root)
 
     # ------------------------------------------------------------------
     # 5. `pixelcade_sync.sh` & `pixelcade_sync.ps1` Offline Zip Parity
@@ -1565,6 +1641,357 @@ class CompanionToolsE2ETest(unittest.TestCase):
         )
         self.assertEqual(self.mqtt.connect_count, 1)
         self.assertEqual(len(self.mqtt.snapshot()), 13)
+
+    # ------------------------------------------------------------------
+    # 10. MiSTer FPGA Full E2E (`install.sh` Auto-Detect + Explicit `5`,
+    #     `MiSTer.ini` / `user-startup.sh` Patch, Live OSD / `.nvm` / `.mgl` / SAM)
+    # ------------------------------------------------------------------
+    def test_10_mister_fpga_install_sh_ps1_and_live_osd_nvm_mgl_sam_e2e(self) -> None:
+        install_sh = os.path.join(self.tools_dir, "recalbox_daemon", "install.sh")
+        install_ps1 = os.path.join(self.tools_dir, "recalbox_daemon", "install.ps1")
+
+        # --- 10A. Verify `install.ps1` MiSTer FPGA structural & payload parity even on hosts without `pwsh` ---
+        ps1_text = read_text(install_ps1)
+        for token in (
+            "5) MiSTer FPGA",
+            '"5" { "mister" }',
+            "/media/fat/MiSTer",
+            "/media/fat/Scripts/.arcadematrix",
+            "AM_B64_MISTER_DAEMON",
+            "AM_B64_MISTER_COMP",
+            "AM_B64_MISTER_LAUNCH",
+            "--setup-mister",
+            "/tmp/arcadematrix_daemon.log",
+            "system/playing/mister",
+        ):
+            self.assertIn(token, ps1_text, f"Missing MiSTer FPGA token in install.ps1: {token}")
+
+        # --- 10B. Auto-Detect (`1`) on a fresh MiSTer without `MiSTer.ini` (creates minimal `[MiSTer]`) ---
+        m_auto_root = os.path.join(self.work_dir, "mister_auto_sh")
+        os.makedirs(os.path.join(m_auto_root, "media", "fat", "_Arcade"), exist_ok=True)
+        write_text(os.path.join(m_auto_root, "media", "fat", "MiSTer"), "ELF_MISTER_STUB")
+        m_auto_bin = os.path.join(self.work_dir, "bin_mister_auto_sh")
+        m_auto_env = create_mock_ssh_bin(
+            m_auto_bin, m_auto_root, rewrite_stdin_and_b64=True, http_port=self.http.port
+        )
+
+        try:
+            self.mqtt.clear()
+            r_auto = subprocess.run(
+                ["bash", install_sh],
+                input="10.0.0.15\n1\n127.0.0.1\n1\n\n\n",
+                capture_output=True,
+                text=True,
+                env=m_auto_env,
+                timeout=25,
+            )
+            self.assertEqual(r_auto.returncode, 0, f"install.sh MiSTer Auto-Detect failed:\n{r_auto.stdout}\n{r_auto.stderr}")
+            self.assertIn("Console identified as: mister (User: root)", r_auto.stdout)
+            self.assertIn("MiSTer Daemon PID", r_auto.stdout)
+
+            created_ini = read_text(os.path.join(m_auto_root, "media", "fat", "MiSTer.ini"))
+            self.assertEqual(created_ini, "[MiSTer]\nlog_file_entry=1\n")
+            self.assertFalse(os.path.exists(os.path.join(m_auto_root, "media", "fat", "MiSTer.ini.bak.am")))
+
+            osd_sh = os.path.join(m_auto_root, "media", "fat", "Scripts", "arcadematrix_sync.sh")
+            self.assertTrue(os.access(osd_sh, os.X_OK))
+            r_status = subprocess.run(["/bin/sh", osd_sh, "status"], capture_output=True, text=True, env=m_auto_env, timeout=10)
+            self.assertEqual(r_status.returncode, 0, f"arcadematrix_sync.sh status failed:\n{r_status.stdout}\n{r_status.stderr}")
+            self.assertIn("RUNNING", r_status.stdout)
+        finally:
+            stop_sandbox_daemons(m_auto_root)
+
+        # --- 10C. Explicit `5) MiSTer FPGA` + Existing `MiSTer.ini` / `MiSTer_alt_1.ini` / `user-startup.sh`
+        #          + Soft `menu.rbf` Reload + Full Live OSD / `.nvm` / `.mgl` / SAM MQTT Timeline ---
+        m_root = os.path.join(self.work_dir, "mister_full_sh")
+        fat_dir = os.path.join(m_root, "media", "fat")
+        tmp_dir = os.path.join(m_root, "tmp")
+        os.makedirs(os.path.join(fat_dir, "_Arcade"), exist_ok=True)
+        os.makedirs(os.path.join(fat_dir, "_Favorites"), exist_ok=True)
+        os.makedirs(os.path.join(fat_dir, "games", "SNES"), exist_ok=True)
+        os.makedirs(os.path.join(fat_dir, "config", "nvram"), exist_ok=True)
+        os.makedirs(os.path.join(fat_dir, "linux"), exist_ok=True)
+        os.makedirs(tmp_dir, exist_ok=True)
+
+        write_text(os.path.join(fat_dir, "MiSTer"), "ELF_MISTER_STUB")
+        write_text(os.path.join(fat_dir, "menu.rbf"), "MENU_RBF_STUB")
+        orig_ini = (
+            "; User custom MiSTer config\n"
+            "[MiSTer]\n"
+            "vga_scaler=1\n"
+            "log_file_entry=0 ; enable tmp hooks\n"
+            "\n"
+            "[SNES]\n"
+            "video_mode=8\n"
+        )
+        write_text(os.path.join(fat_dir, "MiSTer.ini"), orig_ini)
+        write_text(os.path.join(fat_dir, "MiSTer_alt_1.ini"), "[MiSTer]\nhdmi_audio_96k=1\n")
+        write_text(
+            os.path.join(fat_dir, "linux", "user-startup.sh"),
+            "#!/bin/sh\n"
+            "/media/fat/tty2oled/S60tty2oled start\n"
+            "/media/fat/Scripts/zaparoo.sh -service start &\n",
+        )
+
+        write_text(os.path.join(tmp_dir, "CORENAME"), "MENU")
+        write_text(os.path.join(tmp_dir, "RBFNAME"), "MENU")
+        write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "0")
+        mock_cmd_file = os.path.join(tmp_dir, "mock_mister_cmd")
+        write_text(mock_cmd_file, "")
+
+        sf2_mra = os.path.join(fat_dir, "_Arcade", "Street Fighter II.mra")
+        write_text(
+            sf2_mra,
+            "<misterromdescription>\n"
+            "  <name>Street Fighter II: The World Warrior</name>\n"
+            "  <setname>sf2</setname>\n"
+            "  <rbf>jtcps1</rbf>\n"
+            "</misterromdescription>\n",
+        )
+        c1941_mra = os.path.join(fat_dir, "_Arcade", "1941 Counter Attack.mra")
+        write_text(
+            c1941_mra,
+            "<misterromdescription>\n"
+            "  <name>1941: Counter Attack</name>\n"
+            "  <setname>1941</setname>\n"
+            "  <rbf>jtcps1</rbf>\n"
+            "</misterromdescription>\n",
+        )
+        sf2_nvm = os.path.join(fat_dir, "config", "nvram", "Street Fighter II.nvm")
+        write_bytes(sf2_nvm, make_sf2_hi_bytes(50000, "RYU"))
+
+        smw_rom = os.path.join(fat_dir, "games", "SNES", "Super Mario World (USA).sfc")
+        write_bytes(smw_rom, b"SFC_ROM_STUB")
+        smw_mgl = os.path.join(fat_dir, "_Favorites", "Super Mario World.mgl")
+        write_text(
+            smw_mgl,
+            "<mistergamedescription>\n"
+            "  <rbf>_Console/SNES</rbf>\n"
+            '  <file delay="1" type="f" index="0" path="games/SNES/Super Mario World (USA).sfc"/>\n'
+            "</mistergamedescription>\n",
+        )
+
+        m_bin = os.path.join(self.work_dir, "bin_mister_full_sh")
+        m_env = create_mock_ssh_bin(m_bin, m_root, rewrite_stdin_and_b64=True, http_port=self.http.port)
+        m_env["AM_MISTER_CMD"] = mock_cmd_file
+
+        try:
+            self.mqtt.clear()
+            r_ins = subprocess.run(
+                ["bash", install_sh],
+                input="10.0.0.16\n1\n127.0.0.1\n5\n\n\n",
+                capture_output=True,
+                text=True,
+                env=m_env,
+                timeout=25,
+            )
+            self.assertEqual(r_ins.returncode, 0, f"install.sh MiSTer choice 5 failed:\n{r_ins.stdout}\n{r_ins.stderr}")
+            self.assertIn("Console identified as: mister (User: root)", r_ins.stdout)
+            self.assertIn("MiSTer Daemon PID", r_ins.stdout)
+
+            # Verify surgical MiSTer.ini + MiSTer_alt_1.ini patching & backup preservation
+            self.assertEqual(read_text(os.path.join(fat_dir, "MiSTer.ini.bak.am")), orig_ini)
+            patched_ini = read_text(os.path.join(fat_dir, "MiSTer.ini"))
+            self.assertIn("log_file_entry=1 ; enable tmp hooks", patched_ini)
+            self.assertIn("vga_scaler=1", patched_ini)
+            self.assertIn("[SNES]\nvideo_mode=8", patched_ini)
+            patched_alt = read_text(os.path.join(fat_dir, "MiSTer_alt_1.ini"))
+            self.assertIn("log_file_entry=1", patched_alt)
+            self.assertIn("hdmi_audio_96k=1", patched_alt)
+
+            # Verify soft reload of menu.rbf when idle on MENU
+            self.assertIn("load_core ", read_text(mock_cmd_file))
+            self.assertIn("menu.rbf", read_text(mock_cmd_file))
+
+            # Verify third-party user-startup.sh preservation (`tty2oled` + `Zaparoo`)
+            startup_txt = read_text(os.path.join(fat_dir, "linux", "user-startup.sh"))
+            self.assertIn("S60tty2oled start", startup_txt)
+            self.assertIn("zaparoo.sh -service start", startup_txt)
+            self.assertEqual(startup_txt.count("# >>> ArcadeMatrix Sync >>>"), 1)
+
+            # Wait for initial MENU `stopped` state
+            self.assertIsNotNone(
+                self.mqtt.wait_for(lambda t, p: t == "system/playing/mister" and p.get("status") == "stopped"),
+                f"Expected initial MENU stopped state; got {self.mqtt.snapshot()}",
+            )
+
+            # 1. Hover `_Arcade` root category in OSD (`type="system"`)
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "1")
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "active")
+            write_text(os.path.join(tmp_dir, "FULLPATH"), "")
+            write_text(os.path.join(tmp_dir, "CURRENTPATH"), "_Arcade")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "arcade"
+                    and p.get("type") == "system"
+                ),
+                f"Missing _Arcade folder browsing event; got {self.mqtt.snapshot()}",
+            )
+
+            # 2. Hover `.mra` in `_Arcade` -> extracts `<setname>="sf2"`, `<rbf>="jtcps1"` -> `system="cps1"`
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "FULLPATH"), "_Arcade")
+            write_text(os.path.join(tmp_dir, "CURRENTPATH"), "Street Fighter II")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "cps1"
+                    and p.get("game") == "sf2"
+                    and p.get("title") == "Street Fighter II: The World Warrior"
+                ),
+                f"Missing .mra browsing event; got {self.mqtt.snapshot()}",
+            )
+
+            # 3. Launch `.mra` -> `status="playing"` + `sync_meta` Hall of Fame (`50,000` `RYU`)
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "0")
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "selected")
+            write_text(os.path.join(tmp_dir, "FULLPATH"), "_Arcade/Street Fighter II.mra")
+            write_text(os.path.join(tmp_dir, "STARTPATH"), "_Arcade/Street Fighter II.mra")
+            write_text(os.path.join(tmp_dir, "RBFNAME"), "jtcps1")
+            write_text(os.path.join(tmp_dir, "CORENAME"), "sf2")
+            write_text(os.path.join(tmp_dir, "GAMEID"), "Serial: sf2")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "playing"
+                    and p.get("system") == "cps1"
+                    and p.get("game") == "sf2"
+                    and p.get("title") == "Street Fighter II: The World Warrior"
+                ),
+                f"Missing .mra playing event; got {self.mqtt.snapshot()}",
+            )
+            meta_evt = self.mqtt.wait_for(
+                lambda t, p: t == "system/playing/mister"
+                and p.get("status") == "sync_meta"
+                and p.get("game") == "sf2"
+            )
+            self.assertIsNotNone(meta_evt, f"Missing MiSTer sync_meta from .nvm; got {self.mqtt.snapshot()}")
+            self.assertEqual(meta_evt["hiscores"][0]["score"], "50,000")
+            self.assertEqual(meta_evt["hiscores"][0]["tag"], "RYU")
+
+            # 4. Open OSD file selector mid-game to hover `1941`, then CANCEL (`FILESELECT="cancelled"`) -> restores `playing` `sf2`!
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "1")
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "active")
+            write_text(os.path.join(tmp_dir, "FULLPATH"), "_Arcade")
+            write_text(os.path.join(tmp_dir, "CURRENTPATH"), "1941 Counter Attack")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "browsing"
+                    and p.get("game") == "1941"
+                ),
+                f"Missing mid-game OSD browsing event; got {self.mqtt.snapshot()}",
+            )
+
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "cancelled")
+            write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "0")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "playing"
+                    and p.get("game") == "sf2"
+                ),
+                f"Cancelled OSD did not restore active playing game; got {self.mqtt.snapshot()}",
+            )
+
+            # 5. Mid-game `.nvm` flush during OSD `MENU_SAVE_CHECK` -> live `celebrate: highscore`!
+            self.mqtt.clear()
+            time.sleep(0.05)
+            write_bytes(sf2_nvm, make_sf2_hi_bytes(980000, "KEN"))
+            live_cel = self.mqtt.wait_for(
+                lambda t, p: t == "system/playing/mister"
+                and p.get("status") == "celebrate"
+                and p.get("kind") == "highscore"
+                and p.get("game") == "sf2",
+                timeout=4.0,
+            )
+            self.assertIsNotNone(live_cel, f"Missing live mid-game .nvm celebration; got {self.mqtt.snapshot()}")
+            self.assertEqual(live_cel["score"], "980,000")
+            self.assertEqual(live_cel["tag"], "KEN")
+            self.assertEqual(live_cel["rank"], 1)
+
+            # 6. Return to `CORENAME="MENU"` -> `stopped` and ZERO duplicate celebration!
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "OSD_VISIBLE"), "0")
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "")
+            write_text(os.path.join(tmp_dir, "STARTPATH"), "")
+            write_text(os.path.join(tmp_dir, "GAMEID"), "")
+            write_text(os.path.join(tmp_dir, "RBFNAME"), "MENU")
+            write_text(os.path.join(tmp_dir, "CORENAME"), "MENU")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(lambda t, p: t == "system/playing/mister" and p.get("status") == "stopped"),
+                f"Missing stopped event on return to MENU; got {self.mqtt.snapshot()}",
+            )
+            time.sleep(0.55)
+            dup_cels = [
+                p
+                for t, p in self.mqtt.snapshot()
+                if t == "system/playing/mister" and isinstance(p, dict) and p.get("status") == "celebrate"
+            ]
+            self.assertEqual(dup_cels, [], f"Duplicate celebration emitted on stop after live OSD flush: {dup_cels}")
+
+            # 7. Launch console `.mgl` shortcut (`_Favorites/Super Mario World.mgl` -> `system="snes"`)
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, "FILESELECT"), "selected")
+            write_text(os.path.join(tmp_dir, "FULLPATH"), "_Favorites/Super Mario World.mgl")
+            write_text(os.path.join(tmp_dir, "STARTPATH"), "_Favorites/Super Mario World.mgl")
+            write_text(os.path.join(tmp_dir, "RBFNAME"), "SNES")
+            write_text(os.path.join(tmp_dir, "CORENAME"), "SNES")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "playing"
+                    and p.get("system") == "snes"
+                    and p.get("game") == "Super Mario World (USA)"
+                    and p.get("title") == "Super Mario World"
+                ),
+                f"Missing console .mgl playing event; got {self.mqtt.snapshot()}",
+            )
+
+            # 8. `MiSTer_SAM` attract mode active -> downgraded to `status="browsing"` (0 Showcase video transcode!)
+            self.mqtt.clear()
+            write_text(os.path.join(tmp_dir, ".SAM_tmp"), "active\n")
+            write_text(os.path.join(tmp_dir, "SAM_Game.txt"), "1941\n")
+            write_text(os.path.join(tmp_dir, "STARTPATH"), "_Arcade/1941 Counter Attack.mra")
+            write_text(os.path.join(tmp_dir, "RBFNAME"), "jtcps1")
+            write_text(os.path.join(tmp_dir, "CORENAME"), "1941")
+            self.assertIsNotNone(
+                self.mqtt.wait_for(
+                    lambda t, p: t == "system/playing/mister"
+                    and p.get("status") == "browsing"
+                    and p.get("system") == "cps1"
+                    and p.get("game") == "1941"
+                ),
+                f"MiSTer_SAM did not downgrade attract demo to browsing; got {self.mqtt.snapshot()}",
+            )
+            sam_playing = [
+                p
+                for t, p in self.mqtt.snapshot()
+                if t == "system/playing/mister" and isinstance(p, dict) and p.get("status") == "playing"
+            ]
+            self.assertEqual(sam_playing, [], f"MiSTer_SAM leaked a playing event: {sam_playing}")
+
+            # 9. `Action 2` (Check Logs) fetches `/tmp/arcadematrix_daemon.log`
+            r_log = subprocess.run(
+                ["bash", install_sh],
+                input="10.0.0.16\n2\n5\n\n\n",
+                capture_output=True,
+                text=True,
+                env=m_env,
+                timeout=15,
+            )
+            self.assertEqual(r_log.returncode, 0, f"install.sh MiSTer Action 2 failed:\n{r_log.stdout}\n{r_log.stderr}")
+            self.assertIn("mode=MiSTer FPGA", r_log.stdout)
+            self.assertIn("PUB ok", r_log.stdout)
+        finally:
+            stop_sandbox_daemons(m_root)
 
 
 if __name__ == "__main__":
