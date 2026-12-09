@@ -130,7 +130,7 @@ Compra siempre **paneles LED RGB de interior (`Indoor HUB75` / `HUB75E`)** (evit
    ```
    *(Si el tamaño de tus paneles difiere del `128×32` = `2× 64×32` por defecto, edita también `config/hardware.json` — p. ej. para `256×64` con `2× 128×64`, pon `"width": 128, "height": 64, "chainLength": 2`).*
 3. **Flashea el firmware en 1 clic** en **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** desde Chrome o Edge (`Standard ESP32`, `ESP32-S3 (N16R8 / N8R8)`, o `Waveshare ESP32-S3 (N32R16V)`).
-4. **Inserta la MicroSD y enciende**: el DMD se conectará a tu Wi-Fi y mostrará su IP. Abre **`http://arcadematrix.local`** (o `http://<IP_MOSTRADA>`) en el móvil o PC para manejarlo todo al instante (relojes, clima, subida de GIFs sin sacar la SD, [sincronización con Recalbox / Batocera](FRONTEND_SYNC_ES.md)).
+4. **Inserta la MicroSD y enciende**: el DMD se conectará a tu Wi-Fi y mostrará su IP. Abre **`http://arcadematrix.local`** (o `http://<IP_MOSTRADA>`) en el móvil o PC para manejarlo todo al instante (relojes, clima, subida de GIFs sin sacar la SD, [sincronización con Recalbox / Batocera / RetroPie / MiSTer FPGA](FRONTEND_SYNC_ES.md)).
 
 ---
 
@@ -152,9 +152,9 @@ Todas las herramientas opcionales para PC, Mac, Linux y consolas retro están re
 
 Descomprime `ArcadeMatrix-tools.zip` en tu ordenador para utilizar las herramientas incluidas en `ArcadeMatrix-tools/`:
 
-1. **`recalbox_daemon/` — Sincronizar Recalbox, Batocera y RetroPie (Marquesinas + Récords + Showcase)**
-   - **Para qué sirve**: Muestra las marquesinas de sistema y juego en `0 ms` al navegar por la consola, lanza fichas animadas y vídeos Showcase en partida, y celebra tus nuevos récords High-Score a 60 FPS al salir del juego (~3.100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS decodificados de serie sin binarios externos).
-   - **Cómo usarlo**: Ejecuta `recalbox_daemon/install.ps1` (Windows PowerShell) o `./recalbox_daemon/install.sh` (macOS / Linux) — o `rpi_emulationstation_base_os_setup.sh` en RetroPie/Linux — e introduce la IP de tu consola + la IP de tu ArcadeMatrix.
+1. **`recalbox_daemon/` — Sincronizar Recalbox, Batocera, RetroPie y MiSTer FPGA (Marquesinas + Récords + Showcase)**
+   - **Para qué sirve**: Muestra las marquesinas de sistema y juego en `0 ms` al navegar por la consola o el OSD de MiSTer, lanza fichas animadas y vídeos Showcase en partida, y celebra tus nuevos récords High-Score a 60 FPS (~3.100 ROMs MAME/FBNeo `.hi`, `.nvm` de MiSTer / `.sav` de Neo-Geo y NVRAM decodificados de serie sin binarios externos).
+   - **Cómo usarlo**: Ejecuta `recalbox_daemon/install.ps1` (Windows PowerShell) o `./recalbox_daemon/install.sh` (macOS / Linux) — o `rpi_emulationstation_base_os_setup.sh` en RetroPie/MiSTer — e introduce la IP de tu consola + la IP de tu ArcadeMatrix.
 2. **`pixelcade_sync/` — Descargar Marquesinas Oficiales de Pixelcade en la MicroSD**
    - **Para qué sirve**: Descarga y organiza automáticamente en tu tarjeta MicroSD la colección oficial de marquesinas arcade y consolas de Pixelcade.
    - **Cómo usarlo**: Conecta la MicroSD al ordenador y ejecuta `pixelcade_sync/pixelcade_sync.ps1` (Windows) o `./pixelcade_sync/pixelcade_sync.sh` (macOS / Linux) indicando la unidad de la tarjeta SD.
