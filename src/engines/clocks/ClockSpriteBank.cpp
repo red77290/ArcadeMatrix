@@ -29,19 +29,19 @@ SpriteFrameRef marioClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
     ref.maskColor = _MASK;
     switch (sprite) {
         case CameoSprite::MARIO_IDLE:
-            ref.pixels565 = MARIO_IDLE; ref.w = 13; ref.h = 16; break;
+            ref.packed4bpp = MARIO_IDLE; ref.palette = MARIO_HERO_PAL; ref.w = 13; ref.h = 16; break;
         case CameoSprite::MARIO_RUN: {
             uint8_t idx = frameIndex % 3;
-            ref.pixels565 = MARIO_RUN[idx]; ref.w = MARIO_RUN_W[idx]; ref.h = 16; break;
+            ref.packed4bpp = MARIO_RUN[idx]; ref.palette = MARIO_HERO_PAL; ref.w = MARIO_RUN_W[idx]; ref.h = 16; break;
         }
         case CameoSprite::MARIO_JUMP:
-            ref.pixels565 = MARIO_JUMP; ref.w = 17; ref.h = 16; break;
+            ref.packed4bpp = MARIO_JUMP; ref.palette = MARIO_HERO_PAL; ref.w = 17; ref.h = 16; break;
         case CameoSprite::GOLD_COIN:
-            ref.pixels565 = GOLD_COIN; ref.w = 8; ref.h = 8; break;
+            ref.packed4bpp = GOLD_COIN; ref.palette = MARIO_SCENE_PAL; ref.w = 8; ref.h = 8; break;
         case CameoSprite::KOOPA_SHELL:
-            ref.pixels565 = KOOPA_SHELL; ref.w = KOOPA_SHELL_W; ref.h = KOOPA_SHELL_H; break;
+            ref.packed4bpp = KOOPA_SHELL; ref.palette = MARIO_SCENE_PAL; ref.w = KOOPA_SHELL_W; ref.h = KOOPA_SHELL_H; break;
         case CameoSprite::GROUND_TILE_MARIO:
-            ref.pixels565 = GROUND; ref.w = 8; ref.h = 8; break;
+            ref.packed4bpp = GROUND; ref.palette = MARIO_SCENE_PAL; ref.w = 8; ref.h = 8; break;
         default: break;
     }
     return ref;
@@ -56,14 +56,19 @@ SpriteFrameRef sonicClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
             ref.indexedPixels = SONIC_SMS_RUN_PIXELS[frameIndex & 3U];
             ref.palette = SONIC_SMS_IDLE_PAL; ref.w = 20; ref.h = 24; break;
         case CameoSprite::SONIC_MD_RUN:
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
             ref.indexedPixels = SONIC_MD_RUN_PIXELS[frameIndex & 3U];
             ref.palette = SONIC_MD_IDLE_PAL; ref.w = 32; ref.h = 36; break;
+#else
+            ref.indexedPixels = SONIC_SMS_RUN_PIXELS[frameIndex & 3U];
+            ref.palette = SONIC_SMS_IDLE_PAL; ref.w = 20; ref.h = 24; break;
+#endif
         case CameoSprite::SONIC_MD_BALL:
             ref.indexedPixels = SONIC_MD_BALL_PIXELS[frameIndex & 3U];
             ref.palette = SONIC_MD_IDLE_PAL; ref.w = 24; ref.h = 24; break;
         case CameoSprite::SONIC_RING:
-            ref.indexedPixels = SONIC_RING_PIXELS[frameIndex & 3U];
-            ref.palette = SONIC_RING_PALS[frameIndex & 3U]; ref.w = 16; ref.h = 16; break;
+            ref.packed4bpp = SONIC_RING_PIXELS[frameIndex & 3U];
+            ref.palette = SONIC_RING_PAL; ref.w = 16; ref.h = 16; break;
         default: break;
     }
     return ref;
@@ -73,28 +78,29 @@ SpriteFrameRef megamanClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) 
     using namespace MegamanAssets;
     SpriteFrameRef ref;
     ref.maskColor = MASK;
+    ref.palette = MEGAMAN_PAL;
     switch (sprite) {
         case CameoSprite::MEGAMAN_RUN:
             if ((frameIndex & 1U) == 0U) {
-                ref.pixels565 = MEGAMAN_RUN1; ref.w = MEGAMAN_RUN1_W; ref.h = MEGAMAN_RUN1_H;
+                ref.packed4bpp = MEGAMAN_RUN1; ref.w = MEGAMAN_RUN1_W; ref.h = MEGAMAN_RUN1_H;
             } else {
-                ref.pixels565 = MEGAMAN_RUN2; ref.w = MEGAMAN_RUN2_W; ref.h = MEGAMAN_RUN2_H;
+                ref.packed4bpp = MEGAMAN_RUN2; ref.w = MEGAMAN_RUN2_W; ref.h = MEGAMAN_RUN2_H;
             }
             break;
         case CameoSprite::MEGAMAN_SHOOT:
-            ref.pixels565 = MEGAMAN_SHOOT; ref.w = MEGAMAN_SHOOT_W; ref.h = MEGAMAN_SHOOT_H; break;
+            ref.packed4bpp = MEGAMAN_SHOOT; ref.w = MEGAMAN_SHOOT_W; ref.h = MEGAMAN_SHOOT_H; break;
         case CameoSprite::MEGAMAN_JUMP_SHOOT:
-            ref.pixels565 = MEGAMAN_JUMP_SHOOT; ref.w = MEGAMAN_JUMP_SHOOT_W; ref.h = MEGAMAN_JUMP_SHOOT_H; break;
+            ref.packed4bpp = MEGAMAN_JUMP_SHOOT; ref.w = MEGAMAN_JUMP_SHOOT_W; ref.h = MEGAMAN_JUMP_SHOOT_H; break;
         case CameoSprite::BUSTER_BULLET:
-            ref.pixels565 = BUSTER_BULLET; ref.w = BULLET_W; ref.h = BULLET_H; break;
+            ref.packed4bpp = BUSTER_BULLET; ref.w = BULLET_W; ref.h = BULLET_H; break;
         case CameoSprite::HIT_SPARK:
-            ref.pixels565 = HIT_SPARK; ref.w = SPARK_W; ref.h = SPARK_H; break;
+            ref.packed4bpp = HIT_SPARK; ref.w = SPARK_W; ref.h = SPARK_H; break;
         case CameoSprite::METOOL_SLEEP:
-            ref.pixels565 = METOOL_SLEEP; ref.w = METOOL_W; ref.h = METOOL_H; break;
+            ref.packed4bpp = METOOL_SLEEP; ref.w = METOOL_W; ref.h = METOOL_H; break;
         case CameoSprite::METOOL_PEEK:
-            ref.pixels565 = METOOL_PEEK; ref.w = METOOL_W; ref.h = METOOL_H; break;
+            ref.packed4bpp = METOOL_PEEK; ref.w = METOOL_W; ref.h = METOOL_H; break;
         case CameoSprite::GROUND_TILE_MEGAMAN:
-            ref.pixels565 = GROUND_TILE; ref.w = GROUND_TILE_W; ref.h = GROUND_TILE_H; break;
+            ref.packed4bpp = GROUND_TILE; ref.w = GROUND_TILE_W; ref.h = GROUND_TILE_H; break;
         default: break;
     }
     return ref;
@@ -157,8 +163,38 @@ SpriteFrameRef getCameoFrame(CameoSprite sprite, uint8_t frameIndex) {
     return SpriteFrameRef{};
 }
 
+void blitPacked4bpp(IDrawingSurface* surface, const uint16_t* palette, const uint8_t* packedPixels,
+                    int16_t w, int16_t h, int16_t x, int16_t y,
+                    bool transparent, bool flipH) {
+    if (!surface || !palette || !packedPixels || w <= 0 || h <= 0) return;
+    const int16_t panelW = surface->width();
+    const int16_t panelH = surface->height();
+
+    for (int16_t row = 0; row < h; ++row) {
+        const int16_t py = y + row;
+        if (py < 0 || py >= panelH) continue;
+        const int32_t rowBase = static_cast<int32_t>(row) * static_cast<int32_t>(w);
+        for (int16_t col = 0; col < w; ++col) {
+            const int16_t px = x + col;
+            if (px < 0 || px >= panelW) continue;
+            const int16_t srcCol = flipH ? static_cast<int16_t>(w - 1 - col) : col;
+            const int32_t linearIdx = rowBase + srcCol;
+            const uint8_t packed = pgm_read_byte(&packedPixels[linearIdx >> 1]);
+            const uint8_t idx = (linearIdx & 1) ? static_cast<uint8_t>(packed & 0x0FU)
+                                                : static_cast<uint8_t>(packed >> 4);
+            if (transparent && idx == 0U) continue;
+            surface->drawPixel(px, py, pgm_read_word(&palette[idx]));
+        }
+    }
+}
+
 void blitSprite(IDrawingSurface* surface, const SpriteFrameRef& ref, int16_t x, int16_t y, bool flipH) {
     if (!surface || !ref.isValid()) return;
+    if (ref.packed4bpp != nullptr && ref.palette != nullptr) {
+        blitPacked4bpp(surface, ref.palette, ref.packed4bpp, ref.w, ref.h, x, y, true, flipH);
+        return;
+    }
+
     const int16_t panelW = surface->width();
     const int16_t panelH = surface->height();
 

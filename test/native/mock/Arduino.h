@@ -19,6 +19,16 @@
 typedef bool boolean;
 typedef uint8_t byte;
 
+#ifndef PROGMEM
+#define PROGMEM
+#endif
+#ifndef pgm_read_byte
+#define pgm_read_byte(addr) (*(reinterpret_cast<const uint8_t*>(addr)))
+#endif
+#ifndef pgm_read_word
+#define pgm_read_word(addr) (*(reinterpret_cast<const uint16_t*>(addr)))
+#endif
+
 // Virtual clock for deterministic testing, initialized to real clock
 inline uint64_t& getVirtualTimeOffset() {
     static uint64_t offset = 0;

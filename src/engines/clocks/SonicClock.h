@@ -86,6 +86,7 @@ private:
     float jumpT = 0.0f;
 
     void blitSprite(const uint16_t* palette, const uint8_t* pixels, int w, int h, int x, int y, bool flipH = false);
+    void blitSprite4bpp(const uint16_t* palette, const uint8_t* packedPixels, int w, int h, int x, int y, bool flipH = false);
     void drawArcadeDigit(int x, int y, char c, uint16_t color, int scale);
     void drawArcadeTime(int startX, int startY, const char* str, uint16_t color, int scale);
     void drawGreenHillGround(int w, int h, int gHeight);

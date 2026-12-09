@@ -38,8 +38,8 @@ SpriteFrameRef sonicClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
             ref.h = 24;
             break;
         case CameoSprite::SONIC_RING:
-            ref.indexedPixels = SONIC_RING_PIXELS[frameIndex & 3U];
-            ref.palette = SONIC_RING_PALS[frameIndex & 3U];
+            ref.packed4bpp = SONIC_RING_PIXELS[frameIndex & 3U];
+            ref.palette = SONIC_RING_PAL;
             ref.w = 16;
             ref.h = 16;
             break;
@@ -75,6 +75,15 @@ void SonicClock::blitSprite(const uint16_t* palette, const uint8_t* pixels, int 
             matrix->drawPixel(px, py, pgm_read_word(&palette[idx]));
         }
     }
+}
+
+void SonicClock::blitSprite4bpp(const uint16_t* palette, const uint8_t* packedPixels, int w, int h, int x, int y, bool flipH) {
+    ClockSpriteBank::blitPacked4bpp(
+        matrix, palette, packedPixels,
+        static_cast<int16_t>(w), static_cast<int16_t>(h),
+        static_cast<int16_t>(x), static_cast<int16_t>(y),
+        true, flipH
+    );
 }
 
 void SonicClock::drawArcadeDigit(int x, int y, char c, uint16_t color, int scale) {
@@ -523,7 +532,7 @@ void SonicClock::update() {
     snprintf(timeBuf, sizeof(timeBuf), "%s:%s", shownHH, shownMM);
     uint16_t yellowTime = matrix->color565(252, 224, 0);
 
-    const uint16_t* ringPal = SONIC_RING_PALS[ringFrame % 4];
+    const uint16_t* ringPal = SONIC_RING_PAL;
     const uint8_t* ringPix = SONIC_RING_PIXELS[ringFrame % 4];
 
     if (isPortrait) {
@@ -534,12 +543,12 @@ void SonicClock::update() {
 
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
             // Monitor box sitting squarely on Platform 1 (y=70, monitor height 32 -> y=38)
-            blitSprite(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 16, 70 - 32, false);
+            blitSprite4bpp(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 16, 70 - 32, false);
 #endif
 
             // Rotating golden rings floating above platforms
-            blitSprite(ringPal, ringPix, 16, 16, 20, 110, false);
-            blitSprite(ringPal, ringPix, 16, 16, 28, 170, false);
+            blitSprite4bpp(ringPal, ringPix, 16, 16, 20, 110, false);
+            blitSprite4bpp(ringPal, ringPix, 16, 16, 28, 170, false);
 
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
             // Motobug patrol on bottom ground
@@ -559,7 +568,7 @@ void SonicClock::update() {
             drawArcadeTime(timeX, 23, shownMM, yellowTime, 2);
 
             // Rotating golden ring floating on Platform 2
-            blitSprite(ringPal, ringPix, 16, 16, (w - 16) / 2, 68, false);
+            blitSprite4bpp(ringPal, ringPix, 16, 16, (w - 16) / 2, 68, false);
         }
 
         // Sonic during minute reward sequence
@@ -579,13 +588,13 @@ void SonicClock::update() {
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
         // --- 256x64 Layout ---
         // Item Monitor box (x=52, y=64-16-32=16)
-        blitSprite(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 52, 16, false);
+        blitSprite4bpp(SONIC_ITEM_BOX_PAL, SONIC_ITEM_BOX_PIXELS, SONIC_ITEM_BOX_W, SONIC_ITEM_BOX_H, 52, 16, false);
 
         // Symmetrically Centered Arcade Time (scale 4 = 88px wide, centered at 84)
         drawArcadeTime(84, 15, timeBuf, yellowTime, 4);
 
         // Rotating golden ring (x=178, y=22)
-        blitSprite(ringPal, ringPix, 16, 16, 178, 22, false);
+        blitSprite4bpp(ringPal, ringPix, 16, 16, 178, 22, false);
 
         // Badnik Motobug on far right with smooth patrol
         int motoX = 208 + (int)motoOffset;
@@ -607,7 +616,7 @@ void SonicClock::update() {
         }
 #else
         // 128x64 layout on esp32dev: centered scale-3 time + ring + SMS Sonic
-        blitSprite(ringPal, ringPix, 16, 16, 10, 16, false);
+        blitSprite4bpp(ringPal, ringPix, 16, 16, 10, 16, false);
         drawArcadeTime((w - 66) / 2, 16, timeBuf, yellowTime, 3);
         if (phase != Phase::Idle) {
             if (phase == Phase::JumpStrike || phase == Phase::Impact) {
@@ -620,7 +629,7 @@ void SonicClock::update() {
     } else {
         // --- 128x32 Layout ---
         // Rotating golden ring on left (x=10, y=6)
-        blitSprite(ringPal, ringPix, 16, 16, 10, 6, false);
+        blitSprite4bpp(ringPal, ringPix, 16, 16, 10, 6, false);
 
         // Symmetrically Centered Arcade Time (scale 3 = 66px wide, centered at 31)
         drawArcadeTime(31, 6, timeBuf, yellowTime, 3);

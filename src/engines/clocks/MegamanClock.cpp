@@ -11,50 +11,51 @@ namespace ClockSpriteBank {
 SpriteFrameRef megamanClockGetSpriteRef(CameoSprite sprite, uint8_t frameIndex) {
     SpriteFrameRef ref;
     ref.maskColor = MASK;
+    ref.palette = MEGAMAN_PAL;
     switch (sprite) {
         case CameoSprite::MEGAMAN_RUN:
             if ((frameIndex & 1U) == 0U) {
-                ref.pixels565 = MEGAMAN_RUN1;
+                ref.packed4bpp = MEGAMAN_RUN1;
                 ref.w = MEGAMAN_RUN1_W;
                 ref.h = MEGAMAN_RUN1_H;
             } else {
-                ref.pixels565 = MEGAMAN_RUN2;
+                ref.packed4bpp = MEGAMAN_RUN2;
                 ref.w = MEGAMAN_RUN2_W;
                 ref.h = MEGAMAN_RUN2_H;
             }
             break;
         case CameoSprite::MEGAMAN_SHOOT:
-            ref.pixels565 = MEGAMAN_SHOOT;
+            ref.packed4bpp = MEGAMAN_SHOOT;
             ref.w = MEGAMAN_SHOOT_W;
             ref.h = MEGAMAN_SHOOT_H;
             break;
         case CameoSprite::MEGAMAN_JUMP_SHOOT:
-            ref.pixels565 = MEGAMAN_JUMP_SHOOT;
+            ref.packed4bpp = MEGAMAN_JUMP_SHOOT;
             ref.w = MEGAMAN_JUMP_SHOOT_W;
             ref.h = MEGAMAN_JUMP_SHOOT_H;
             break;
         case CameoSprite::BUSTER_BULLET:
-            ref.pixels565 = BUSTER_BULLET;
+            ref.packed4bpp = BUSTER_BULLET;
             ref.w = BULLET_W;
             ref.h = BULLET_H;
             break;
         case CameoSprite::HIT_SPARK:
-            ref.pixels565 = HIT_SPARK;
+            ref.packed4bpp = HIT_SPARK;
             ref.w = SPARK_W;
             ref.h = SPARK_H;
             break;
         case CameoSprite::METOOL_SLEEP:
-            ref.pixels565 = METOOL_SLEEP;
+            ref.packed4bpp = METOOL_SLEEP;
             ref.w = METOOL_W;
             ref.h = METOOL_H;
             break;
         case CameoSprite::METOOL_PEEK:
-            ref.pixels565 = METOOL_PEEK;
+            ref.packed4bpp = METOOL_PEEK;
             ref.w = METOOL_W;
             ref.h = METOOL_H;
             break;
         case CameoSprite::GROUND_TILE_MEGAMAN:
-            ref.pixels565 = GROUND_TILE;
+            ref.packed4bpp = GROUND_TILE;
             ref.w = GROUND_TILE_W;
             ref.h = GROUND_TILE_H;
             break;
@@ -89,21 +90,13 @@ void MegamanClock::draw(const TimeData& t) {
     storedTime = t;
 }
 
-void MegamanClock::blitSprite(const uint16_t* data, int w, int h, int x, int y, bool transparent, bool flipH) {
-    if (!matrix || !data) return;
-    const int panelW = matrix->width();
-    const int panelH = matrix->height();
-    for (int row = 0; row < h; row++) {
-        int py = y + row;
-        if (py < 0 || py >= panelH) continue;
-        for (int col = 0; col < w; col++) {
-            int px = x + (flipH ? (w - 1 - col) : col);
-            if (px < 0 || px >= panelW) continue;
-            uint16_t c = data[row * w + col];
-            if (transparent && c == MASK) continue;
-            matrix->drawPixel(px, py, c);
-        }
-    }
+void MegamanClock::blitSprite(const uint8_t* packedPixels, int w, int h, int x, int y, bool transparent, bool flipH) {
+    ClockSpriteBank::blitPacked4bpp(
+        matrix, MEGAMAN_PAL, packedPixels,
+        static_cast<int16_t>(w), static_cast<int16_t>(h),
+        static_cast<int16_t>(x), static_cast<int16_t>(y),
+        transparent, flipH
+    );
 }
 
 void MegamanClock::drawCapcomDigit(int x, int y, char c, uint16_t color) {
@@ -709,7 +702,7 @@ void MegamanClock::update() {
         if (isJumping) {
             blitSprite(MEGAMAN_JUMP, MEGAMAN_JUMP_W, MEGAMAN_JUMP_H, (int)megamanX, (int)megamanY, true, flipH);
         } else {
-            const uint16_t* runSprite;
+            const uint8_t* runSprite;
             int rw, rh;
             switch (runFrame % 4) {
                 case 0:
