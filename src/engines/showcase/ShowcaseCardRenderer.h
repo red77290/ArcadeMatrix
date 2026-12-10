@@ -32,6 +32,13 @@ struct ShowcaseCardData {
     bool hasData = false;
     bool hasPoster = false;
     bool hasVideoFrame = false;
+
+    inline void reset() noexcept {
+        memset(this, 0, sizeof(*this));
+        badgeColor565 = 0xFD20;
+        posterW = 32;
+        posterH = 32;
+    }
 };
 
 /**

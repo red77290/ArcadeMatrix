@@ -1,7 +1,51 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.15",
+  "latest_version": "v4.3.16",
   "posts": [
+    {
+      "version": "v4.3.16",
+      "date": "2026-12-10",
+      "channel": "stable",
+      "tags": ["FIX"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.16",
+      "title": {
+        "en": "Fix esp32dev ShowcaseWkr Stack Reboot on Rotation & MarioClock 128x32 RunOut",
+        "fr": "Correction du Reboot Stack ShowcaseWkr sur esp32dev en Rotation & MarioClock 128x32",
+        "es": "Corrección del Reinicio ShowcaseWkr en esp32dev al Rotar y MarioClock 128x32"
+      },
+      "summary": {
+        "en": "Eliminates Classic ESP32 (esp32dev) ShowcaseWkr stack canary reboots during rotation to Media Showcase by cutting the discovery/acquisition call stack by > 3.1 KB (4,960 B down to ~1,824 B out of 5,120 B), and fixes MarioClock 128x32 so Mario runs forward off the right edge of the display.",
+        "fr": "Élimine les reboots stack canary ShowcaseWkr sur ESP32 classique (esp32dev) lors des rotations vers Media Showcase en réduisant la pile de découverte/acquisition de plus de 3,1 Ko (de 4 960 o à ~1 824 o sur 5 120 o), et corrige l'horloge Mario 128x32 pour que Mario sorte vers la droite.",
+        "es": "Elimina los reinicios por desbordamiento de pila ShowcaseWkr en ESP32 clásico (esp32dev) al rotar hacia Media Showcase reduciendo la pila de descubrimiento/adquisición en > 3,1 KB (de 4 960 B a ~1 824 B de 5 120 B), y corrige el reloj Mario 128x32 para que Mario salga corriendo hacia la derecha."
+      },
+      "before_after": {
+        "before": {
+          "en": "On esp32dev, rotating to Media Showcase stacked runWorkerLoop (1,184 B) + acquireItemViaMqtt (1,808 B) + verifyShowcaseHealthHttp (1,056 B) + lwIP/malloc (464 B) = 4,960 B on the 5,120 B ShowcaseWkr stack, triggering a stack canary reboot. In 128x32 MarioClock, Mario also slid backward after kicking the shell.",
+          "fr": "Sur esp32dev, la rotation vers Media Showcase empilait runWorkerLoop (1 184 o) + acquireItemViaMqtt (1 808 o) + verifyShowcaseHealthHttp (1 056 o) + lwIP/malloc (464 o) = 4 960 o sur la stack de 5 120 o de ShowcaseWkr, déclenchant un reboot canary. Sur l'horloge Mario 128x32, Mario repartait aussi en marche arrière.",
+          "es": "En esp32dev, al rotar a Media Showcase se apilaban runWorkerLoop (1 184 B) + acquireItemViaMqtt (1 808 B) + verifyShowcaseHealthHttp (1 056 B) + lwIP/malloc (464 B) = 4 960 B en la pila de 5 120 B de ShowcaseWkr, provocando un reinicio. En MarioClock 128x32, Mario también retrocedía tras patear el caparazón."
+        },
+        "after": {
+          "en": "Transient RAII heap buffers, in-place struct reset(), and noinline JSON helpers drop peak ShowcaseWkr stack to ~1,824 B (> 3.2 KB free margin) while shrinking Flash by 288 B, and MarioClock 128x32 runs forward off-screen with full ESP32/RPi parity.",
+          "fr": "Tampons heap transitoires RAII, reset() en place et helpers JSON noinline ramènent le pic de pile ShowcaseWkr à ~1 824 o (> 3,2 Ko de marge libre) tout en réduisant la Flash de 288 o, et MarioClock 128x32 sort désormais vers la droite en parité ESP32/RPi.",
+          "es": "Búferes heap transitorios RAII, reset() in-place y helpers JSON noinline reducen el pico de pila de ShowcaseWkr a ~1 824 B (> 3,2 KB libres) ahorrando 288 B de Flash, y MarioClock 128x32 corre hacia la derecha en paridad ESP32/RPi."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX (esp32dev `ShowcaseWkr` Stack Overflow) — Cut `runWorkerLoop` (`1,184 B -> < 96 B`), `acquireItemViaMqtt` (`1,808 B -> 720 B`), `acquireItemViaHttp` (`1,600 B -> 800 B`), and `verifyShowcaseHealthHttp` (`1,056 B -> 112 B`), freeing `> 3.1 KB` on the `5,120 B` worker stack.",
+          "FIX (`MarioClock` 128×32 `Phase::RunOut`) — Mario now runs forward off the right edge (`runnerX += pace * dt`) matching `ArcadeMatrix_RPI` instead of moonwalking backward."
+        ],
+        "fr": [
+          "FIX (Stack Overflow `ShowcaseWkr` sur esp32dev) — Réduction de `runWorkerLoop` (`1 184 o -> < 96 o`), `acquireItemViaMqtt` (`1 808 o -> 720 o`), `acquireItemViaHttp` (`1 600 o -> 800 o`) et `verifyShowcaseHealthHttp` (`1 056 o -> 112 o`), libérant `> 3,1 Ko` sur la stack de `5 120 o`.",
+          "FIX (`MarioClock` 128×32 `Phase::RunOut`) — Mario continue désormais tout droit vers le bord droit (`runnerX += pace * dt`) en parité avec `ArcadeMatrix_RPI` au lieu de repartir en marche arrière."
+        ],
+        "es": [
+          "FIX (Desbordamiento de Pila `ShowcaseWkr` en esp32dev) — Reducción de `runWorkerLoop` (`1 184 B -> < 96 B`), `acquireItemViaMqtt` (`1 808 B -> 720 B`), `acquireItemViaHttp` (`1 600 B -> 800 B`) y `verifyShowcaseHealthHttp` (`1 056 B -> 112 B`), liberando `> 3,1 KB` en la pila de `5 120 B`.",
+          "FIX (`MarioClock` 128×32 `Phase::RunOut`) — Mario corre ahora hacia el borde derecho (`runnerX += pace * dt`) igual que en `ArcadeMatrix_RPI` en lugar de deslizarse hacia atrás."
+        ]
+      }
+    },
     {
       "version": "v4.3.15",
       "date": "2026-12-09",

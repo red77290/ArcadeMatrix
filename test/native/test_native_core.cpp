@@ -6401,6 +6401,34 @@ void test_hub75_signal_damping_config_contract_and_non_regression(void) {
     TEST_ASSERT_TRUE(fsyncCpp.find("probeLocalOfflineShowcaseOnSd") != std::string::npos);
     const std::string mainCpp = readRepoFileForNativeTest("src/main.cpp");
     TEST_ASSERT_TRUE(mainCpp.find("SET_LOOP_TASK_STACK_SIZE(12 * 1024)") != std::string::npos);
+
+    // 8. ShowcaseWkr stack non-regression guard (esp32dev 5120B worker stack during rotation + mDNS health check)
+    engines::showcase::ShowcaseCardData dirtyCard;
+    strncpy(dirtyCard.title, "Super Mario World", sizeof(dirtyCard.title) - 1);
+    dirtyCard.badgeColor565 = 0x1234;
+    dirtyCard.posterW = 64;
+    dirtyCard.posterH = 64;
+    dirtyCard.hasData = true;
+    dirtyCard.hasPoster = true;
+    dirtyCard.hasVideoFrame = true;
+    dirtyCard.reset();
+    TEST_ASSERT_EQUAL_STRING("", dirtyCard.title);
+    TEST_ASSERT_EQUAL_HEX16(0xFD20, dirtyCard.badgeColor565);
+    TEST_ASSERT_EQUAL_UINT16(32, dirtyCard.posterW);
+    TEST_ASSERT_EQUAL_UINT16(32, dirtyCard.posterH);
+    TEST_ASSERT_FALSE(dirtyCard.hasData);
+    TEST_ASSERT_FALSE(dirtyCard.hasPoster);
+    TEST_ASSERT_FALSE(dirtyCard.hasVideoFrame);
+
+    const std::string discCpp = readRepoFileForNativeTest("src/core/net/ShowcaseDiscovery.cpp");
+    const std::string showcaseCpp = readRepoFileForNativeTest("src/engines/MediaShowcaseEngines.cpp");
+    TEST_ASSERT_TRUE(discCpp.find("char rxBuf[768];") == std::string::npos);
+    TEST_ASSERT_TRUE(discCpp.find("ScopedHealthBuf") != std::string::npos);
+    TEST_ASSERT_TRUE(showcaseCpp.find("ScopedTurnScratch") != std::string::npos);
+    TEST_ASSERT_TRUE(showcaseCpp.find("parseMqttReadyTopicPayload") != std::string::npos);
+    TEST_ASSERT_TRUE(showcaseCpp.find("parseShowcaseHttpNextStream") != std::string::npos);
+    TEST_ASSERT_TRUE(showcaseCpp.find("outCard = CardSnapshot{};") == std::string::npos);
+    TEST_ASSERT_TRUE(showcaseCpp.find("outInfo = AcquiredItemInfo{};") == std::string::npos);
 }
 
 // =========================================================================

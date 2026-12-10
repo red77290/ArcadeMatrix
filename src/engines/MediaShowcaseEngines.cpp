@@ -1644,6 +1644,186 @@ bool openRawHttpSession(
     }
     return true;
 }
+
+__attribute__((noinline)) bool parseMqttStatusTopicPayload(
+    net::RawMqttSocket& mqttCli,
+    const std::atomic<bool>& wantActive,
+    size_t payloadLen,
+    bool& outSawServerOnline,
+    bool& outServerOffline
+) {
+    outServerOffline = false;
+    RawSocketJsonStream reader(mqttCli, wantActive, payloadLen);
+    StaticJsonDocument<64> sFilter;
+    sFilter["online"] = true;
+    StaticJsonDocument<128> sDoc;
+    const DeserializationError sErr = deserializeJson(
+        sDoc,
+        static_cast<Stream&>(reader),
+        DeserializationOption::Filter(sFilter)
+    );
+    if (!reader.drainRemaining()) {
+        return false;
+    }
+    if (sErr == DeserializationError::Ok) {
+        const bool online = sDoc["online"] | false;
+        if (!online) {
+            outServerOffline = true;
+        } else {
+            outSawServerOnline = true;
+        }
+    }
+    return true;
+}
+
+__attribute__((noinline)) bool parseMqttReadyTopicPayload(
+    net::RawMqttSocket& mqttCli,
+    const std::atomic<bool>& wantActive,
+    size_t payloadLen,
+    char* ioScratch,
+    size_t ioScratchCap,
+    const char* domain,
+    const char* sessionId,
+    uint16_t width,
+    uint16_t height,
+    size_t posterCapBytes,
+    uint16_t defaultAccent,
+    engines::showcase::ShowcaseCardData& outCard,
+    char* outItemId,
+    size_t itemIdCap,
+    char* outPosterPath,
+    size_t posterPathCap,
+    char* outStreamPath,
+    size_t streamPathCap,
+    bool& outHasStream,
+    uint32_t& outStreamMaxMs,
+    bool& outGotReadyItem,
+    bool& outSawReadyFalse
+) {
+    outGotReadyItem = false;
+    outSawReadyFalse = false;
+    RawSocketJsonStream reader(mqttCli, wantActive, payloadLen);
+    StaticJsonDocument<JSON_OBJECT_SIZE(28)> rFilter;
+    buildShowcaseMqttReadyFilter(rFilter);
+    ScratchSingleBlockAllocator scratchAlloc{ioScratch, ioScratchCap, false};
+    BasicJsonDocument<ScratchSingleBlockAllocator> doc(ioScratchCap, scratchAlloc);
+    const DeserializationError err = deserializeJson(
+        doc,
+        static_cast<Stream&>(reader),
+        DeserializationOption::Filter(rFilter)
+    );
+    if (!reader.drainRemaining()) {
+        return false;
+    }
+    if (err == DeserializationError::Ok) {
+        const bool rdy = doc["ready"] | false;
+        JsonObjectConst cardObj = doc["card"].as<JsonObjectConst>();
+        if (!rdy || cardObj.isNull()) {
+            outSawReadyFalse = true;
+        } else {
+            extractShowcaseItemFromJson(
+                doc.as<JsonObjectConst>(),
+                cardObj,
+                domain,
+                sessionId,
+                width,
+                height,
+                posterCapBytes,
+                defaultAccent,
+                outCard,
+                outItemId,
+                itemIdCap,
+                outPosterPath,
+                posterPathCap,
+                outStreamPath,
+                streamPathCap,
+                outHasStream,
+                outStreamMaxMs
+            );
+            outGotReadyItem = true;
+        }
+    }
+    return true;
+}
+
+__attribute__((noinline)) void sendMqttStartCardCmd(
+    net::RawMqttSocket& mqttCli,
+    const char* eventsTopic,
+    const char* itemId,
+    const char* localIpBuf,
+    const std::atomic<bool>& wantActive,
+    char* ioScratch,
+    size_t ioScratchCap
+) {
+    char startCardCmd[256];
+    snprintf(
+        startCardCmd,
+        sizeof(startCardCmd),
+        "{\"action\":\"start_card\",\"item_id\":\"%s\",\"transport\":\"mqtt_tcp\",\"client_ip\":\"%s\",\"udp_ip\":\"%s\"}",
+        itemId,
+        localIpBuf,
+        localIpBuf
+    );
+    net::sendMqttPublishPacket(mqttCli, eventsTopic, startCardCmd, false, wantActive, ioScratch, ioScratchCap);
+}
+
+__attribute__((noinline)) bool parseShowcaseHttpNextStream(
+    Stream& stream,
+    char* ioScratch,
+    size_t ioScratchCap,
+    const char* domain,
+    const char* sessionId,
+    uint16_t width,
+    uint16_t height,
+    size_t posterCapBytes,
+    uint16_t defaultAccent,
+    engines::showcase::ShowcaseCardData& outCard,
+    char* outItemId,
+    size_t itemIdCap,
+    char* outPosterPath,
+    size_t posterPathCap,
+    char* outStreamPath,
+    size_t streamPathCap,
+    bool& outHasStream,
+    uint32_t& outStreamMaxMs,
+    bool& outIsReady
+) {
+    outIsReady = false;
+    StaticJsonDocument<JSON_OBJECT_SIZE(28)> nFilter;
+    buildShowcaseHttpNextFilter(nFilter);
+    ScratchSingleBlockAllocator scratchAlloc{ioScratch, ioScratchCap, false};
+    BasicJsonDocument<ScratchSingleBlockAllocator> doc(ioScratchCap, scratchAlloc);
+    if (deserializeJson(doc, stream, DeserializationOption::Filter(nFilter)) != DeserializationError::Ok) {
+        return false;
+    }
+    JsonObjectConst rootObj = doc.as<JsonObjectConst>();
+    const char* status = rootObj["status"] | "warming";
+    JsonObjectConst item = rootObj["item"].as<JsonObjectConst>();
+    if (strcmp(status, "ready") != 0 || item.isNull()) {
+        return true;
+    }
+    extractShowcaseItemFromJson(
+        rootObj,
+        item,
+        domain,
+        sessionId,
+        width,
+        height,
+        posterCapBytes,
+        defaultAccent,
+        outCard,
+        outItemId,
+        itemIdCap,
+        outPosterPath,
+        posterPathCap,
+        outStreamPath,
+        streamPathCap,
+        outHasStream,
+        outStreamMaxMs
+    );
+    outIsReady = true;
+    return true;
+}
 #endif
 
 static_assert(
@@ -1722,8 +1902,32 @@ void MediaShowcaseBase::runWorkerLoop() {
 
         net::ShowcaseDiscovery::formatClientId(domain, m_width, m_height, false, m_sessionId, sizeof(m_sessionId));
 
-        CardSnapshot acquiredCard;
-        AcquiredItemInfo acquiredInfo;
+        struct WorkerTurnScratch {
+            CardSnapshot card;
+            AcquiredItemInfo info;
+        };
+        struct ScopedTurnScratch {
+            WorkerTurnScratch* ptr;
+            ~ScopedTurnScratch() { delete ptr; }
+        } turnScratch{new (std::nothrow) WorkerTurnScratch()};
+        if (!turnScratch.ptr) {
+            m_statusState.store(2, std::memory_order_release);
+            m_readyStateReceived.store(true, std::memory_order_release);
+            m_turnEvaluated.store(true, std::memory_order_release);
+            if (!soloSlot) {
+                m_skipTurnImmediately.store(true, std::memory_order_release);
+                m_turnDone.store(true, std::memory_order_release);
+                return;
+            }
+#if defined(ESP32) && !defined(UNIT_TEST)
+            vTaskDelay(pdMS_TO_TICKS(250));
+            continue;
+#else
+            return;
+#endif
+        }
+        CardSnapshot& acquiredCard = turnScratch.ptr->card;
+        AcquiredItemInfo& acquiredInfo = turnScratch.ptr->info;
         const bool useMqttMode = (strcasecmp(cfg.transportMode, "mqtt_udp") == 0 ||
                                   strcasecmp(cfg.transportMode, "mqtt_tcp") == 0);
 
@@ -1938,8 +2142,8 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaMqtt(
     CardSnapshot& outCard,
     AcquiredItemInfo& outInfo
 ) {
-    outCard = CardSnapshot{};
-    outInfo = AcquiredItemInfo{};
+    outCard.reset();
+    outInfo.reset();
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!m_ioScratch || m_ioScratchCap < 512U) {
         return AcquireOutcome::BrokerUnreachable;
@@ -2179,74 +2383,51 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaMqtt(
 
             const size_t payloadLen = static_cast<size_t>(remLen - hdrConsumed);
             if (strcmp(topicBuf, statusTopic) == 0) {
-                RawSocketJsonStream reader(mqttCli, m_wantActive, payloadLen);
-                StaticJsonDocument<64> sFilter;
-                sFilter["online"] = true;
-                StaticJsonDocument<128> sDoc;
-                const DeserializationError sErr = deserializeJson(
-                    sDoc,
-                    static_cast<Stream&>(reader),
-                    DeserializationOption::Filter(sFilter)
-                );
-                if (!reader.drainRemaining()) {
+                bool serverOffline = false;
+                if (!parseMqttStatusTopicPayload(mqttCli, m_wantActive, payloadLen, sawServerOnline, serverOffline)) {
                     break;
                 }
-                if (sErr == DeserializationError::Ok) {
-                    const bool online = sDoc["online"] | false;
-                    if (!online) {
-                        net::sendMqttDisconnectAndStop(mqttCli, m_wantActive);
-                        return AcquireOutcome::ServerOffline;
-                    }
-                    sawServerOnline = true;
+                if (serverOffline) {
+                    net::sendMqttDisconnectAndStop(mqttCli, m_wantActive);
+                    return AcquireOutcome::ServerOffline;
                 }
             } else if (strcmp(topicBuf, readyTopic) == 0) {
                 // Part A.3: Streaming filtered JSON parse directly off `RawMqttSocket` using
                 // `m_ioScratch` (`0` heap alloc, `0` drop on `> 8 KB` / `256x64` packets)!
-                RawSocketJsonStream reader(mqttCli, m_wantActive, payloadLen);
-                StaticJsonDocument<JSON_OBJECT_SIZE(28)> rFilter;
-                buildShowcaseMqttReadyFilter(rFilter);
-                ScratchSingleBlockAllocator scratchAlloc{m_ioScratch, m_ioScratchCap, false};
-                BasicJsonDocument<ScratchSingleBlockAllocator> doc(m_ioScratchCap, scratchAlloc);
-                const DeserializationError err = deserializeJson(
-                    doc,
-                    static_cast<Stream&>(reader),
-                    DeserializationOption::Filter(rFilter)
-                );
-                if (!reader.drainRemaining()) {
+                bool readyParsed = false;
+                bool readyFalse = false;
+                if (!parseMqttReadyTopicPayload(
+                        mqttCli,
+                        m_wantActive,
+                        payloadLen,
+                        m_ioScratch,
+                        m_ioScratchCap,
+                        domain,
+                        m_sessionId,
+                        m_width,
+                        m_height,
+                        m_posterCapBytes,
+                        defaultAccent565(),
+                        outCard,
+                        outInfo.itemId,
+                        sizeof(outInfo.itemId),
+                        outInfo.posterPath,
+                        sizeof(outInfo.posterPath),
+                        outInfo.streamPath,
+                        sizeof(outInfo.streamPath),
+                        outInfo.hasStream,
+                        outInfo.streamMaxMs,
+                        readyParsed,
+                        readyFalse)) {
                     break;
                 }
-                if (err == DeserializationError::Ok) {
-                    const bool rdy = doc["ready"] | false;
-                    JsonObjectConst cardObj = doc["card"].as<JsonObjectConst>();
-                    if (!rdy || cardObj.isNull()) {
-                        if (!sawReadyFalse) {
-                            sawReadyFalse = true;
-                            readyFalseAtMs = millis();
-                        }
-                    } else {
-                        extractShowcaseItemFromJson(
-                            doc.as<JsonObjectConst>(),
-                            cardObj,
-                            domain,
-                            m_sessionId,
-                            m_width,
-                            m_height,
-                            m_posterCapBytes,
-                            defaultAccent565(),
-                            outCard,
-                            outInfo.itemId,
-                            sizeof(outInfo.itemId),
-                            outInfo.posterPath,
-                            sizeof(outInfo.posterPath),
-                            outInfo.streamPath,
-                            sizeof(outInfo.streamPath),
-                            outInfo.hasStream,
-                            outInfo.streamMaxMs
-                        );
-                        m_activeItemStreamMaxMs.store(outInfo.streamMaxMs, std::memory_order_relaxed);
-                        m_hasReadyItem.store(true, std::memory_order_release);
-                        gotReadyItem = true;
-                    }
+                if (readyFalse && !sawReadyFalse) {
+                    sawReadyFalse = true;
+                    readyFalseAtMs = millis();
+                } else if (readyParsed) {
+                    m_activeItemStreamMaxMs.store(outInfo.streamMaxMs, std::memory_order_relaxed);
+                    m_hasReadyItem.store(true, std::memory_order_release);
+                    gotReadyItem = true;
                 }
             } else {
                 if (payloadLen > 0U && !mqttCli.drain(payloadLen, m_wantActive, 1000U)) {
@@ -2284,16 +2465,7 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaMqtt(
     }
 
     net::sendMqttUnsubscribePacket(mqttCli, 3, readyTopic, m_wantActive);
-    char startCardCmd[256];
-    snprintf(
-        startCardCmd,
-        sizeof(startCardCmd),
-        "{\"action\":\"start_card\",\"item_id\":\"%s\",\"transport\":\"mqtt_tcp\",\"client_ip\":\"%s\",\"udp_ip\":\"%s\"}",
-        outInfo.itemId,
-        localIpBuf,
-        localIpBuf
-    );
-    net::sendMqttPublishPacket(mqttCli, eventsTopic, startCardCmd, false, m_wantActive, m_ioScratch, m_ioScratchCap);
+    sendMqttStartCardCmd(mqttCli, eventsTopic, outInfo.itemId, localIpBuf, m_wantActive, m_ioScratch, m_ioScratchCap);
     net::sendMqttDisconnectAndStop(mqttCli, m_wantActive);
     return AcquireOutcome::ReadyItem;
 #else
@@ -2316,8 +2488,8 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
     CardSnapshot& outCard,
     AcquiredItemInfo& outInfo
 ) {
-    outCard = CardSnapshot{};
-    outInfo = AcquiredItemInfo{};
+    outCard.reset();
+    outInfo.reset();
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!m_ioScratch || m_ioScratchCap < 512U) {
         return AcquireOutcome::ServerOffline;
@@ -2412,31 +2584,33 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
     const uint8_t rotSlots = m_rotationSlotCount.load(std::memory_order_relaxed);
     const uint32_t httpConnTimeoutMs = (rotSlots <= 1U) ? 1200U : 550U;
 
-    auto parseFilteredNextDoc = [&](JsonObjectConst rootObj) -> AcquireOutcome {
-        const char* status = rootObj["status"] | "warming";
-        JsonObjectConst item = rootObj["item"].as<JsonObjectConst>();
-        if (strcmp(status, "ready") != 0 || item.isNull()) {
+    auto parseNextFromStream = [&](Stream& stream) -> AcquireOutcome {
+        bool isReady = false;
+        if (!parseShowcaseHttpNextStream(
+                stream,
+                m_ioScratch,
+                m_ioScratchCap,
+                domain,
+                m_sessionId,
+                m_width,
+                m_height,
+                m_posterCapBytes,
+                defaultAccent565(),
+                outCard,
+                outInfo.itemId,
+                sizeof(outInfo.itemId),
+                outInfo.posterPath,
+                sizeof(outInfo.posterPath),
+                outInfo.streamPath,
+                sizeof(outInfo.streamPath),
+                outInfo.hasStream,
+                outInfo.streamMaxMs,
+                isReady)) {
+            return AcquireOutcome::ServerOffline;
+        }
+        if (!isReady) {
             return AcquireOutcome::ServerWarming;
         }
-        extractShowcaseItemFromJson(
-            rootObj,
-            item,
-            domain,
-            m_sessionId,
-            m_width,
-            m_height,
-            m_posterCapBytes,
-            defaultAccent565(),
-            outCard,
-            outInfo.itemId,
-            sizeof(outInfo.itemId),
-            outInfo.posterPath,
-            sizeof(outInfo.posterPath),
-            outInfo.streamPath,
-            sizeof(outInfo.streamPath),
-            outInfo.hasStream,
-            outInfo.streamMaxMs
-        );
         m_activeItemStreamMaxMs.store(outInfo.streamMaxMs, std::memory_order_relaxed);
         m_hasReadyItem.store(true, std::memory_order_release);
         return AcquireOutcome::ReadyItem;
@@ -2444,11 +2618,11 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
 
     if (!isHttps) {
         // Zero-heap, zero-TIME_WAIT plain HTTP path via `RawMqttSocket` (`SO_LINGER {1, 0}`)
+        char httpHdrBuf[256];
         {
-            char reqHdr[256];
             const int hdrLen = snprintf(
-                reqHdr,
-                sizeof(reqHdr),
+                httpHdrBuf,
+                sizeof(httpHdrBuf),
                 "POST /api/v1/%s/config HTTP/1.1\r\n"
                 "Host: %s:%u\r\n"
                 "Content-Type: application/json\r\n"
@@ -2459,7 +2633,7 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
                 static_cast<unsigned>(resolvedPort),
                 static_cast<unsigned>(pos)
             );
-            if (hdrLen <= 0 || static_cast<size_t>(hdrLen) >= sizeof(reqHdr)) {
+            if (hdrLen <= 0 || static_cast<size_t>(hdrLen) >= sizeof(httpHdrBuf)) {
                 return AcquireOutcome::ServerOffline;
             }
             net::RawMqttSocket cfgSock;
@@ -2471,7 +2645,7 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
                 cfgSock,
                 resolvedHost,
                 resolvedPort,
-                reqHdr,
+                httpHdrBuf,
                 static_cast<size_t>(hdrLen),
                 m_ioScratch,
                 pos,
@@ -2497,10 +2671,9 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
             return AcquireOutcome::Aborted;
         }
 
-        char getReq[256];
         const int getLen = snprintf(
-            getReq,
-            sizeof(getReq),
+            httpHdrBuf,
+            sizeof(httpHdrBuf),
             "GET /api/v1/%s/next?client_id=%s HTTP/1.1\r\n"
             "Host: %s:%u\r\n"
             "Accept: application/json\r\n"
@@ -2510,7 +2683,7 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
             resolvedHost,
             static_cast<unsigned>(resolvedPort)
         );
-        if (getLen <= 0 || static_cast<size_t>(getLen) >= sizeof(getReq)) {
+        if (getLen <= 0 || static_cast<size_t>(getLen) >= sizeof(httpHdrBuf)) {
             return AcquireOutcome::ServerOffline;
         }
         net::RawMqttSocket nextSock;
@@ -2522,7 +2695,7 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
                 nextSock,
                 resolvedHost,
                 resolvedPort,
-                getReq,
+                httpHdrBuf,
                 static_cast<size_t>(getLen),
                 nullptr,
                 0U,
@@ -2538,20 +2711,9 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
         net::ShowcaseDiscovery::touchVerifiedHost(resolvedHost, resolvedPort);
 
         RawSocketJsonStream reader(nextSock, m_wantActive, contentLen, hasCl, chunked);
-        StaticJsonDocument<JSON_OBJECT_SIZE(28)> nFilter;
-        buildShowcaseHttpNextFilter(nFilter);
-        ScratchSingleBlockAllocator scratchAlloc{m_ioScratch, m_ioScratchCap, false};
-        BasicJsonDocument<ScratchSingleBlockAllocator> doc(m_ioScratchCap, scratchAlloc);
-        const DeserializationError err = deserializeJson(
-            doc,
-            static_cast<Stream&>(reader),
-            DeserializationOption::Filter(nFilter)
-        );
+        const AcquireOutcome res = parseNextFromStream(static_cast<Stream&>(reader));
         nextSock.closeAbort();
-        if (err != DeserializationError::Ok) {
-            return AcquireOutcome::ServerOffline;
-        }
-        return parseFilteredNextDoc(doc.as<JsonObjectConst>());
+        return res;
     }
 
 #if SHOWCASE_SUPPORT_PSRAM_PRELOAD
@@ -2562,10 +2724,10 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
     httpOpts.handshakeTimeoutSec = 2;
     httpOpts.keepAlive = false;
 
+    char httpsUrlBuf[192];
     {
-        char cfgUrl[160];
-        snprintf(cfgUrl, sizeof(cfgUrl), "%s/api/v1/%s/config", outInfo.baseServerUrl, domain);
-        auto cfgResp = net::SecureHttpClient::post(cfgUrl, "application/json", m_ioScratch, httpOpts);
+        snprintf(httpsUrlBuf, sizeof(httpsUrlBuf), "%s/api/v1/%s/config", outInfo.baseServerUrl, domain);
+        auto cfgResp = net::SecureHttpClient::post(httpsUrlBuf, "application/json", m_ioScratch, httpOpts);
         if (!cfgResp.ok()) {
             return AcquireOutcome::ServerOffline;
         }
@@ -2576,22 +2738,13 @@ MediaShowcaseBase::AcquireOutcome MediaShowcaseBase::acquireItemViaHttp(
         return AcquireOutcome::Aborted;
     }
 
-    char nextUrl[192];
-    snprintf(nextUrl, sizeof(nextUrl), "%s/api/v1/%s/next?client_id=%s", outInfo.baseServerUrl, domain, m_sessionId);
-    auto nextResp = net::SecureHttpClient::get(nextUrl, httpOpts);
+    snprintf(httpsUrlBuf, sizeof(httpsUrlBuf), "%s/api/v1/%s/next?client_id=%s", outInfo.baseServerUrl, domain, m_sessionId);
+    auto nextResp = net::SecureHttpClient::get(httpsUrlBuf, httpOpts);
     if (!nextResp.ok()) {
         return AcquireOutcome::ServerOffline;
     }
     net::ShowcaseDiscovery::touchVerifiedHost(resolvedHost, resolvedPort);
-
-    StaticJsonDocument<JSON_OBJECT_SIZE(28)> nFilter;
-    buildShowcaseHttpNextFilter(nFilter);
-    ScratchSingleBlockAllocator scratchAlloc{m_ioScratch, m_ioScratchCap, false};
-    BasicJsonDocument<ScratchSingleBlockAllocator> doc(m_ioScratchCap, scratchAlloc);
-    if (deserializeJson(doc, nextResp.stream(), DeserializationOption::Filter(nFilter)) != DeserializationError::Ok) {
-        return AcquireOutcome::ServerOffline;
-    }
-    return parseFilteredNextDoc(doc.as<JsonObjectConst>());
+    return parseNextFromStream(nextResp.stream());
 #else
     return AcquireOutcome::ServerOffline;
 #endif

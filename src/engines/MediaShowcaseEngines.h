@@ -204,6 +204,11 @@ protected:
         char baseServerUrl[112] = "";
         uint32_t streamMaxMs = 12000U;
         bool hasStream = false;
+
+        inline void reset() noexcept {
+            memset(this, 0, sizeof(*this));
+            streamMaxMs = 12000U;
+        }
     };
 
     using CardSnapshot = engines::showcase::ShowcaseCardData;

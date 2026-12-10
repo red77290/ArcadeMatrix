@@ -663,14 +663,15 @@ void MarioClock::update() {
 
             case Phase::RunOut:
                 {
-                    runnerX -= pace * dt;
+                    runnerX += pace * dt;
                     runnerY = (float)(groundTop - MARIO_H);
                     // Shell rebounds gently towards patrol area
                     if (shellX > 55.0f) {
                         shellX -= 40.0f * (speedPct / 100.0f) * dt;
                     }
-                    if (runnerX < -(float)MARIO_W - 8.0f) {
+                    if (runnerX > (float)w + (float)MARIO_JUMP_W + 16.0f) {
                         phase = Phase::Waiting;
+                        runnerX = -40.0f;
                         shellDir = -1.0f;
                         m_dirty = 2;
                     }

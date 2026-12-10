@@ -288,30 +288,40 @@ bool verifyShowcaseHealthHttp(
     lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
     lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &rtv, sizeof(rtv));
 
-    char reqBuf[192];
-    int reqLen = snprintf(
-        reqBuf,
-        sizeof(reqBuf),
-        "GET /api/v1/health HTTP/1.0\r\nHost: %s:%u\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-        host,
-        static_cast<unsigned>(port)
-    );
-    if (reqLen <= 0 || static_cast<size_t>(reqLen) >= sizeof(reqBuf) ||
-        lwip_send(fd, reqBuf, static_cast<size_t>(reqLen), 0) <= 0) {
+    constexpr size_t kHealthIoBufCap = 768U;
+    struct ScopedHealthBuf {
+        char* ptr;
+        ~ScopedHealthBuf() {
+            if (ptr) free(ptr);
+        }
+    } ioBuf{static_cast<char*>(malloc(kHealthIoBufCap))};
+    if (!ioBuf.ptr) {
         closeAbort();
         return false;
     }
 
-    char rxBuf[768];
+    int reqLen = snprintf(
+        ioBuf.ptr,
+        kHealthIoBufCap,
+        "GET /api/v1/health HTTP/1.0\r\nHost: %s:%u\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        host,
+        static_cast<unsigned>(port)
+    );
+    if (reqLen <= 0 || static_cast<size_t>(reqLen) >= kHealthIoBufCap ||
+        lwip_send(fd, ioBuf.ptr, static_cast<size_t>(reqLen), 0) <= 0) {
+        closeAbort();
+        return false;
+    }
+
     size_t total = 0;
     bool verified = false;
     uint32_t t0 = millis();
-    while ((millis() - t0) < 600U && total < sizeof(rxBuf) - 1U) {
-        int r = lwip_recv(fd, rxBuf + total, sizeof(rxBuf) - 1U - total, 0);
+    while ((millis() - t0) < 600U && total < kHealthIoBufCap - 1U) {
+        int r = lwip_recv(fd, ioBuf.ptr + total, kHealthIoBufCap - 1U - total, 0);
         if (r > 0) {
             total += static_cast<size_t>(r);
-            rxBuf[total] = '\0';
-            if (ShowcaseDiscovery::parseHealthHttpResponse(rxBuf, outVer, verCap)) {
+            ioBuf.ptr[total] = '\0';
+            if (ShowcaseDiscovery::parseHealthHttpResponse(ioBuf.ptr, outVer, verCap)) {
                 verified = true;
                 break;
             }
@@ -320,10 +330,10 @@ bool verifyShowcaseHealthHttp(
         }
     }
     closeAbort();
-    rxBuf[total] = '\0';
+    ioBuf.ptr[total] = '\0';
 
     if (!verified) {
-        verified = ShowcaseDiscovery::parseHealthHttpResponse(rxBuf, outVer, verCap);
+        verified = ShowcaseDiscovery::parseHealthHttpResponse(ioBuf.ptr, outVer, verCap);
     }
     return verified;
 }

@@ -4,6 +4,17 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.16] - 2026-12-10
+
+### Fixed
+- **Eliminated Classic ESP32 (`esp32dev`) `ShowcaseWkr` Stack Canary Reboot on Rotation to Media Showcase (`MediaShowcaseEngines` + `ShowcaseDiscovery`)**:
+  - Slashed the `ShowcaseWkr` (`5,120 B`) call chain during rotation + mDNS/HTTP health discovery from `4,960 B` down to `~1,824 B` (`-3,136 B` stack saved, zero increase to worker stack RAM):
+    - [`ShowcaseDiscovery::verifyShowcaseHealthHttp()`](src/core/net/ShowcaseDiscovery.cpp): replaced `reqBuf[192] + rxBuf[768]` on stack with a single transient `768 B` RAII heap buffer allocated only after `lwip_connect()` (`1,056 B → 112 B`, `-944 B`).
+    - [`MediaShowcaseBase::runWorkerLoop()`](src/engines/MediaShowcaseEngines.cpp): moved `CardSnapshot` + `AcquiredItemInfo` into a transient RAII heap struct (`1,184 B → < 96 B`, `-1,104 B`).
+    - [`MediaShowcaseBase::acquireItemViaMqtt()`](src/engines/MediaShowcaseEngines.cpp) & `acquireItemViaHttp()`: replaced temporary stack-copy assignments (`CardSnapshot{}` / `AcquiredItemInfo{}`) with zero-stack in-place `reset()`, and isolated JSON parsing + `start_card` command formatting into `__attribute__((noinline))` helpers (`1,808 B → 720 B` and `1,600 B → 800 B`).
+- **Fixed `MarioClock` 128×32 Backward Moonwalk on Exit (`MarioClock.cpp`)**:
+  - Aligned `Phase::RunOut` in `128×32` compact mode with `ArcadeMatrix_RPI` (`mario_clock.rs`) and wide/portrait modes so Mario runs forward off the right edge of the panel (`runnerX += pace * dt` until `w + MARIO_JUMP_W + 16`) instead of sliding backward to the left.
+
 ## [4.3.15] - 2026-12-09
 
 ### Fixed
