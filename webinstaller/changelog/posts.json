@@ -1,7 +1,51 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.14",
+  "latest_version": "v4.3.15",
   "posts": [
+    {
+      "version": "v4.3.15",
+      "date": "2026-12-09",
+      "channel": "stable",
+      "tags": ["FIX"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.15",
+      "title": {
+        "en": "Fix ESP32-S3 Reboot During FrontendSync Menu Browsing (loopTask Stack)",
+        "fr": "Correction du Reboot ESP32-S3 en Navigation Menus FrontendSync (Pile loopTask)",
+        "es": "Corrección del Reinicio en ESP32-S3 al Navegar Menús FrontendSync (Pila loopTask)"
+      },
+      "summary": {
+        "en": "Eliminates ESP32-S3 reboots while browsing Recalbox/Batocera/RetroPie menus by slashing FrontendSyncEngine::handleGameEvent()'s stack frame from 3.5 KB down to < 800 B (moving JSON parsing and SD probes into noinline/heap-backed helpers) and raising ESP32-S3 loopTask stack to 12 KB.",
+        "fr": "Élimine les reboots ESP32-S3 lors de la navigation dans les menus Recalbox/Batocera/RetroPie en réduisant la frame de pile de FrontendSyncEngine::handleGameEvent() de 3,5 Ko à < 800 o (parsing JSON et sondes SD dans des helpers noinline/heap) et en portant la pile loopTask ESP32-S3 à 12 Ko.",
+        "es": "Elimina los reinicios en ESP32-S3 al navegar por los menús de Recalbox/Batocera/RetroPie reduciendo la pila de FrontendSyncEngine::handleGameEvent() de 3,5 KB a < 800 B (parsing JSON y sondeos SD en helpers noinline/heap) y ampliando la pila loopTask de ESP32-S3 a 12 KB."
+      },
+      "before_after": {
+        "before": {
+          "en": "On ESP32-S3, FrontendSyncEngine::handleGameEvent() reserved 3,488 B on loopTask's 8 KB stack (including a 1.5 KB offline Showcase probe array even when browsing menus), risking a stack canary reboot when calling handleSystemEvent() + SD_MMC FATFS + PNGdec.",
+          "fr": "Sur ESP32-S3, FrontendSyncEngine::handleGameEvent() réservait 3 488 o sur la pile de 8 Ko de loopTask (dont un tableau de 1,5 Ko même en navigation menu), provoquant un reboot stack canary lors des appels handleSystemEvent() + SD_MMC FATFS + PNGdec.",
+          "es": "En ESP32-S3, FrontendSyncEngine::handleGameEvent() reservaba 3 488 B en la pila de 8 KB de loopTask (incluyendo un array de 1,5 KB incluso al navegar menús), provocando un reinicio por desbordamiento de pila al llamar a handleSystemEvent() + SD_MMC FATFS + PNGdec."
+        },
+        "after": {
+          "en": "JSON parsing and SD probes now release their stack frames immediately via noinline helpers and heap-backed probe storage, plus ESP32-S3 loopTask has 12 KB stack — delivering rock-solid menu scrolling with > 8 KB free stack headroom.",
+          "fr": "Le parsing JSON et les sondes SD libèrent désormais immédiatement leur pile via des helpers noinline et un tampon heap, et loopTask ESP32-S3 dispose de 12 Ko — offrant une navigation dans les menus ultra-stable avec > 8 Ko de marge libre.",
+          "es": "El parsing JSON y los sondeos SD liberan su pila al instante mediante helpers noinline y búfer en heap, además de 12 KB de pila en loopTask para ESP32-S3 — garantizando una navegación fluida con > 8 KB de margen libre."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX (ESP32-S3 `handleGameEvent` Stack Overflow) — Cut `FrontendSyncEngine::handleGameEvent()` stack frame from `3,488 B` to `896 B` (`-2,592 B`) via `noinline` helpers (`parseGameEventJsonPayload`, `probeLocalMarqueeArtOnSd`, heap-backed `probeLocalOfflineShowcaseOnSd`).",
+          "FIX (ESP32-S3 `loopTask` Headroom) — Overrode `getArduinoLoopTaskStackSize()` to `12,288 B` (`SET_LOOP_TASK_STACK_SIZE(12 * 1024)`) on ESP32-S3 (`esp32s3_waveshare` & `esp32s3_n16r8`) while keeping `esp32dev` untouched at `8,192 B`."
+        ],
+        "fr": [
+          "FIX (Stack Overflow `handleGameEvent` sur ESP32-S3) — Frame de pile de `FrontendSyncEngine::handleGameEvent()` réduite de `3 488 o` à `896 o` (`-2 592 o`) via helpers `noinline` (`parseGameEventJsonPayload`, `probeLocalMarqueeArtOnSd`, `probeLocalOfflineShowcaseOnSd` sur heap).",
+          "FIX (Marge `loopTask` ESP32-S3) — Surcharge de `getArduinoLoopTaskStackSize()` à `12 288 o` (`SET_LOOP_TASK_STACK_SIZE(12 * 1024)`) sur ESP32-S3 (`esp32s3_waveshare` & `esp32s3_n16r8`) tout en gardant `esp32dev` inchangé à `8 192 o`."
+        ],
+        "es": [
+          "FIX (Desbordamiento de Pila `handleGameEvent` en ESP32-S3) — Pila de `FrontendSyncEngine::handleGameEvent()` reducida de `3 488 B` a `896 B` (`-2 592 B`) mediante helpers `noinline` (`parseGameEventJsonPayload`, `probeLocalMarqueeArtOnSd`, `probeLocalOfflineShowcaseOnSd` en heap).",
+          "FIX (Margen `loopTask` ESP32-S3) — `getArduinoLoopTaskStackSize()` ampliado a `12 288 B` (`SET_LOOP_TASK_STACK_SIZE(12 * 1024)`) en ESP32-S3 (`esp32s3_waveshare` y `esp32s3_n16r8`), manteniendo `esp32dev` sin cambios en `8 192 B`."
+        ]
+      }
+    },
     {
       "version": "v4.3.14",
       "date": "2026-12-09",

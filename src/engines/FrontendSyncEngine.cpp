@@ -3804,25 +3804,186 @@ void FrontendSyncEngine::dispatchAsyncArtJob(
 #endif
 }
 
+namespace {
+
+struct ParsedGameEventPayload {
+    String status;
+    String gameRaw;
+    String titleRaw;
+    String systemRaw;
+    String typeRaw;
+    String romPathRaw;
+};
+
+__attribute__((noinline))
+bool parseGameEventJsonPayload(const String& jsonPayload, ParsedGameEventPayload& out) {
+    StaticJsonDocument<768> doc;
+    DeserializationError err = deserializeJson(doc, jsonPayload);
+    if (err) {
+        LOGE("RetroFrontend", "Failed to parse MQTT JSON payload: %s", err.c_str());
+        return false;
+    }
+    out.status = doc["status"] | "";
+    out.gameRaw = doc["game"] | "";
+    out.titleRaw = doc["title"] | "";
+    out.systemRaw = doc["system"] | "";
+    out.typeRaw = doc["type"] | "";
+    out.romPathRaw = doc["rom_path"] | (doc["path"] | "");
+    return true;
+}
+
+#if AM_CAP_PSRAM_FEATURES
+__attribute__((noinline))
+void probeLocalMarqueeArtOnSd(
+    const String& primaryFolder,
+    const String& secondaryFolder,
+    const String& cleanSystem,
+    const char* localStemBuf,
+    const char* cleanGameStripped,
+    const String& game,
+    char* foundArtPath,
+    size_t foundArtPathCap
+) {
+    const bool preferCompactSecondaryOnSd =
+        !secondaryFolder.isEmpty() && primaryFolder.equalsIgnoreCase("mame");
+    const char* candFolders[4] = {
+        preferCompactSecondaryOnSd ? secondaryFolder.c_str() : primaryFolder.c_str(),
+        preferCompactSecondaryOnSd ? primaryFolder.c_str() : secondaryFolder.c_str(),
+        cleanSystem.c_str(),
+        nullptr
+    };
+    const char* candStems[3] = {
+        localStemBuf,
+        (cleanGameStripped[0] != '\0' && strcmp(cleanGameStripped, localStemBuf) != 0) ? cleanGameStripped : nullptr,
+        (game.length() > 0 && game != localStemBuf && game != cleanGameStripped) ? game.c_str() : nullptr
+    };
+
+    for (size_t fi = 0U; fi < 3U && foundArtPath[0] == '\0'; ++fi) {
+        const char* fName = candFolders[fi];
+        if (!fName || fName[0] == '\0') continue;
+        bool dupFolder = false;
+        for (size_t prev = 0U; prev < fi; ++prev) {
+            if (candFolders[prev] && strcasecmp(candFolders[prev], fName) == 0) {
+                dupFolder = true;
+                break;
+            }
+        }
+        if (dupFolder) continue;
+
+        char dirCandidates[2][80];
+        snprintf(dirCandidates[0], sizeof(dirCandidates[0]), "/pixelcade/%s", fName);
+        snprintf(dirCandidates[1], sizeof(dirCandidates[1]), "/%s", fName);
+
+        const char* exts[2] = { ".png", ".gif" };
+        for (size_t di = 0U; di < 2U && foundArtPath[0] == '\0'; ++di) {
+            if (!sd.exists(dirCandidates[di])) continue;
+            for (size_t ei = 0U; ei < 2U && foundArtPath[0] == '\0'; ++ei) {
+                for (size_t si = 0U; si < 3U && foundArtPath[0] == '\0'; ++si) {
+                    const char* stem = candStems[si];
+                    if (!stem || stem[0] == '\0') continue;
+                    char probe[192];
+                    const int n = snprintf(probe, sizeof(probe), "%s/%s%s", dirCandidates[di], stem, exts[ei]);
+                    if (n > 0 && static_cast<size_t>(n) < sizeof(probe) && sd.exists(probe)) {
+                        copySafeCStr(foundArtPath, foundArtPathCap, probe);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+__attribute__((noinline))
+void probeLocalOfflineShowcaseOnSd(
+    const String& cleanSystem,
+    const String& primaryFolder,
+    const String& secondaryFolder,
+    const char* localStemBuf,
+    const char* cleanGameStripped,
+    const char* gameRaw,
+    bool isTatePanel,
+    char* foundOfflineShowcasePath,
+    size_t foundOfflineShowcasePathCap
+) {
+    const bool hasShowcaseYoko = sd.exists("/showcase");
+    const bool hasShowcaseTate = isTatePanel && sd.exists("/showcase_tate");
+    if (!hasShowcaseYoko && !hasShowcaseTate) {
+        return;
+    }
+
+    // Keep the 1.5 KB probe path table off loopTask's stack to preserve SD_MMC/FATFS headroom on ESP32-S3.
+    struct OfflineProbeTable {
+        char paths[12][128];
+    };
+    std::unique_ptr<OfflineProbeTable> table(new (std::nothrow) OfflineProbeTable());
+    if (!table) {
+        return;
+    }
+
+    const size_t nProbes = engines::PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
+        cleanSystem.c_str(),
+        primaryFolder.c_str(),
+        secondaryFolder.c_str(),
+        localStemBuf,
+        cleanGameStripped,
+        gameRaw,
+        isTatePanel,
+        table->paths,
+        12U
+    );
+    char lastCheckedParent[80] = "";
+    bool lastParentExists = false;
+    for (size_t pi = 0U; pi < nProbes; ++pi) {
+        const char* candGif = table->paths[pi];
+        if (!hasShowcaseTate && strncmp(candGif, "/showcase_tate/", 15) == 0) continue;
+        if (!hasShowcaseYoko && strncmp(candGif, "/showcase/", 10) == 0) continue;
+
+        const char* lastSlash = strrchr(candGif, '/');
+        if (!lastSlash) continue;
+        const size_t parentLen = static_cast<size_t>(lastSlash - candGif);
+        if (parentLen == 0U || parentLen >= sizeof(lastCheckedParent)) continue;
+        if (strncmp(lastCheckedParent, candGif, parentLen) != 0 ||
+            lastCheckedParent[parentLen] != '\0') {
+            memcpy(lastCheckedParent, candGif, parentLen);
+            lastCheckedParent[parentLen] = '\0';
+            lastParentExists = sd.exists(lastCheckedParent);
+        }
+        if (lastParentExists) {
+            char candDmdz[128] = "";
+            (void)engines::PixelcadeArtResolver::toDmdzSiblingPath(candGif, candDmdz, sizeof(candDmdz));
+            if (candDmdz[0] != '\0' && sd.exists(candDmdz)) {
+                copySafeCStr(foundOfflineShowcasePath, foundOfflineShowcasePathCap, candDmdz);
+                break;
+            }
+            if (sd.exists(candGif)) {
+                copySafeCStr(foundOfflineShowcasePath, foundOfflineShowcasePathCap, candGif);
+                break;
+            }
+        }
+    }
+}
+#endif
+
+} // namespace
+
 void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t reqId) {
     if (jsonPayload.indexOf("\"sync_meta\"") != -1 || jsonPayload.indexOf("\"celebrate\"") != -1) {
         if (handleCompanionEvent(jsonPayload)) {
             return;
         }
     }
-    StaticJsonDocument<768> doc;
-    DeserializationError err = deserializeJson(doc, jsonPayload);
-    if (err) {
-        LOGE("RetroFrontend", "Failed to parse MQTT JSON payload: %s", err.c_str());
+
+    ParsedGameEventPayload parsed;
+    if (!parseGameEventJsonPayload(jsonPayload, parsed)) {
         return;
     }
 
-    const char* status = doc["status"] | "";
-    const char* gameRaw = doc["game"] | "";
-    const char* titleRaw = doc["title"] | "";
-    const char* systemRaw = doc["system"] | "";
-    const char* typeRaw = doc["type"] | "";
-    const char* romPathRaw = doc["rom_path"] | (doc["path"] | "");
+    const char* status = parsed.status.c_str();
+    const char* gameRaw = parsed.gameRaw.c_str();
+    const char* titleRaw = parsed.titleRaw.c_str();
+    const char* systemRaw = parsed.systemRaw.c_str();
+    const char* typeRaw = parsed.typeRaw.c_str();
+    const char* romPathRaw = parsed.romPathRaw.c_str();
 
     hasReceivedAnyEvent = true;
 
@@ -3848,10 +4009,10 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
 
     String rawSysResolved = extractSystemFromRomPath(systemRaw, romPathRaw);
     String cleanSystem = cleanSystemName(rawSysResolved);
-    String cleanGame = cleanSystemName(String(gameRaw));
+    String cleanGame = cleanSystemName(parsed.gameRaw);
 
     if (!isPlaying && (strcmp(typeRaw, "system") == 0 || cleanGame.length() == 0 || cleanGame.equalsIgnoreCase(cleanSystem))) {
-        handleSystemEvent(cleanSystem.length() > 0 ? cleanSystem : String(systemRaw), reqId);
+        handleSystemEvent(cleanSystem.length() > 0 ? cleanSystem : parsed.systemRaw, reqId);
         return;
     }
 
@@ -3867,7 +4028,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         m_gameStartedAtMs = (millis() == 0U) ? 1U : millis();
     }
 
-    String game = String(gameRaw);
+    const String& game = parsed.gameRaw;
     String primaryFolder = mapSystemToPixelcadeFolder(cleanSystem);
     String secondaryFolder = getSecondaryPixelcadeFolder(cleanSystem);
 
@@ -3891,102 +4052,29 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
     if (syncHasPsram()) {
         SdLockGuard guard(pdMS_TO_TICKS(250));
         if (guard) {
-            const bool preferCompactSecondaryOnSd =
-                !secondaryFolder.isEmpty() && primaryFolder.equalsIgnoreCase("mame");
-            const char* candFolders[4] = {
-                preferCompactSecondaryOnSd ? secondaryFolder.c_str() : primaryFolder.c_str(),
-                preferCompactSecondaryOnSd ? primaryFolder.c_str() : secondaryFolder.c_str(),
-                cleanSystem.c_str(),
-                nullptr
-            };
-            const char* candStems[3] = {
+            probeLocalMarqueeArtOnSd(
+                primaryFolder,
+                secondaryFolder,
+                cleanSystem,
                 localStemBuf,
-                (cleanGameStripped[0] != '\0' && strcmp(cleanGameStripped, localStemBuf) != 0) ? cleanGameStripped : nullptr,
-                (game.length() > 0 && game != localStemBuf && game != cleanGameStripped) ? game.c_str() : nullptr
-            };
-
-            for (size_t fi = 0U; fi < 3U && foundArtPath[0] == '\0'; ++fi) {
-                const char* fName = candFolders[fi];
-                if (!fName || fName[0] == '\0') continue;
-                bool dupFolder = false;
-                for (size_t prev = 0U; prev < fi; ++prev) {
-                    if (candFolders[prev] && strcasecmp(candFolders[prev], fName) == 0) {
-                        dupFolder = true;
-                        break;
-                    }
-                }
-                if (dupFolder) continue;
-
-                char dirCandidates[2][80];
-                snprintf(dirCandidates[0], sizeof(dirCandidates[0]), "/pixelcade/%s", fName);
-                snprintf(dirCandidates[1], sizeof(dirCandidates[1]), "/%s", fName);
-
-                const char* exts[2] = { ".png", ".gif" };
-                for (size_t di = 0U; di < 2U && foundArtPath[0] == '\0'; ++di) {
-                    if (!sd.exists(dirCandidates[di])) continue;
-                    for (size_t ei = 0U; ei < 2U && foundArtPath[0] == '\0'; ++ei) {
-                        for (size_t si = 0U; si < 3U && foundArtPath[0] == '\0'; ++si) {
-                            const char* stem = candStems[si];
-                            if (!stem || stem[0] == '\0') continue;
-                            char probe[192];
-                            const int n = snprintf(probe, sizeof(probe), "%s/%s%s", dirCandidates[di], stem, exts[ei]);
-                            if (n > 0 && static_cast<size_t>(n) < sizeof(probe) && sd.exists(probe)) {
-                                copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
+                cleanGameStripped,
+                game,
+                foundArtPath,
+                sizeof(foundArtPath)
+            );
             if (isPlaying && mqttConfig.ingame_showcase_enabled && gameRaw[0] != '\0') {
                 const bool isTatePanel = (m_panelH > m_panelW);
-                const bool hasShowcaseYoko = sd.exists("/showcase");
-                const bool hasShowcaseTate = isTatePanel && sd.exists("/showcase_tate");
-                if (hasShowcaseYoko || hasShowcaseTate) {
-                    char offlineProbes[12][128];
-                    const size_t nProbes = engines::PixelcadeArtResolver::buildOfflineShowcaseProbePaths(
-                        cleanSystem.c_str(),
-                        primaryFolder.c_str(),
-                        secondaryFolder.c_str(),
-                        localStemBuf,
-                        cleanGameStripped,
-                        gameRaw,
-                        isTatePanel,
-                        offlineProbes,
-                        12U
-                    );
-                    char lastCheckedParent[80] = "";
-                    bool lastParentExists = false;
-                    for (size_t pi = 0U; pi < nProbes; ++pi) {
-                        const char* candGif = offlineProbes[pi];
-                        if (!hasShowcaseTate && strncmp(candGif, "/showcase_tate/", 15) == 0) continue;
-                        if (!hasShowcaseYoko && strncmp(candGif, "/showcase/", 10) == 0) continue;
-
-                        const char* lastSlash = strrchr(candGif, '/');
-                        if (!lastSlash) continue;
-                        const size_t parentLen = static_cast<size_t>(lastSlash - candGif);
-                        if (parentLen == 0U || parentLen >= sizeof(lastCheckedParent)) continue;
-                        if (strncmp(lastCheckedParent, candGif, parentLen) != 0 ||
-                            lastCheckedParent[parentLen] != '\0') {
-                            memcpy(lastCheckedParent, candGif, parentLen);
-                            lastCheckedParent[parentLen] = '\0';
-                            lastParentExists = sd.exists(lastCheckedParent);
-                        }
-                        if (lastParentExists) {
-                            char candDmdz[128] = "";
-                            (void)engines::PixelcadeArtResolver::toDmdzSiblingPath(candGif, candDmdz, sizeof(candDmdz));
-                            if (candDmdz[0] != '\0' && sd.exists(candDmdz)) {
-                                copySafeCStr(foundOfflineShowcasePath, sizeof(foundOfflineShowcasePath), candDmdz);
-                                break;
-                            }
-                            if (sd.exists(candGif)) {
-                                copySafeCStr(foundOfflineShowcasePath, sizeof(foundOfflineShowcasePath), candGif);
-                                break;
-                            }
-                        }
-                    }
-                }
+                probeLocalOfflineShowcaseOnSd(
+                    cleanSystem,
+                    primaryFolder,
+                    secondaryFolder,
+                    localStemBuf,
+                    cleanGameStripped,
+                    gameRaw,
+                    isTatePanel,
+                    foundOfflineShowcasePath,
+                    sizeof(foundOfflineShowcasePath)
+                );
             }
         }
     }
@@ -4000,8 +4088,8 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
             engageOfflineShowcaseMedia(
                 foundOfflineShowcasePath,
                 cleanSystem,
-                String(gameRaw),
-                String(titleRaw),
+                parsed.gameRaw,
+                parsed.titleRaw,
                 primaryFolder.c_str(),
                 localStemBuf
             );

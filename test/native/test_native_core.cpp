@@ -6387,6 +6387,20 @@ void test_hub75_signal_damping_config_contract_and_non_regression(void) {
     const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     TEST_ASSERT_TRUE(gifCpp.find("char subDirs[16][128]") == std::string::npos);
     TEST_ASSERT_TRUE(gifCpp.find("std::vector<String> subDirs;") != std::string::npos);
+
+    // 7. FrontendSyncEngine::handleGameEvent loopTask stack non-regression guard (ESP32-S3 menu browsing)
+    const std::string fsyncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const size_t posHandleGame = fsyncCpp.find("void FrontendSyncEngine::handleGameEvent(");
+    const size_t posHandleSys = fsyncCpp.find("void FrontendSyncEngine::handleSystemEvent(", posHandleGame);
+    TEST_ASSERT_TRUE(posHandleGame != std::string::npos);
+    TEST_ASSERT_TRUE(posHandleSys != std::string::npos && posHandleSys > posHandleGame);
+    const std::string handleGameBody = fsyncCpp.substr(posHandleGame, posHandleSys - posHandleGame);
+    TEST_ASSERT_TRUE(handleGameBody.find("offlineProbes[") == std::string::npos);
+    TEST_ASSERT_TRUE(handleGameBody.find("StaticJsonDocument<") == std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("parseGameEventJsonPayload") != std::string::npos);
+    TEST_ASSERT_TRUE(fsyncCpp.find("probeLocalOfflineShowcaseOnSd") != std::string::npos);
+    const std::string mainCpp = readRepoFileForNativeTest("src/main.cpp");
+    TEST_ASSERT_TRUE(mainCpp.find("SET_LOOP_TASK_STACK_SIZE(12 * 1024)") != std::string::npos);
 }
 
 // =========================================================================

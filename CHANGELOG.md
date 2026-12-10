@@ -4,6 +4,13 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.15] - 2026-12-09
+
+### Fixed
+- **Eliminated ESP32-S3 `loopTask` Stack Overflow Reboot During FrontendSync Menu Browsing (`FrontendSyncEngine::handleGameEvent` + `src/main.cpp`)**:
+  - Extracted JSON parsing (`parseGameEventJsonPayload`), local Pixelcade SD marquee probing (`probeLocalMarqueeArtOnSd`), and heap-backed offline Showcase SD probing (`probeLocalOfflineShowcaseOnSd`, replacing the `1,536 B` stack array `offlineProbes[12][128]`) into `__attribute__((noinline))` helpers, cutting `FrontendSyncEngine::handleGameEvent()`'s stack frame from `3,488 B` down to `896 B` (`-2,592 B`) while invoking `handleSystemEvent()`, `GifEngine::playGif()`, `SD_MMC`/`FATFS`, and `PNGdec` during menu scrolling.
+  - Overrode `getArduinoLoopTaskStackSize()` via `SET_LOOP_TASK_STACK_SIZE(12 * 1024)` in [`src/main.cpp`](src/main.cpp) on ESP32-S3 (`AM_CAP_PSRAM_FEATURES`, leaving Classic ESP32 `esp32dev` unchanged at `8,192 B`) for generous SD_MMC/FATFS/PNG headroom.
+
 ## [4.3.14] - 2026-12-09
 
 ### Fixed
