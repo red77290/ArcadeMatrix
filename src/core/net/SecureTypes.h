@@ -94,6 +94,7 @@ struct SecureHttpOptions {
     uint32_t handshakeTimeoutSec = 8;
     const char* userAgent = "Mozilla/5.0 (compatible; ArcadeMatrix/4.0)";
     bool keepAlive = true;
+    bool useHttp10 = false; ///< Force HTTP/1.0 to disable Transfer-Encoding: chunked for direct stream parsing
     bool followRedirects = false;
     uint16_t ownerId = OWNER_ANY; ///< Owner ID (engine or subsystem ID) for scoped abort
     String authUser;

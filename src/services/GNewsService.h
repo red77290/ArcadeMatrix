@@ -54,6 +54,8 @@ public:
     bool tryReadArticleLockFree(size_t index, GNewsArticle& outArticle, size_t& outCount,
                                 bool& outHasData, uint8_t& outStatus, uint32_t& outSeq) const;
     bool hasData() const;
+    bool isLoadedFromSd() const { return _loadedFromSd; }
+    bool needsFetchNow(const String& apiKey, int cacheTtlMin, int requestsPerDay, bool forceRefresh) const;
     void purgeArticles();
     void loadFromSd();
     void saveToSd();
@@ -92,9 +94,9 @@ private:
     uint32_t _lastAttemptEpoch = 0;
     uint32_t _consecutiveFailures = 0;
     bool _loadedFromSd = false;
+    bool _hasPersistedArticles = false;
 
     bool parseGNewsJson(Stream& stream, const char* defaultCategory);
-    bool parseGNewsJson(const String& payload, const char* defaultCategory);
     bool tryReadLockFreeImpl(size_t index, GNewsArticle* outArticle, size_t& outCount,
                              bool& outHasData, uint8_t& outStatus, uint32_t& outSeq) const;
 

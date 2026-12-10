@@ -1051,13 +1051,14 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         while (checkStop() == net::StreamStopReason::Continue &&
                (millis() - streamT0) < maxStreamMs &&
                !m_core1StreamFinished.load(std::memory_order_acquire)) {
-            if (!tcpClosedCleanly) {
-                (void)pumpTcpToSd(4096U, 6U);
-            }
             if (sdReadPos < sdWritePos && shouldRefillSpscRing(512U)) {
-                if (!pumpSdToRing(tcpClosedCleanly ? 4096U : 2048U)) {
+                if (!pumpSdToRing(4096U)) {
                     sdReadPos = sdWritePos;
                 }
+            }
+            if (!tcpClosedCleanly) {
+                const uint32_t tcpWaitMs = m_spscConsumerNeedsTopUp.load(std::memory_order_acquire) ? 0U : 6U;
+                (void)pumpTcpToSd(4096U, tcpWaitMs);
             }
 
             const uint32_t nowMs = millis();

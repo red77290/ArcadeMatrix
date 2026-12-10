@@ -4,6 +4,12 @@
 #include "../core/Logger.h"
 #include "../core/I18n.h"
 #include "../core/net/SecureHttpClient.h"
+#include "../core/NetworkBudget.h"
+#include "../hal/BuildCapabilities.h"
+#if defined(ESP32) && !defined(PIO_UNIT_TESTING)
+#include <WiFi.h>
+#include <esp_task_wdt.h>
+#endif
 #include <cmath>
 #include <cstdlib>
 
@@ -60,14 +66,24 @@ GNewsEngine::~GNewsEngine() {
     }
 }
 
-void GNewsEngine::applyConfig(const EngineConfig* config) {
-    if (!config) return;
-    config_api_key = config->getString("api_key", "");
-    config_category = config->getString("category", "technology");
-    config_keywords = config->getString("keywords", "");
-    config_lang = config->getString("lang", "auto");
-    config_country = config->getString("country", "auto");
-    config_max_articles = std::max(3, std::min(15, config->getInt("max_articles", 5)));
+bool GNewsEngine::applyConfig(const EngineConfig* config) {
+    if (!config) return false;
+    auto updateStr = [](String& field, const String& next) -> bool {
+        if (field == next) return false;
+        field = next;
+        return true;
+    };
+    bool fetchChanged = false;
+    fetchChanged |= updateStr(config_api_key, config->getString("api_key", ""));
+    fetchChanged |= updateStr(config_category, config->getString("category", "technology"));
+    fetchChanged |= updateStr(config_keywords, config->getString("keywords", ""));
+    fetchChanged |= updateStr(config_lang, config->getString("lang", "auto"));
+    fetchChanged |= updateStr(config_country, config->getString("country", "auto"));
+    const int nextMax = std::max(3, std::min(15, config->getInt("max_articles", 5)));
+    if (nextMax != config_max_articles) {
+        config_max_articles = nextMax;
+        fetchChanged = true;
+    }
     config_articles_per_rotation = std::max(1, std::min(15, config->getInt("articles_per_rotation", 2)));
     config_cache_ttl_min = config->getInt("cache_ttl_min", 30);
     config_requests_per_day = config->getInt("requests_per_day", 10);
@@ -115,17 +131,24 @@ void GNewsEngine::applyConfig(const EngineConfig* config) {
     config_show_time_ago = config->getBool("show_time_ago", true);
     config_show_beacon = config->getBool("show_beacon", true);
     config_show_progress_dots = config->getBool("show_progress_dots", true);
+    return fetchChanged;
 }
 
 EngineError GNewsEngine::initialize(EngineContext* context, const EngineConfig* config) {
     if (context) {
         _geometry = context->getGeometry();
+        m_hasPsram = context->hasPsram();
         if (context->getSurface()) {
             lastMatrixW = context->getSurface()->width();
             lastMatrixH = context->getSurface()->height();
         }
     }
     if (config) applyConfig(config);
+    // Preload persisted SD cache so DisplayRuntime::maybeReconfigurePipelineFor() sees fresh
+    // articles immediately via needsTlsFetch() with 0 DMA teardown and 0 TLS handshake.
+    if (!gnewsService.isLoadedFromSd()) {
+        gnewsService.loadFromSd();
+    }
     return EngineError::OK;
 }
 
@@ -548,7 +571,46 @@ void GNewsEngine::renderSerpentine(EngineContext* context, const char* title, in
     }
 }
 
+bool GNewsEngine::needsTlsFetch() const {
+    if (config_api_key.length() == 0) {
+        return false;
+    }
+    const bool force = config_force_refresh || m_fetchRequested.load(std::memory_order_acquire);
+    return gnewsService.needsFetchNow(config_api_key, config_cache_ttl_min, config_requests_per_day, force);
+}
+
+void GNewsEngine::prefetchData() {
+    if (m_purgeRequested.exchange(false, std::memory_order_acq_rel)) {
+        gnewsService.purgeArticles();
+    }
+    if (!needsTlsFetch()) {
+        return;
+    }
+#if defined(ESP32) && !defined(PIO_UNIT_TESTING)
+    if (WiFi.status() != WL_CONNECTED) {
+        return;
+    }
+    if (!NetworkBudget::canStartTlsSession()) {
+        LOGW("GNewsEngine", "Skipping transition pre-fetch: TLS budget admission denied.");
+        return;
+    }
+    esp_task_wdt_reset();
+    const bool force = config_force_refresh || m_fetchRequested.exchange(false, std::memory_order_acq_rel);
+    LOGI("GNewsEngine", "Executing transition pre-fetch in DMA-released memory window...");
+    gnewsService.fetchNews(config_api_key, config_category, config_keywords,
+                           config_lang, config_country, config_max_articles, config_cache_ttl_min,
+                           config_requests_per_day, force);
+    esp_task_wdt_reset();
+#endif
+}
+
 void GNewsEngine::startFetchTask() {
+    // On non-PSRAM boards (esp32dev), TLS runs exclusively inside DisplayRuntime's DMA-released
+    // prefetchData() window so an 8 KB FreeRTOS task + mbedTLS never compete with HUB75 DMA.
+    if (!m_hasPsram) {
+        return;
+    }
+#if AM_CAP_PSRAM_FEATURES
     if (m_fetchTask) {
         m_stopFetch.store(false, std::memory_order_release);
         return;
@@ -560,9 +622,11 @@ void GNewsEngine::startFetchTask() {
         m_fetchExited.store(true, std::memory_order_release);
         LOGW("GNewsEngine", "Failed to start gnews_fetch task on Core 0");
     }
+#endif
 }
 
 void GNewsEngine::stopFetchTask() {
+#if AM_CAP_PSRAM_FEATURES
     if (m_fetchTask) {
         m_stopFetch.store(true, std::memory_order_release);
         net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_GNEWS);
@@ -575,17 +639,23 @@ void GNewsEngine::stopFetchTask() {
             LOGW("GNewsEngine", "gnews_fetch task did not exit within 300ms cooperative window");
         }
     }
+#endif
 }
 
 void GNewsEngine::fetchTaskEntry(void* arg) {
+#if AM_CAP_PSRAM_FEATURES
     auto* self = static_cast<GNewsEngine*>(arg);
     self->fetchWorker();
     self->m_fetchTask = nullptr;
     self->m_fetchExited.store(true, std::memory_order_release);
     vTaskDelete(nullptr);
+#else
+    (void)arg;
+#endif
 }
 
 void GNewsEngine::fetchWorker() {
+#if AM_CAP_PSRAM_FEATURES
     while (!m_stopFetch.load(std::memory_order_acquire)) {
         if (m_purgeRequested.exchange(false, std::memory_order_acq_rel)) {
             gnewsService.purgeArticles();
@@ -601,6 +671,7 @@ void GNewsEngine::fetchWorker() {
             vTaskDelay(pdMS_TO_TICKS(100));
         }
     }
+#endif
 }
 
 void GNewsEngine::activate() {
@@ -626,6 +697,10 @@ void GNewsEngine::activate() {
     lastSourceTick = now;
     lastArticleSwitchTime = now;
 
+    if (!gnewsService.isLoadedFromSd() || !gnewsService.hasData()) {
+        gnewsService.loadFromSd();
+    }
+
     const int initW = (lastMatrixW > 0) ? lastMatrixW : ((_geometry.width > 0) ? _geometry.width : 64);
     const int initH = (lastMatrixH > 0) ? lastMatrixH : ((_geometry.height > 0) ? _geometry.height : 32);
     if (latchNextRandomArticle(initW, initH, now)) {
@@ -634,12 +709,14 @@ void GNewsEngine::activate() {
         currentArticleIndex = 0;
         m_needsInitialPick = true;
     }
-    startFetchTask();
+    if (m_hasPsram) {
+        startFetchTask();
+    }
 }
 
 void GNewsEngine::onConfigChanged(const EngineConfig* config) {
-    bool prevForce = config_force_refresh;
-    applyConfig(config);
+    const bool prevForce = config_force_refresh;
+    const bool fetchParamsChanged = applyConfig(config);
     cachedArticleIndex = -1;
     if (config_force_refresh && !prevForce) {
         m_shuffleCount = 0;
@@ -648,11 +725,19 @@ void GNewsEngine::onConfigChanged(const EngineConfig* config) {
         m_needsInitialPick = true;
         m_purgeRequested.store(true, std::memory_order_release);
     }
-    m_fetchRequested.store(true, std::memory_order_release);
+    if (config_force_refresh || fetchParamsChanged) {
+        m_fetchRequested.store(true, std::memory_order_release);
+    }
 }
 
 void GNewsEngine::deactivate() {
     stopFetchTask();
+    // On non-PSRAM boards (esp32dev), return the 8.5 KB GNewsArticle buffer to internal DRAM
+    // immediately after leaving GNews so Showcase/GIF/WiFi retain full contiguous headroom.
+    // Articles remain persisted on SD (/gnews_cache.json) and reload in ~15 ms on next activate().
+    if (!m_hasPsram) {
+        gnewsService.releaseArticleStorage();
+    }
 }
 
 bool GNewsEngine::shutdownForDestruction() {
@@ -680,7 +765,6 @@ bool GNewsEngine::isFinished() const {
 }
 
 void GNewsEngine::update(EngineContext* context) {
-    startFetchTask();
     uint32_t now = millis();
 
     // Smooth sinusoidal pulsing beacon (0.0 to 1.0)

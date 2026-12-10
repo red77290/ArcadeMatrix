@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.17] - 2026-12-10
+
+### Fixed
+- **Eliminated `GNewsService` `JSON deserialize error: NoMemory` / `IncompleteInput` on Classic ESP32 (`esp32dev`) (`GNewsEngine` + `GNewsService` + `SecureHttpSession`)**:
+  - **Proper DMA-Released TLS Transition Prefetch & SD Cache Gating (`GNewsEngine`)**: Implemented `needsTlsFetch()` and `prefetchData()` (matching `AgendaEngine` / `StockEngine` / `CryptoEngine`) and preloaded `/gnews_cache.json` during `initialize()`. Once articles are cached on SD, `needsTlsFetch()` returns `false` across all subsequent rotations until the configured daily budget (`requests_per_day`) / `cache_ttl_min` window expires (zero DMA teardown, zero blanking, zero TLS handshake). When a refresh is genuinely needed on non-PSRAM `esp32dev`, TLS runs exclusively inside `DisplayRuntime`'s DMA-released transition window instead of spawning an `8 KB` Core 0 `gnews_fetch` worker alongside active HUB75 DMA; also removed `startFetchTask()` from the Core 1 `update()` hot path.
+  - **Direct HTTP/1.0 Filtered JSON Streaming (`GNewsService` + `SecureHttpSession`)**: Added `SecureHttpOptions::useHttp10` (`HTTPClient::useHTTP10(true)`) so `gnews.io` serves an unchunked stream directly into `deserializeJson(doc, response.stream(), DeserializationOption::Filter(filter))` keeping only `title`, `description`, `content`, and `source.name` — eliminating the full-body `String payload = response.body()` copy (~15 KB DRAM), eliminating the duplicate `8.5 KB` `merged` vector, shrinking the JSON document to `12 KB` on `esp32dev`, closing `SecureHttpSession` (~35 KB mbedTLS) before `saveToSd()`, and preventing secondary API key waste on local parse failures.
+- **Eliminated Progressive Showcase Video Lag After Rotations on Classic ESP32 (`esp32dev`) (`GNewsEngine` + `ShowcaseStreamPlayer`)**:
+  - **Release `8.5 KB` GNews Article Storage on Non-PSRAM `deactivate()`**: `GNewsEngine::deactivate()` now calls `gnewsService.releaseArticleStorage()` on non-PSRAM boards (preserving SD cache freshness via `_hasPersistedArticles` and reloading from `/gnews_cache.json` in ~15 ms on next `activate()`), returning `8,480 B` of contiguous internal DRAM so Showcase keeps its full `4 KB` SD staging scratch and `9.2 KB` atomic SPSC ring instead of degrading to tiny staging chunks / partial-frame decodes after a few rotations.
+  - **SD-to-SPSC Ring Refill Priority (`ShowcaseStreamPlayer`)**: Inside the non-PSRAM playback loop, Core 0 now refills the SPSC ring from SD (`pumpSdToRing(4096)`) **before** pumping any remaining TCP download, and passes `0 ms` socket wait whenever Core 1 signals `m_spscConsumerNeedsTopUp`.
+
 ## [4.3.16] - 2026-12-10
 
 ### Fixed

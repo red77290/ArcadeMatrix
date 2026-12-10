@@ -65,7 +65,10 @@ public:
         _activeHttps = https;
         _http.setTimeout(options.requestTimeoutMs);
         _http.setUserAgent(options.userAgent);
-        _http.setReuse(options.keepAlive);
+        _http.useHTTP10(options.useHttp10);
+        if (!options.useHttp10) {
+            _http.setReuse(options.keepAlive);
+        }
         if (options.followRedirects) {
             _http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
         }

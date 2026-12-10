@@ -6431,6 +6431,45 @@ void test_hub75_signal_damping_config_contract_and_non_regression(void) {
     TEST_ASSERT_TRUE(showcaseCpp.find("outInfo = AcquiredItemInfo{};") == std::string::npos);
 }
 
+void test_gnews_tls_prefetch_and_filtered_http10_stream_contract(void) {
+    const std::string gnewsEngH = readRepoFileForNativeTest("src/engines/GNewsEngine.h");
+    const std::string gnewsEngCpp = readRepoFileForNativeTest("src/engines/GNewsEngine.cpp");
+    const std::string gnewsSvcCpp = readRepoFileForNativeTest("src/services/GNewsService.cpp");
+    const std::string secSessCpp = readRepoFileForNativeTest("src/core/net/SecureHttpSession.cpp");
+
+    // 1. GNewsEngine must override needsTlsFetch() and prefetchData() for DisplayRuntime DMA-released window
+    TEST_ASSERT_TRUE(gnewsEngH.find("void prefetchData() override;") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngH.find("bool needsTlsFetch() const override;") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("bool GNewsEngine::needsTlsFetch() const") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("void GNewsEngine::prefetchData()") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("m_hasPsram = context->hasPsram();") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("if (!gnewsService.isLoadedFromSd())") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("if (!m_hasPsram)") != std::string::npos);
+
+    // 2. Core 1 update() hot path must NEVER spawn the background fetch task
+    const size_t updatePos = gnewsEngCpp.find("void GNewsEngine::update(EngineContext* context)");
+    TEST_ASSERT_TRUE(updatePos != std::string::npos);
+    const std::string updateHead = gnewsEngCpp.substr(updatePos, 240);
+    TEST_ASSERT_TRUE(updateHead.find("startFetchTask()") == std::string::npos);
+
+    // 3. GNewsService must stream over HTTP/1.0 with DeserializationOption::Filter (zero full-body String copy)
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("DeserializationOption::Filter(filter)") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("parseGNewsJson(response.stream(),") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("String payload = response.body();") == std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("options.useHttp10 = true;") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("bool GNewsService::needsFetchNow(") != std::string::npos);
+    TEST_ASSERT_TRUE(secSessCpp.find("_http.useHTTP10(options.useHttp10);") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("gnewsService.releaseArticleStorage();") != std::string::npos);
+
+    // 4. ShowcaseStreamPlayer must prioritize SPSC ring refill from SD before TCP staging wait
+    const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    const size_t refillPos = playerCpp.find("if (!pumpSdToRing(4096U))");
+    const size_t tcpWaitPos = playerCpp.find("const uint32_t tcpWaitMs = m_spscConsumerNeedsTopUp");
+    TEST_ASSERT_TRUE(refillPos != std::string::npos);
+    TEST_ASSERT_TRUE(tcpWaitPos != std::string::npos);
+    TEST_ASSERT_TRUE(refillPos < tcpWaitPos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6555,6 +6594,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards);
     RUN_TEST(test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths);
     RUN_TEST(test_hub75_signal_damping_config_contract_and_non_regression);
+    RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
 
     return UNITY_END();
 }

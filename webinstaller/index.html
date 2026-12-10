@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.16",
+      latest_version: "v4.3.17",
       posts: [
+        {
+          version: "v4.3.17",
+          date: "2026-12-10",
+          tags: ["FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.17",
+          title: {
+            en: "Fix GNews JSON NoMemory/IncompleteInput on esp32dev (DMA-Released TLS Prefetch & Filtered Streaming)",
+            fr: "Correction GNews JSON NoMemory/IncompleteInput sur esp32dev (Prefetch TLS hors DMA & Streaming Filtré)",
+            es: "Corrección GNews JSON NoMemory/IncompleteInput en esp32dev (Prefetch TLS sin DMA y Streaming Filtrado)"
+          },
+          summary: {
+            en: "Eliminates GNewsService JSON NoMemory and IncompleteInput errors on Classic ESP32 (esp32dev) by running GNews TLS fetches inside DisplayRuntime's DMA-released prefetchData() window, skipping TLS/teardown completely while the SD cache is fresh (needsTlsFetch()), and streaming HTTP/1.0 JSON directly through an ArduinoJson field filter with zero intermediate full-body String copy.",
+            fr: "Élimine les erreurs GNewsService JSON NoMemory et IncompleteInput sur ESP32 classique (esp32dev) en exécutant le fetch TLS GNews dans la fenêtre prefetchData() libérée du DMA par DisplayRuntime, en évitant tout TLS/teardown tant que le cache SD est frais (needsTlsFetch()), et en parsant le flux HTTP/1.0 directement via un filtre ArduinoJson sans copie String intermédiaire.",
+            es: "Elimina los errores GNewsService JSON NoMemory e IncompleteInput en ESP32 clásico (esp32dev) ejecutando la descarga TLS de GNews en la ventana prefetchData() sin DMA de DisplayRuntime, omitiendo TLS/teardown mientras la caché SD esté vigente (needsTlsFetch()), y parseando el flujo HTTP/1.0 directamente con filtro ArduinoJson sin copia String intermedia."
+          },
+          before_after: {
+            before: {
+              en: "GNewsEngine declared needsTls=true without overriding needsTlsFetch() or prefetchData(), triggering useless DMA teardowns on every rotation and then spawning an 8 KB Core 0 TLS task while HUB75 DMA was active, buffering the entire unfiltered GNews response into a String while mbedTLS was still open.",
+              fr: "GNewsEngine déclarait needsTls=true sans implémenter needsTlsFetch() ni prefetchData(), déclenchant un teardown DMA inutile à chaque rotation puis lançant une tâche TLS Core 0 de 8 Ko pendant que le DMA HUB75 était actif, tout en chargeant le JSON non filtré complet dans un String avec mbedTLS ouvert.",
+              es: "GNewsEngine declaraba needsTls=true sin implementar needsTlsFetch() ni prefetchData(), provocando teardowns DMA inútiles en cada rotación y lanzando luego una tarea TLS de 8 KB en Core 0 con el DMA HUB75 activo, cargando todo el JSON sin filtrar en un String con mbedTLS abierto."
+            },
+            after: {
+              en: "Fresh SD caches (/gnews_cache.json) serve immediately with 0 TLS and 0 DMA teardown across rotations; when a refresh is due on esp32dev, prefetchData() streams HTTP/1.0 JSON through a 4-field filter in the DMA-free window and closes mbedTLS before writing to SD.",
+              fr: "Un cache SD valide (/gnews_cache.json) s'affiche instantanément avec 0 TLS et 0 teardown DMA entre rotations ; lorsqu'un rafraîchissement est dû sur esp32dev, prefetchData() streame le JSON HTTP/1.0 à travers un filtre 4 champs dans la fenêtre sans DMA et libère mbedTLS avant l'écriture SD.",
+              es: "La caché SD válida (/gnews_cache.json) se muestra al instante con 0 TLS y 0 teardown DMA entre rotaciones; cuando toca refrescar en esp32dev, prefetchData() parsea en streaming HTTP/1.0 con filtro de 4 campos en la ventana sin DMA y cierra mbedTLS antes de guardar en SD."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (`GNewsEngine::needsTlsFetch()` + `prefetchData()`) — Preloads `/gnews_cache.json` at init so fresh caches skip DMA teardown & TLS completely; runs esp32dev TLS exclusively in `DisplayRuntime`'s DMA-released window and removes `startFetchTask()` from Core 1 `update()`.",
+              "FIX (`GNewsService` Filtered HTTP/1.0 Streaming) — Adds `SecureHttpOptions::useHttp10` and streams `response.stream()` directly into `deserializeJson(..., DeserializationOption::Filter(filter))` keeping only `title`/`description`/`content`/`source.name`, eliminating `NoMemory`/`IncompleteInput` and freeing mbedTLS before `saveToSd()`.",
+              "FIX (`esp32dev` Showcase Video Lag After Rotations) — Releases `8.5 KB` `GNewsArticle` DRAM on non-PSRAM `deactivate()` (reloading from SD in ~15 ms) so Showcase keeps its `9.2 KB` atomic SPSC ring & `4 KB` scratch, and prioritizes SD-to-SPSC ring refill ahead of TCP socket waits."
+            ],
+            fr: [
+              "FIX (`GNewsEngine::needsTlsFetch()` + `prefetchData()`) — Précharge `/gnews_cache.json` à l'initialisation pour éviter tout teardown DMA et TLS tant que le cache est frais ; exécute TLS sur esp32dev uniquement dans la fenêtre hors DMA de `DisplayRuntime` et supprime `startFetchTask()` du hot-path Core 1 `update()`.",
+              "FIX (`GNewsService` Streaming HTTP/1.0 Filtré) — Ajoute `SecureHttpOptions::useHttp10` et streame `response.stream()` directement dans `deserializeJson(..., DeserializationOption::Filter(filter))` en ne gardant que `title`/`description`/`content`/`source.name`, éliminant `NoMemory`/`IncompleteInput` et libérant mbedTLS avant `saveToSd()`.",
+              "FIX (Lag Vidéo Showcase après Rotations sur `esp32dev`) — Libère les `8,5 Ko` DRAM `GNewsArticle` sur `deactivate()` sans PSRAM (rechargement SD en ~15 ms) afin que Showcase conserve son ring SPSC atomique `9,2 Ko` et son scratch `4 Ko`, et priorise le remplissage SD → SPSC avant toute attente TCP."
+            ],
+            es: [
+              "FIX (`GNewsEngine::needsTlsFetch()` + `prefetchData()`) — Precarga `/gnews_cache.json` al iniciar para omitir teardown DMA y TLS mientras la caché sea válida; ejecuta TLS en esp32dev exclusivamente en la ventana sin DMA de `DisplayRuntime` y elimina `startFetchTask()` de `update()` en Core 1.",
+              "FIX (`GNewsService` Streaming HTTP/1.0 Filtrado) — Añade `SecureHttpOptions::useHttp10` y parsea `response.stream()` directamente con `deserializeJson(..., DeserializationOption::Filter(filter))` conservando solo `title`/`description`/`content`/`source.name`, eliminando `NoMemory`/`IncompleteInput` y cerrando mbedTLS antes de `saveToSd()`.",
+              "FIX (Lag de Vídeo Showcase tras Rotaciones en `esp32dev`) — Libera los `8,5 KB` de DRAM `GNewsArticle` en `deactivate()` sin PSRAM (recarga desde SD en ~15 ms) para que Showcase mantenga su ring SPSC atómico de `9,2 KB` y scratch de `4 KB`, y prioriza el llenado SD → SPSC antes de esperar en TCP."
+            ]
+          }
+        },
         {
           version: "v4.3.16",
           date: "2026-12-10",

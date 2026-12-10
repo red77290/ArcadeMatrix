@@ -20,6 +20,8 @@ public:
     ~GNewsEngine() override;
 
     EngineError initialize(EngineContext* context, const EngineConfig* config) override;
+    void prefetchData() override;
+    bool needsTlsFetch() const override;
     void activate() override;
     void update(EngineContext* context) override;
     void render(EngineContext* context) override;
@@ -108,7 +110,7 @@ private:
     char formattedSource[64];
 
     static const char* getCategoryShort(const char* category);
-    void applyConfig(const EngineConfig* config);
+    bool applyConfig(const EngineConfig* config);
     void prepareHeadlineText(const GNewsArticle& article);
     static void formatGNewsText(const char* utf8Input, char* output, size_t maxLen);
     void pickNextRandomArticle(size_t count);
@@ -131,6 +133,7 @@ private:
     std::atomic<bool> m_fetchExited{true};
     std::atomic<bool> m_fetchRequested{false};
     std::atomic<bool> m_purgeRequested{false};
+    bool m_hasPsram = false;
 
     void startFetchTask();
     void stopFetchTask();

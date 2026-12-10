@@ -11,6 +11,10 @@
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("Os")
+#endif
+
 GNewsService gnewsService;
 
 GNewsService::GNewsService() {
@@ -117,6 +121,7 @@ void GNewsService::purgeArticles() {
     _lastAttemptTime = 0;
     _lastAttemptEpoch = 0;
     _consecutiveFailures = 0;
+    _hasPersistedArticles = false;
 }
 
 uint16_t GNewsService::getCategoryColor(const char* category) {
@@ -223,8 +228,10 @@ void GNewsService::saveToSd() {
     if (!f) return;
 
     DynamicJsonDocument doc(16384);
+    bool savedWithArticles = false;
     {
         std::lock_guard<std::mutex> lock(_mutex);
+        savedWithArticles = (_snapshot.count > 0 && _snapshot.articles != nullptr);
         doc["last_fetch_time"] = _snapshot.lastFetchTime;
         doc["last_fetch_epoch"] = _snapshot.lastFetchEpoch;
         doc["last_fetch_day"] = _lastFetchDay;
@@ -255,17 +262,23 @@ void GNewsService::saveToSd() {
     size_t written = serializeJson(doc, f);
     f.flush();
     f.close();
+    bool renamedOk = false;
     if (written > 0) {
         if (sd.exists(finalPath)) {
             sd.remove(finalPath);
         }
-        if (!sd.rename(tmpPath, finalPath)) {
+        renamedOk = sd.rename(tmpPath, finalPath);
+        if (!renamedOk) {
             sd.remove(tmpPath);
         }
     } else {
         sd.remove(tmpPath);
     }
     guard.unlock();
+    if (renamedOk) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        _hasPersistedArticles = savedWithArticles;
+    }
     LOGI("GNewsService", "Persisted %d articles to SD /gnews_cache.json (epoch: %u)", (int)_snapshot.count, _snapshot.lastFetchEpoch);
 }
 
@@ -311,6 +324,7 @@ void GNewsService::loadFromSd() {
     _snapshot.count = 0;
     _snapshot.hasData = false;
     _snapshot.fetchSuccess = false;
+    _hasPersistedArticles = false;
     if (!artArr.isNull() && artArr.size() > 0 && !ensureArticleStorage()) {
         return;
     }
@@ -347,6 +361,7 @@ void GNewsService::loadFromSd() {
     if (_snapshot.count > 0) {
         _snapshot.hasData = true;
         _snapshot.fetchSuccess = true;
+        _hasPersistedArticles = true;
         if (!anyHasContent) {
             // Legacy cache without content field: expire fetch timestamp so next fetch populates content
             _snapshot.lastFetchEpoch = 0;
@@ -373,9 +388,112 @@ String GNewsService::getQuotaStatusString() const {
     return res;
 }
 
-bool GNewsService::parseGNewsJson(const String& payload, const char* defaultCategory) {
-    DynamicJsonDocument doc(16384);
-    DeserializationError error = deserializeJson(doc, payload);
+static void copyField(char* dst, size_t cap, const char* src) {
+    if (!dst || cap == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    strncpy(dst, src, cap - 1);
+    dst[cap - 1] = '\0';
+}
+
+static uint32_t computeGNewsIntervalSec(int cacheTtlMin, int effReqPerDay) {
+    const uint32_t fromBudget = 86400UL / (uint32_t)effReqPerDay;
+    const uint32_t fromTtl = (cacheTtlMin > 0) ? ((uint32_t)cacheTtlMin * 60UL) : 1800UL;
+    return std::max(fromBudget, fromTtl);
+}
+
+static bool isGNewsFailureBackoffActive(uint32_t now, time_t epochTime, bool ntpValid,
+                                        uint32_t lastAttemptTime, uint32_t lastAttemptEpoch,
+                                        uint32_t consecutiveFailures, bool hasData) {
+    if (lastAttemptTime == 0 && lastAttemptEpoch <= 1600000000) return false;
+    if (consecutiveFailures == 0 && hasData) return false;
+    uint32_t backoffSec = 300;
+    if (consecutiveFailures > 1) {
+        backoffSec = std::min((uint32_t)300 * consecutiveFailures, (uint32_t)1800);
+    }
+    if (ntpValid && lastAttemptEpoch > 1600000000) {
+        if ((uint32_t)epochTime >= lastAttemptEpoch) {
+            return (((uint32_t)epochTime - lastAttemptEpoch) < backoffSec);
+        }
+    }
+    return (lastAttemptTime != 0) && ((now - lastAttemptTime) < (backoffSec * 1000UL));
+}
+
+static bool isGNewsIntervalElapsed(uint32_t now, time_t epochTime, bool ntpValid,
+                                   uint32_t lastFetchTime, uint32_t lastFetchEpoch,
+                                   uint32_t intervalSec) {
+    if (ntpValid && lastFetchEpoch > 1600000000 && (uint32_t)epochTime >= lastFetchEpoch) {
+        return (((uint32_t)epochTime - lastFetchEpoch) >= intervalSec);
+    }
+    return ((now - lastFetchTime) >= (intervalSec * 1000UL));
+}
+
+bool GNewsService::needsFetchNow(const String& apiKey, int cacheTtlMin, int requestsPerDay, bool forceRefresh) const {
+    if (apiKey.length() == 0) return false;
+    if (!_loadedFromSd) return true;
+
+    const uint32_t now = millis();
+    time_t epochTime = 0;
+    time(&epochTime);
+    const bool ntpValid = (epochTime > 1600000000);
+    const int curUtcDay = ntpValid ? (int)(epochTime / 86400) : (int)(now / 86400000UL);
+
+    std::lock_guard<std::mutex> lock(_mutex);
+    const int effReqPerDay = (requestsPerDay > 0) ? std::min(requestsPerDay, 100) : 10;
+    const uint32_t intervalSec = computeGNewsIntervalSec(cacheTtlMin, effReqPerDay);
+    const bool midnightRolled = (ntpValid || _lastFetchDay < 18000) && (_lastFetchDay != -1 && curUtcDay > _lastFetchDay);
+
+    if (!forceRefresh && !midnightRolled && _snapshot.status == 3) {
+        return false;
+    }
+
+    if (!midnightRolled && !_keyUsages.empty()) {
+        size_t configuredKeys = 1;
+        for (size_t i = 0; i < apiKey.length(); ++i) {
+            if (apiKey[i] == ',') configuredKeys++;
+        }
+        if (_keyUsages.size() >= configuredKeys) {
+            bool anyAvailable = false;
+            for (size_t i = 0; i < configuredKeys; ++i) {
+                if (_keyUsages[i] < (uint32_t)effReqPerDay) {
+                    anyAvailable = true;
+                    break;
+                }
+            }
+            if (!anyAvailable) return false;
+        }
+    }
+
+    if (!forceRefresh && !midnightRolled &&
+        isGNewsFailureBackoffActive(now, epochTime, ntpValid, _lastAttemptTime, _lastAttemptEpoch,
+                                    _consecutiveFailures, _snapshot.hasData)) {
+        return false;
+    }
+
+    const bool hasCachedArticles =
+        (_snapshot.hasData && _snapshot.articles != nullptr && _snapshot.count > 0) ||
+        _hasPersistedArticles;
+    if (forceRefresh || !hasCachedArticles) {
+        return true;
+    }
+    return isGNewsIntervalElapsed(now, epochTime, ntpValid, _snapshot.lastFetchTime, _snapshot.lastFetchEpoch, intervalSec);
+}
+
+bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory) {
+    const size_t primaryCap = psramFound() ? 16384U : 12288U;
+    DynamicJsonDocument doc(primaryCap);
+    if (doc.capacity() == 0U) {
+        LOGE("GNewsService", "JSON doc alloc failed (%u B)", (unsigned)primaryCap);
+        return false;
+    }
+    StaticJsonDocument<256> filter;
+    filter["articles"][0]["title"] = true;
+    filter["articles"][0]["description"] = true;
+    filter["articles"][0]["content"] = true;
+    filter["articles"][0]["source"]["name"] = true;
+    DeserializationError error = deserializeJson(doc, stream, DeserializationOption::Filter(filter));
     if (error) {
         LOGE("GNewsService", "JSON deserialize error: %s", error.c_str());
         return false;
@@ -391,63 +509,55 @@ bool GNewsService::parseGNewsJson(const String& payload, const char* defaultCate
     uint16_t catColor = getCategoryColor(defCat);
 
     std::vector<GNewsArticle> incoming;
+    incoming.reserve(GNEWS_MAX_ARTICLES);
     for (JsonObject obj : articles) {
+        if (incoming.size() >= GNEWS_MAX_ARTICLES) break;
         const char* rawTitle = obj["title"] | "";
-        if (!rawTitle || strlen(rawTitle) == 0) continue;
+        if (!rawTitle || rawTitle[0] == '\0') continue;
 
         String cleanTitle = cleanNewsText(rawTitle);
         if (cleanTitle.length() == 0) continue;
 
-        GNewsArticle art;
+        incoming.emplace_back();
+        GNewsArticle& art = incoming.back();
         memset(&art, 0, sizeof(art));
-        strncpy(art.title, cleanTitle.c_str(), sizeof(art.title) - 1);
-        art.title[sizeof(art.title) - 1] = '\0';
+        copyField(art.title, sizeof(art.title), cleanTitle.c_str());
 
-        const char* rawDesc = obj["description"] | "";
-        String cleanDesc = cleanNewsText(rawDesc);
+        String cleanDesc = cleanNewsText(obj["description"] | "");
         stripTruncationMarker(cleanDesc);
-        strncpy(art.description, cleanDesc.c_str(), sizeof(art.description) - 1);
-        art.description[sizeof(art.description) - 1] = '\0';
+        copyField(art.description, sizeof(art.description), cleanDesc.c_str());
 
-        const char* rawContent = obj["content"] | "";
-        String cleanContent = cleanNewsText(rawContent);
+        String cleanContent = cleanNewsText(obj["content"] | "");
         stripTruncationMarker(cleanContent);
-        strncpy(art.content, cleanContent.c_str(), sizeof(art.content) - 1);
-        art.content[sizeof(art.content) - 1] = '\0';
+        copyField(art.content, sizeof(art.content), cleanContent.c_str());
 
-        const char* sourceName = obj["source"]["name"] | "News";
-        String cleanSource = cleanNewsText(sourceName);
-        strncpy(art.source, cleanSource.c_str(), sizeof(art.source) - 1);
-        art.source[sizeof(art.source) - 1] = '\0';
-
-        strncpy(art.category, defCat, sizeof(art.category) - 1);
-        art.category[sizeof(art.category) - 1] = '\0';
+        String cleanSource = cleanNewsText(obj["source"]["name"] | "News");
+        copyField(art.source, sizeof(art.source), cleanSource.c_str());
+        copyField(art.category, sizeof(art.category), defCat);
 
         art.publishedEpoch = 0;
         art.badgeColor = catColor;
-        incoming.push_back(art);
     }
 
     if (incoming.empty()) return false;
 
+    // Release 12-16 KB JSON document before locking snapshot & allocating article storage
+    doc.clear();
+
     std::lock_guard<std::mutex> lock(_mutex);
     SeqWriteGuard seqGuard(_seq);
 
-    // Merge incoming into the snapshot articles with title deduplication
-    std::vector<GNewsArticle> merged;
-    for (const auto& inc : incoming) {
-        merged.push_back(inc);
-    }
-    for (size_t i = 0; i < _snapshot.count && _snapshot.articles; i++) {
+    // Append non-duplicate existing snapshot articles in-place (zero extra 8.5 KB merged vector)
+    for (size_t i = 0; i < _snapshot.count && _snapshot.articles && incoming.size() < GNEWS_MAX_ARTICLES; i++) {
         bool dup = false;
-        for (const auto& m : merged) {
-            if (strcmp(m.title, _snapshot.articles[i].title) == 0) {
+        for (const auto& inc : incoming) {
+            if (strcmp(inc.title, _snapshot.articles[i].title) == 0) {
                 dup = true;
                 break;
             }
         }
-        if (!dup && merged.size() < GNEWS_MAX_ARTICLES) {
-            merged.push_back(_snapshot.articles[i]);
+        if (!dup) {
+            incoming.push_back(_snapshot.articles[i]);
         }
     }
 
@@ -457,9 +567,9 @@ bool GNewsService::parseGNewsJson(const String& payload, const char* defaultCate
         return false;
     }
 
-    _snapshot.count = min((size_t)GNEWS_MAX_ARTICLES, merged.size());
+    _snapshot.count = min((size_t)GNEWS_MAX_ARTICLES, incoming.size());
     for (size_t i = 0; i < _snapshot.count; i++) {
-        _snapshot.articles[i] = merged[i];
+        _snapshot.articles[i] = incoming[i];
     }
 
     _snapshot.hasData = (_snapshot.count > 0);
@@ -470,10 +580,6 @@ bool GNewsService::parseGNewsJson(const String& payload, const char* defaultCate
     _snapshot.lastFetchEpoch = (curEp > 1600000000) ? (uint32_t)curEp : 0;
     _snapshot.status = 0;
     return true;
-}
-
-bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory) {
-    return parseGNewsJson(stream.readString(), defaultCategory);
 }
 
 void GNewsService::fetchNews(const String& apiKey, const String& category, const String& keywords,
@@ -494,10 +600,7 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
         std::lock_guard<std::mutex> lock(_mutex);
         SeqWriteGuard seqGuard(_seq);
         _lastRequestsPerDay = (requestsPerDay > 0) ? std::min(requestsPerDay, 100) : 10;
-        uint32_t intervalFromBudgetSec = 86400UL / (uint32_t)_lastRequestsPerDay;
-        uint32_t intervalFromTtlSec = (cacheTtlMin > 0) ? ((uint32_t)cacheTtlMin * 60UL) : 1800UL;
-        uint32_t intervalSec = std::max(intervalFromBudgetSec, intervalFromTtlSec);
-        uint32_t intervalMs = intervalSec * 1000UL;
+        const uint32_t intervalSec = computeGNewsIntervalSec(cacheTtlMin, _lastRequestsPerDay);
 
         if (_lastApiKey != apiKey) {
             _lastApiKey = apiKey;
@@ -507,32 +610,25 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
             }
         }
 
-        // Parse comma-separated keys
         splitCsvTokens(apiKey, _apiKeys);
-
         while (_keyUsages.size() < _apiKeys.size()) {
             _keyUsages.push_back(0);
         }
 
         if (_apiKeys.empty()) {
             _snapshot.status = 1; // EMPTY_KEY
-            LOGW("GNewsService", "No API key configured. Please configure api_key in settings to fetch live news.");
+            LOGW("GNewsService", "No API key configured.");
             return;
         }
 
-        // Only evaluate UTC midnight rollover when the clock regime matches:
-        // if SD cache holds a real UTC day (>= 18000, i.e. post-2019), do not allow a pre-NTP boot
-        // (curUtcDay == 0) to falsely trigger a midnight reset and wipe persisted quota counters.
         if (ntpValid || _lastFetchDay < 18000) {
             if (_lastFetchDay != -1 && curUtcDay > _lastFetchDay) {
-                LOGI("GNewsService", "UTC Midnight reached (day %d -> %d). Resetting daily quota counters.", _lastFetchDay, curUtcDay);
+                LOGI("GNewsService", "UTC Midnight reached (day %d -> %d). Resetting quota.", _lastFetchDay, curUtcDay);
                 for (size_t i = 0; i < _keyUsages.size(); i++) {
                     _keyUsages[i] = 0;
                 }
                 _consecutiveFailures = 0;
-                if (_snapshot.status == 3) { // RATE_LIMITED
-                    _snapshot.status = 0; // OK
-                }
+                if (_snapshot.status == 3) _snapshot.status = 0;
                 needMidnightSave = true;
             }
             if (curUtcDay > _lastFetchDay || _lastFetchDay == -1) {
@@ -540,7 +636,6 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
             }
         }
 
-        // Check if daily quota is reached for all keys (strict hard cap: requests_per_day per key)
         bool hasAvailableKey = false;
         for (size_t i = 0; i < _apiKeys.size(); i++) {
             if (_keyUsages[i] < (uint32_t)_lastRequestsPerDay) {
@@ -550,49 +645,22 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
         }
         if (!hasAvailableKey) {
             _snapshot.status = 3; // RATE_LIMITED / QUOTA_EXHAUSTED
-            return; // Absolute hard stop: do NOT perform any network calls until midnight UTC!
+            return;
         }
 
-        // If currently rate limited (429 received from server), stay locked out until midnight UTC unless forced
         if (_snapshot.status == 3 && !forceRefresh) {
             return;
         }
 
-        // Failure backoff guard (anti-hammering)
-        uint32_t failureBackoffSec = 300; // 5 minutes minimum
-        if (_consecutiveFailures > 1) {
-            failureBackoffSec = std::min((uint32_t)300 * _consecutiveFailures, (uint32_t)1800); // Up to 30 min
-        }
-        uint32_t failureBackoffMs = failureBackoffSec * 1000UL;
-
-        if (!forceRefresh && _lastAttemptTime != 0) {
-            bool inFailureBackoff = false;
-            if (ntpValid && _lastAttemptEpoch > 1600000000) {
-                if ((uint32_t)epochTime >= _lastAttemptEpoch) {
-                    inFailureBackoff = (((uint32_t)epochTime - _lastAttemptEpoch) < failureBackoffSec);
-                }
-            } else {
-                inFailureBackoff = ((now - _lastAttemptTime) < failureBackoffMs);
-            }
-            if (inFailureBackoff && (_consecutiveFailures > 0 || !_snapshot.hasData)) {
-                return; // Waiting for failure backoff window to expire
-            }
+        if (!forceRefresh &&
+            isGNewsFailureBackoffActive(now, epochTime, ntpValid, _lastAttemptTime, _lastAttemptEpoch,
+                                        _consecutiveFailures, _snapshot.hasData)) {
+            return;
         }
 
-        // Normal scheduled interval check (based on requests_per_day AND cache_ttl_min)
-        bool intervalElapsed = false;
-        if (ntpValid && _snapshot.lastFetchEpoch > 1600000000) {
-            if ((uint32_t)epochTime >= _snapshot.lastFetchEpoch) {
-                intervalElapsed = (((uint32_t)epochTime - _snapshot.lastFetchEpoch) >= intervalSec);
-            } else {
-                intervalElapsed = (now - _snapshot.lastFetchTime >= intervalMs);
-            }
-        } else {
-            intervalElapsed = (now - _snapshot.lastFetchTime >= intervalMs);
-        }
-
-        if (!forceRefresh && _snapshot.hasData && _snapshot.articles != nullptr && !intervalElapsed) {
-            return; // Scheduled interval not elapsed
+        if (!forceRefresh && _snapshot.hasData && _snapshot.articles != nullptr &&
+            !isGNewsIntervalElapsed(now, epochTime, ntpValid, _snapshot.lastFetchTime, _snapshot.lastFetchEpoch, intervalSec)) {
+            return;
         }
 
         if (WiFi.status() != WL_CONNECTED) {
@@ -631,12 +699,6 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
     String targetCat = cats[_catRoundRobinIdx % cats.size()];
     _catRoundRobinIdx = (_catRoundRobinIdx + 1) % cats.size();
 
-    net::SecureHttpOptions options;
-    options.requestTimeoutMs = 4500;
-    options.handshakeTimeoutSec = 4;
-    options.ownerId = net::OWNER_GNEWS;
-    auto session = net::SecureHttpClient::session("gnews.io", 443, options);
-
     size_t numKeys = 0;
     size_t startKeyIdx = 0;
     {
@@ -646,92 +708,95 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
     }
     bool querySucceeded = false;
 
-    for (size_t attempt = 0; attempt < numKeys; attempt++) {
-        size_t curKeyIdx = (startKeyIdx + attempt) % numKeys;
-        String currentKey;
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            if (_keyUsages[curKeyIdx] >= (uint32_t)_lastRequestsPerDay) {
-                LOGI("GNewsService", "Skipping key %d/%d (quota exhausted: %u/%d)",
-                     (int)curKeyIdx + 1, (int)_apiKeys.size(), _keyUsages[curKeyIdx], _lastRequestsPerDay);
-                continue;
+    {
+        net::SecureHttpOptions options;
+        options.requestTimeoutMs = 4500;
+        options.handshakeTimeoutSec = 4;
+        options.keepAlive = false;
+        options.useHttp10 = true; // Disable Transfer-Encoding: chunked for direct filtered Stream parsing
+        options.ownerId = net::OWNER_GNEWS;
+        auto session = net::SecureHttpClient::session("gnews.io", 443, options);
+
+        for (size_t attempt = 0; attempt < numKeys; attempt++) {
+            size_t curKeyIdx = (startKeyIdx + attempt) % numKeys;
+            String currentKey;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                if (_keyUsages[curKeyIdx] >= (uint32_t)_lastRequestsPerDay) {
+                    LOGI("GNewsService", "Skipping key %d/%d (quota exhausted: %u/%d)",
+                         (int)curKeyIdx + 1, (int)_apiKeys.size(), _keyUsages[curKeyIdx], _lastRequestsPerDay);
+                    continue;
+                }
+                currentKey = _apiKeys[curKeyIdx];
+                LOGI("GNewsService", "Fetching live news with key %d/%d (usage %u/%d) for '%s'",
+                     (int)curKeyIdx + 1, (int)_apiKeys.size(), _keyUsages[curKeyIdx] + 1, _lastRequestsPerDay, targetCat.c_str());
+                _keyUsages[curKeyIdx]++;
             }
-            currentKey = _apiKeys[curKeyIdx];
-            LOGI("GNewsService", "Fetching live news with key %d/%d (usage %u/%d) for '%s'",
-                 (int)curKeyIdx + 1, (int)_apiKeys.size(), _keyUsages[curKeyIdx] + 1, _lastRequestsPerDay, targetCat.c_str());
-            _keyUsages[curKeyIdx]++;
-        }
-        saveToSd();
 
-        String path = "/api/v4/";
-        if (keywords.length() > 0) {
-            path += "search?q=" + keywords;
-        } else {
-            path += "top-headlines?category=" + targetCat;
-        }
-        path += "&lang=" + reqLang;
-        if (country.length() > 0 && country != "auto") {
-            path += "&country=" + country;
-        }
-        int count = (maxArticles >= 1 && maxArticles <= 10) ? maxArticles : 5;
-        path += "&max=" + String(count);
-        path += "&apikey=" + currentKey;
+            String path = "/api/v4/";
+            if (keywords.length() > 0) {
+                path += "search?q=" + keywords;
+            } else {
+                path += "top-headlines?category=" + targetCat;
+            }
+            path += "&lang=" + reqLang;
+            if (country.length() > 0 && country != "auto") {
+                path += "&country=" + country;
+            }
+            int count = (maxArticles >= 1 && maxArticles <= 10) ? maxArticles : 5;
+            path += "&max=" + String(count);
+            path += "&apikey=" + currentKey;
 
-        auto response = session.get(path);
-        int httpCode = response.statusCode();
+            auto response = session.get(path);
+            int httpCode = response.statusCode();
 
-        if (response.ok()) {
-            String payload = response.body();
-            if (parseGNewsJson(payload, targetCat.c_str())) {
+            if (response.ok()) {
+                if (parseGNewsJson(response.stream(), targetCat.c_str())) {
+                    {
+                        std::lock_guard<std::mutex> lock(_mutex);
+                        SeqWriteGuard seqGuard(_seq);
+                        _activeKeyIdx = curKeyIdx;
+                        _snapshot.status = 0; // OK
+                        _snapshot.lastFetchTime = millis();
+                        _snapshot.lastFetchEpoch = (epochTime > 1600000000) ? (uint32_t)epochTime : 0;
+                        _consecutiveFailures = 0;
+                    }
+                    querySucceeded = true;
+                    break;
+                } else {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    _consecutiveFailures++;
+                    // HTTP 200 already returned a payload: do not burn secondary API keys on local parse failure.
+                    break;
+                }
+            } else {
+                String errBody = response.body();
+                errBody.toLowerCase();
                 {
                     std::lock_guard<std::mutex> lock(_mutex);
                     SeqWriteGuard seqGuard(_seq);
-                    _activeKeyIdx = curKeyIdx;
-                    _snapshot.status = 0; // OK
-                    _snapshot.lastFetchTime = millis();
-                    _snapshot.lastFetchEpoch = (epochTime > 1600000000) ? (uint32_t)epochTime : 0;
-                    _consecutiveFailures = 0;
+                    _consecutiveFailures++;
+                    if (httpCode == 429 || (httpCode == 403 && (errBody.indexOf("consumed") >= 0 || errBody.indexOf("quota") >= 0 || errBody.indexOf("limit") >= 0 || errBody.indexOf("plan") >= 0))) {
+                        LOGW("GNewsService", "Key %d/%d rate limited / daily quota reached (HTTP %d). Locking out until midnight UTC.", (int)curKeyIdx + 1, (int)_apiKeys.size(), httpCode);
+                        _keyUsages[curKeyIdx] = _lastRequestsPerDay; // Mark key as fully consumed
+                        _snapshot.status = 3; // RATE_LIMITED
+                    } else if (httpCode == 401 || errBody.indexOf("invalid") >= 0 || errBody.indexOf("forbidden") >= 0) {
+                        LOGW("GNewsService", "Key %d/%d invalid (HTTP %d). Failing over...", (int)curKeyIdx + 1, (int)_apiKeys.size(), httpCode);
+                        _snapshot.status = 2; // INVALID_KEY
+                    } else {
+                        LOGW("GNewsService", "HTTP GET failed with code: %d (error: %s)", httpCode, response.errorMessage());
+                        _snapshot.status = 4; // NETWORK_ERROR
+                    }
                 }
-                saveToSd();
-                querySucceeded = true;
-                break;
-            } else {
-                std::lock_guard<std::mutex> lock(_mutex);
-                _consecutiveFailures++;
-            }
-        } else {
-            String errBody = response.body();
-            errBody.toLowerCase();
-            bool saveRateLimit = false;
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                SeqWriteGuard seqGuard(_seq);
-                _consecutiveFailures++;
-                if (httpCode == 429 || (httpCode == 403 && (errBody.indexOf("consumed") >= 0 || errBody.indexOf("quota") >= 0 || errBody.indexOf("limit") >= 0 || errBody.indexOf("plan") >= 0))) {
-                    LOGW("GNewsService", "Key %d/%d rate limited / daily quota reached (HTTP %d). Locking out until midnight UTC.", (int)curKeyIdx + 1, (int)_apiKeys.size(), httpCode);
-                    _keyUsages[curKeyIdx] = _lastRequestsPerDay; // Mark key as fully consumed
-                    _snapshot.status = 3; // RATE_LIMITED
-                    saveRateLimit = true;
-                } else if (httpCode == 401 || errBody.indexOf("invalid") >= 0 || errBody.indexOf("forbidden") >= 0) {
-                    LOGW("GNewsService", "Key %d/%d invalid (HTTP %d). Failing over...", (int)curKeyIdx + 1, (int)_apiKeys.size(), httpCode);
-                    _snapshot.status = 2; // INVALID_KEY
-                } else {
-                    LOGW("GNewsService", "HTTP GET failed with code: %d (error: %s)", httpCode, response.errorMessage());
-                    _snapshot.status = 4; // NETWORK_ERROR
-                }
-            }
-            if (saveRateLimit) {
-                saveToSd();
             }
         }
     }
     esp_task_wdt_reset();
 
     if (!querySucceeded) {
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            if (_consecutiveFailures == 0) _consecutiveFailures = 1;
-        }
-        saveToSd(); // Persist error state without erasing existing cached articles
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (_consecutiveFailures == 0) _consecutiveFailures = 1;
     }
+    // Persist updated articles or quota/failure state after TLS session teardown (~35 KB DRAM freed)
+    saveToSd();
 }
