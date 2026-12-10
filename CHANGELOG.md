@@ -4,6 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.19] - 2026-12-10
+
+### Fixed
+- **Eliminated Occasional Media Showcase Video Stuttering on Classic ESP32 (`esp32dev`) (`ShowcaseStreamPlayer`)**:
+  - **Contiguous SD Cache Preallocation (`SdFat::preAllocate`)**: [`ScopedSdCacheFile::openReadWrite()`](src/engines/showcase/ShowcaseStreamPlayer.cpp) now calls `file.preAllocate(contentLength)` when HTTP `Content-Length` is known, keeping `/cache/showcase_live.dmdz` contiguous (`FILE_FLAG_CONTIGUOUS`) so SD writes skip FAT32 cluster allocation overhead and any seek executes in $O(1)$ without FAT table walks.
+  - **Complete MicroSD Staging Before Frame 0**: Extended the post-Info-Card download completion window from `1 s` to up to `6 s` while TCP bytes are actively arriving (with a `1.5 s` network stall guard), so larger `25 FPS` clips finish staging 100 % onto MicroSD and close TCP cleanly (`0` Wi-Fi traffic, `0` interleaved SD writes/seeks during playback).
+  - **Full SPSC Ring Refill Priority & Snappy Core 1 Wakeup**: Core 0 now tops up the full SPSC ring from SD (`pumpSdToRing(m_spscRing.capacity())`, `256 B` threshold, `3 ms` idle sleep) before any fallback TCP write, and [`computeSelfPacedWakeupMs()`](src/engines/showcase/ShowcaseStreamPlayer.cpp) keeps Core 1 wakeup at `2 ms` (instead of `8 ms`) during brief frame underruns (`<= 120 ms` overdue).
+
 ## [4.3.18] - 2026-12-10
 
 ### Fixed

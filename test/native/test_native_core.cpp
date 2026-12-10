@@ -6461,13 +6461,23 @@ void test_gnews_tls_prefetch_and_filtered_http10_stream_contract(void) {
     TEST_ASSERT_TRUE(secSessCpp.find("_http.useHTTP10(options.useHttp10);") != std::string::npos);
     TEST_ASSERT_TRUE(gnewsEngCpp.find("gnewsService.releaseArticleStorage();") != std::string::npos);
 
-    // 4. ShowcaseStreamPlayer must prioritize SPSC ring refill from SD before TCP staging wait
+    // 4. ShowcaseStreamPlayer must preallocate contiguous SD cache, complete SD staging cleanly,
+    //    prioritize full SPSC ring refill from SD before TCP staging, and keep overdue Core 1 wakeup snappy
     const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
-    const size_t refillPos = playerCpp.find("if (!pumpSdToRing(4096U))");
-    const size_t tcpWaitPos = playerCpp.find("const uint32_t tcpWaitMs = m_spscConsumerNeedsTopUp");
+    TEST_ASSERT_TRUE(playerCpp.find("file.preAllocate(preallocBytes)") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("(millis() - finishT0) < 6000U") != std::string::npos);
+    const size_t refillPos = playerCpp.find("if (!pumpSdToRing(m_spscRing.capacity()))");
+    const size_t tcpWaitPos = playerCpp.find("const uint32_t tcpWaitMs = ringNeedsCore0");
     TEST_ASSERT_TRUE(refillPos != std::string::npos);
     TEST_ASSERT_TRUE(tcpWaitPos != std::string::npos);
     TEST_ASSERT_TRUE(refillPos < tcpWaitPos);
+
+    // Core 1 wakeup must stay at 2 ms for brief overdue frames (<= 120 ms) and back off to 8 ms only on true stalls
+    TEST_ASSERT_EQUAL_UINT32(2U, engines::showcase::ShowcaseStreamPlayer::computeSelfPacedWakeupMs(1000U, 1005U));
+    TEST_ASSERT_EQUAL_UINT32(2U, engines::showcase::ShowcaseStreamPlayer::computeSelfPacedWakeupMs(1000U, 1120U));
+    TEST_ASSERT_EQUAL_UINT32(8U, engines::showcase::ShowcaseStreamPlayer::computeSelfPacedWakeupMs(1000U, 1125U));
+    TEST_ASSERT_EQUAL_UINT32(6U, engines::showcase::ShowcaseStreamPlayer::computeSelfPacedWakeupMs(1006U, 1000U));
+    TEST_ASSERT_EQUAL_UINT32(16U, engines::showcase::ShowcaseStreamPlayer::computeSelfPacedWakeupMs(1040U, 1000U));
 }
 
 void test_zero_pinned_dram_on_inactive_engines_and_services(void) {

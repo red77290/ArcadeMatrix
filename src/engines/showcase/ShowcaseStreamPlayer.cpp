@@ -104,7 +104,7 @@ struct ScopedSdCacheFile {
         return outFileSize > 16U;
     }
 
-    bool openReadWrite(const char* cachePath) {
+    bool openReadWrite(const char* cachePath, size_t preallocBytes = 0U) {
         closeAndRemove();
         if (!cachePath || cachePath[0] == '\0') {
             return false;
@@ -117,6 +117,7 @@ struct ScopedSdCacheFile {
             sd.mkdir("/cache");
         }
 #if USE_SD_MMC
+        (void)preallocBytes;
         if (sd.exists(cachePath)) {
             sd.remove(cachePath);
         }
@@ -129,6 +130,9 @@ struct ScopedSdCacheFile {
         file = sd.open(cachePath, "r+");
 #else
         file = sd.open(cachePath, O_RDWR | O_CREAT | O_TRUNC);
+        if (file && preallocBytes > 16U) {
+            (void)file.preAllocate(preallocBytes);
+        }
 #endif
         if (!file) {
             return false;
@@ -548,18 +552,15 @@ void ShowcaseStreamPlayer::releaseAll() {
 uint32_t ShowcaseStreamPlayer::computeSelfPacedWakeupMs(uint32_t dueMs, uint32_t nowMs) {
     if (dueMs != 0U) {
         const int32_t rem = static_cast<int32_t>(dueMs - nowMs);
-        if (rem < -4) {
-            return 8U;
-        }
         if (rem <= 1) {
-            return 2U;
+            return (rem < -120) ? 8U : 2U;
         }
         if (rem < 16) {
             return static_cast<uint32_t>(rem);
         }
         return 16U;
     }
-    return 8U;
+    return 4U;
 }
 
 uint32_t ShowcaseStreamPlayer::computeCore1NextFrameDueInMs(uint32_t nowMs) const {
@@ -832,7 +833,8 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             : "/cache/showcase_live.dmdz";
 
         ScopedSdCacheFile sdCache;
-        if (!sdCache.openReadWrite(cachePath) ||
+        const size_t preallocBytes = httpGuard.ptr->hasContentLength ? httpGuard.ptr->contentLength : 0U;
+        if (!sdCache.openReadWrite(cachePath, preallocBytes) ||
             !sdCache.writeAt(0U, httpGuard.ptr->rawHeader16, 16U)) {
             LOGW(tag, "Failed to open/write SD stream cache '%s'", cachePath);
             httpGuard.ptr->close();
@@ -920,11 +922,21 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                     vTaskDelay(pdMS_TO_TICKS(25));
                 }
             }
+            // Finish staging the clip onto MicroSD before Frame 0 while bytes are actively arriving
+            // so playback runs 100% sequentially from SD with TCP closed (0 Wi-Fi / 0 SD write seeks).
             const uint32_t finishT0 = millis();
+            uint32_t finishLastRxMs = finishT0;
             while (!tcpClosedCleanly &&
                    checkStop() == net::StreamStopReason::Continue &&
-                   (millis() - finishT0) < 1000U) {
+                   (millis() - finishT0) < 6000U) {
+                const size_t prevWrite = sdWritePos;
                 if (!pumpTcpToSd(4096U, 20U)) {
+                    break;
+                }
+                const uint32_t nowMs = millis();
+                if (sdWritePos != prevWrite) {
+                    finishLastRxMs = nowMs;
+                } else if ((nowMs - finishLastRxMs) >= 1500U) {
                     break;
                 }
             }
@@ -1051,14 +1063,18 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         while (checkStop() == net::StreamStopReason::Continue &&
                (millis() - streamT0) < maxStreamMs &&
                !m_core1StreamFinished.load(std::memory_order_acquire)) {
-            if (sdReadPos < sdWritePos && shouldRefillSpscRing(512U)) {
-                if (!pumpSdToRing(4096U)) {
+            if (sdReadPos < sdWritePos && shouldRefillSpscRing(256U)) {
+                if (!pumpSdToRing(m_spscRing.capacity())) {
                     sdReadPos = sdWritePos;
                 }
             }
             if (!tcpClosedCleanly) {
-                const uint32_t tcpWaitMs = m_spscConsumerNeedsTopUp.load(std::memory_order_acquire) ? 0U : 6U;
-                (void)pumpTcpToSd(4096U, tcpWaitMs);
+                const bool ringNeedsCore0 = m_spscConsumerNeedsTopUp.load(std::memory_order_acquire);
+                const size_t sdAhead = (sdWritePos > sdReadPos) ? (sdWritePos - sdReadPos) : 0U;
+                if (sdAhead < 32768U || (!ringNeedsCore0 && m_spscRing.producerFreeBytes() < 2048U)) {
+                    const uint32_t tcpWaitMs = ringNeedsCore0 ? 0U : 6U;
+                    (void)pumpTcpToSd(4096U, tcpWaitMs);
+                }
             }
 
             const uint32_t nowMs = millis();
@@ -1089,8 +1105,8 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(6));
-            } else if (!shouldRefillSpscRing(512U) || (tcpClosedCleanly && sdReadPos >= sdWritePos)) {
-                vTaskDelay(pdMS_TO_TICKS(5));
+            } else if (!shouldRefillSpscRing(256U) || (tcpClosedCleanly && sdReadPos >= sdWritePos)) {
+                vTaskDelay(pdMS_TO_TICKS(3));
             }
         }
 
@@ -1884,13 +1900,13 @@ bool ShowcaseStreamPlayer::runLocalSdSession(
     size_t lastSdReadPos = sdReadPos;
     size_t lastRingSize = m_spscRing.producerSize();
     uint32_t lastPresented = 0U;
-    const size_t refillThreshold = opts.hasPsram ? 4096U : 512U;
+    const size_t refillThreshold = opts.hasPsram ? 4096U : 256U;
 
     while (checkStop() == net::StreamStopReason::Continue &&
            (millis() - streamT0) < maxStreamMs &&
            !m_core1StreamFinished.load(std::memory_order_acquire)) {
         if (sdReadPos < fileSize && shouldRefillSpscRing(refillThreshold)) {
-            if (!pumpLocalSdToRing(opts.hasPsram ? 16384U : 4096U)) {
+            if (!pumpLocalSdToRing(opts.hasPsram ? 16384U : m_spscRing.capacity())) {
                 sdReadPos = fileSize;
             }
         }
@@ -1916,7 +1932,7 @@ bool ShowcaseStreamPlayer::runLocalSdSession(
             }
             vTaskDelay(pdMS_TO_TICKS(6));
         } else if (!shouldRefillSpscRing(refillThreshold)) {
-            vTaskDelay(pdMS_TO_TICKS(5));
+            vTaskDelay(pdMS_TO_TICKS(3));
         }
     }
 

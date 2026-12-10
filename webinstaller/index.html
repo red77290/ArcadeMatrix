@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.18",
+      latest_version: "v4.3.19",
       posts: [
+        {
+          version: "v4.3.19",
+          date: "2026-12-10",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.19",
+          title: {
+            en: "Zero-Stutter MicroSD Showcase Playback on Classic ESP32",
+            fr: "Lecture Showcase 100 % Fluide sur MicroSD pour ESP32 Classique",
+            es: "Reproducción Showcase Fluida desde MicroSD en ESP32 Clásico"
+          },
+          summary: {
+            en: "Eliminates occasional Media Showcase video stuttering on Classic ESP32 (esp32dev) by preallocating a contiguous SD cache file, completing MicroSD download before Frame 0 on larger 25 FPS clips so playback runs 100% sequentially from SD with TCP closed, and keeping Core 0/1 ring refill latency tight.",
+            fr: "Élimine les saccades occasionnelles de Media Showcase sur ESP32 classique (esp32dev) en pré-allouant un fichier cache SD contigu, en terminant le téléchargement sur MicroSD avant la Frame 0 sur les clips 25 FPS plus lourds (lecture 100 % séquentielle sur SD sans Wi-Fi) et en resserrant la latence de réalimentation Core 0/1.",
+            es: "Elimina los tirones ocasionales en los vídeos de Media Showcase en ESP32 clásico (esp32dev) preasignando un archivo caché SD contiguo, completando la descarga en MicroSD antes del Fotograma 0 en clips de 25 FPS más grandes (lectura 100 % secuencial sin Wi-Fi) y reduciendo la latencia de recarga entre Core 0 y Core 1."
+          },
+          before_after: {
+            before: {
+              en: "After a 1 s post-card timeout, larger 25 FPS Showcase clips started playing while still downloading over Wi-Fi, alternating writes and backward FAT32 seeks on a single SD file handle while Core 1 backed off to 8 ms polling on brief ring underruns.",
+              fr: "Après un délai d'1 s en fin de fiche info, les clips Showcase 25 FPS plus volumineux démarraient avant la fin du téléchargement Wi-Fi, alternant écritures et seeks arrière FAT32 sur le même fichier SD pendant que Core 1 s'endormait 8 ms au moindre retard.",
+              es: "Tras solo 1 s al final de la ficha, los clips Showcase de 25 FPS más pesados empezaban a reproducirse mientras seguían descargándose por Wi-Fi, alternando escrituras y búsquedas FAT32 en el mismo archivo SD mientras Core 1 esperaba 8 ms ante cualquier micro-retraso."
+            },
+            after: {
+              en: "Showcase preallocates the SD cache contiguously via Content-Length, waits up to 6 s (1.5 s stall guard) to finish staging onto MicroSD before Frame 0 so playback runs 100% locally with TCP closed, prioritizes full SPSC ring refill, and wakes Core 1 in 2 ms.",
+              fr: "Showcase pré-alloue le fichier cache SD de façon contiguë via Content-Length, laisse jusqu'à 6 s (garde-fou 1,5 s) pour terminer le téléchargement sur MicroSD avant la Frame 0 afin de lire 100 % en local TCP fermé, remplit le ring SPSC en priorité et réveille Core 1 en 2 ms.",
+              es: "Showcase preasigna la caché SD de forma contigua mediante Content-Length, espera hasta 6 s (límite de bloqueo 1,5 s) para completar la descarga en MicroSD antes del Fotograma 0 y reproducir 100 % en local con TCP cerrado, prioriza llenar el anillo SPSC y despierta Core 1 en 2 ms."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF (`SdFat::preAllocate`) — Preallocates `/cache/showcase_live.dmdz` contiguously from HTTP `Content-Length` for zero FAT32 cluster allocation overhead and O(1) seeks.",
+              "FIX (100 % MicroSD Playback Before Frame 0) — Extends post-card staging completion from `1 s` to `6 s` while bytes arrive (`1.5 s` stall guard), closing TCP before playback on heavier `25 FPS` clips.",
+              "PERF (Core 0/1 SPSC Pacing) — Tops up the full SPSC ring from SD before any TCP write (`256 B` threshold, `3 ms` Core 0 sleep) and keeps Core 1 overdue wakeup at `2 ms` (up to `120 ms` lag)."
+            ],
+            fr: [
+              "PERF (`SdFat::preAllocate`) — Pré-alloue `/cache/showcase_live.dmdz` de façon contiguë via `Content-Length` (zéro allocation de clusters FAT32 et `seek` en O(1)).",
+              "FIX (Lecture 100 % MicroSD avant Frame 0) — Étend la fin de pré-téléchargement de `1 s` à `6 s` tant que les octets arrivent (garde-fou `1,5 s`), fermant TCP avant la lecture sur les clips `25 FPS` plus lourds.",
+              "PERF (Cadencement SPSC Core 0/1) — Remplit intégralement le ring SPSC depuis la SD avant toute écriture TCP (seuil `256 o`, veille Core 0 `3 ms`) et maintient le réveil Core 1 à `2 ms` (jusqu'à `120 ms` de retard)."
+            ],
+            es: [
+              "PERF (`SdFat::preAllocate`) — Preasigna `/cache/showcase_live.dmdz` contiguamente mediante `Content-Length` (cero sobrecarga de clústeres FAT32 y `seek` en O(1)).",
+              "FIX (Reproducción 100 % MicroSD antes del Fotograma 0) — Amplía la finalización de descarga de `1 s` a `6 s` mientras llegan datos (protección de bloqueo `1,5 s`), cerrando TCP antes de reproducir clips `25 FPS` pesados.",
+              "PERF (Ritmo SPSC Core 0/1) — Rellena todo el anillo SPSC desde SD antes de escribir por TCP (umbral `256 B`, pausa Core 0 `3 ms`) y mantiene el despertar de Core 1 en `2 ms` (hasta `120 ms` de retraso)."
+            ]
+          }
+        },
         {
           version: "v4.3.18",
           date: "2026-12-10",
