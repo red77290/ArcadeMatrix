@@ -368,6 +368,12 @@ void GNewsService::loadFromSd() {
             _snapshot.lastFetchTime = 0;
         }
         LOGI("GNewsService", "Restored %d articles from SD /gnews_cache.json", (int)_snapshot.count);
+    } else if (_snapshot.status != 3) {
+        // Never trap a freshly rebooted board on stale pre-reboot NETWORK_ERROR backoff when
+        // there are zero cached articles (daily quota / 429 lockout status==3 is still preserved).
+        _lastAttemptEpoch = 0;
+        _consecutiveFailures = 0;
+        _snapshot.status = 5; // LOADING
     }
 }
 

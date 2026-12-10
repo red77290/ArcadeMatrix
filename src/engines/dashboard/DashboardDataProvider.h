@@ -16,10 +16,13 @@ public:
     ~DashboardDataProvider();
 
     void initialize(IWeatherProvider* weatherProvider);
+    void setHasPsram(bool hasPsram) { m_hasPsram = hasPsram; }
     void start();
     void deactivate();
     bool shutdown();
     void stop();
+    bool needsTlsFetch() const;
+    void preloadIconsFromSd();
 
     void updateConfig(const DashboardConfigParams& config, const String& weatherApiKey, const String& weatherCity, const String& weatherUnits);
     void update(const DashboardConfigParams& config);
@@ -47,7 +50,6 @@ private:
     };
     std::map<String, CachedIcon> m_iconCache;
 
-    void preloadIconsFromSd();
     bool resolveMarketIcon(const String& symbol, const String& yahooImgUrl, uint16_t outPixels[64]);
 
     IWeatherProvider* m_weatherProvider;
@@ -88,5 +90,6 @@ private:
     uint32_t m_lastSystemFetch;
     int m_lastSecondSeen;
     uint32_t m_secondStartMillis;
+    bool m_hasPsram = false;
 };
 

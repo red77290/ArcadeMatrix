@@ -2,9 +2,12 @@
 #include "renderers/WeatherLayout.h"
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
+#include "../core/NetworkBudget.h"
 #include "../core/net/SecureHttpClient.h"
+#include "../hal/BuildCapabilities.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #include "../api/OpenWeatherMapProvider.h"
 
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
@@ -38,6 +41,7 @@ WeatherEngine::~WeatherEngine() {
 EngineError WeatherEngine::initialize(EngineContext* context, const EngineConfig* config) {
     matrix = context ? context->getSurface() : nullptr;
     if (!matrix) return EngineError::InitializationFailed;
+    m_hasPsram = context->hasPsram();
     textColor = matrix->color565(255, 255, 255);
     shadowColor = matrix->color565(0, 0, 0);
     
@@ -61,11 +65,34 @@ EngineError WeatherEngine::initialize(EngineContext* context, const EngineConfig
     return EngineError::OK;
 }
 
+bool WeatherEngine::needsTlsFetch() const {
+    if (config_api_key.isEmpty() || config_city.isEmpty()) {
+        return false;
+    }
+    const uint32_t last = lastFetchTime.load(std::memory_order_relaxed);
+    if (m_validData.load(std::memory_order_acquire) && last != 0 && (millis() - last < 900000UL)) {
+        return false; // Cache fresh (< 15 min): 0 DMA teardown, 0 TLS
+    }
+    if (last != 0 && (millis() - last < 60000UL)) {
+        return false; // 60s failure backoff
+    }
+    return true;
+}
+
+void WeatherEngine::prefetchData() {
+    if (!needsTlsFetch()) return;
+    if (WiFi.status() != WL_CONNECTED) return;
+    if (!NetworkBudget::canStartTlsSession()) {
+        LOGW("WeatherEngine", "Skipping transition pre-fetch: TLS budget denied.");
+        return;
+    }
+    esp_task_wdt_reset();
+    fetchOnce();
+    esp_task_wdt_reset();
+}
+
 void WeatherEngine::activate() {
-    m_stopFetch.store(false, std::memory_order_release);
-    m_fetchExited.store(false, std::memory_order_release);
     requestRedraw();
-    startFetchTask();   // so the first forecast is already on its way before the slot comes round
     if (config_api_key.isEmpty() || config_city.isEmpty()) {
         extern ConfigLoader config;
         ConfigSnapshotGuard guard = config.acquireSnapshot();
@@ -76,11 +103,14 @@ void WeatherEngine::activate() {
             }
         }
     }
+    if (m_hasPsram) {
+        m_stopFetch.store(false, std::memory_order_release);
+        startFetchTask();
+    }
 }
 
 void WeatherEngine::update(EngineContext* context) {
     (void)context;
-    startFetchTask();
     const uint8_t buf = m_activeBuf.load(std::memory_order_acquire);
     const int days = (int)m_forecastCount[buf];
     const bool haveData = m_validData.load(std::memory_order_acquire) && days > 0;
@@ -208,21 +238,28 @@ WeatherEngine::FetchState WeatherEngine::fetchState() {
 }
 
 void WeatherEngine::startFetchTask() {
+    // On non-PSRAM boards (esp32dev), Weather fetches exclusively in DisplayRuntime's
+    // DMA-released prefetchData() window — never pin an 8 KB task stack alongside HUB75 DMA.
+    if (!m_hasPsram) {
+        return;
+    }
+#if AM_CAP_PSRAM_FEATURES
     if (m_fetchTask) {
         m_stopFetch.store(false, std::memory_order_release);
         return;
     }
     m_stopFetch.store(false, std::memory_order_release);
     m_fetchExited.store(false, std::memory_order_release);
-    // Core 0 keeps the render loop on Core 1 free; 8 KB covers a TLS handshake and JSON parse.
     if (xTaskCreatePinnedToCore(fetchTaskEntry, "weather_fetch", 8192, this, 1, &m_fetchTask, 0) != pdPASS) {
         m_fetchTask = nullptr;
         m_fetchExited.store(true, std::memory_order_release);
         LOGW("WeatherEngine", "fetch task did not start; falling back to no updates");
     }
+#endif
 }
 
 void WeatherEngine::stopFetchTask() {
+#if AM_CAP_PSRAM_FEATURES
     if (m_fetchTask) {
         m_stopFetch.store(true, std::memory_order_release);
         net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_WEATHER);
@@ -233,16 +270,16 @@ void WeatherEngine::stopFetchTask() {
             m_fetchTask = nullptr;
         } else {
             LOGW("WeatherEngine", "fetch task did not exit within 300ms cooperative window");
-            // Strict cooperative shutdown: ZERO forced vTaskDelete() fallback
         }
     }
+#endif
 }
 
 void WeatherEngine::fetchTaskEntry(void* arg) {
+#if AM_CAP_PSRAM_FEATURES
     auto* self = static_cast<WeatherEngine*>(arg);
     while (!self->m_stopFetch.load(std::memory_order_acquire)) {
         self->fetchOnce();
-        // Sleep in slices so a stop request is picked up promptly instead of after a full wait.
         for (int i = 0; i < 50 && !self->m_stopFetch.load(std::memory_order_acquire); i++) {
             vTaskDelay(pdMS_TO_TICKS(100));
         }
@@ -250,6 +287,9 @@ void WeatherEngine::fetchTaskEntry(void* arg) {
     self->m_fetchTask = nullptr;
     self->m_fetchExited.store(true, std::memory_order_release);
     vTaskDelete(nullptr);
+#else
+    (void)arg;
+#endif
 }
 
 void WeatherEngine::fetchOnce() {

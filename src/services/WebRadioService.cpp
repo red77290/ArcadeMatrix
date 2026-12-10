@@ -16,6 +16,7 @@ String WebRadioService::getStreamUrl() { return String(); }
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
 #include "WebRadioService.h"
+#include "ArtworkService.h"
 #include "../core/Logger.h"
 #include "../core/NetworkBudget.h"
 #include "AudioAnalysisService.h"
@@ -129,6 +130,9 @@ void WebRadioService::releaseDecoderStorage() {
     _streamBufCapacity = 0;
     _streamBufLen = 0;
     _isBuffering = true;
+    if (!psramFound()) {
+        artworkService.clear();
+    }
 }
 
 WebRadioService::~WebRadioService() {

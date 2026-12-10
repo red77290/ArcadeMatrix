@@ -29,6 +29,7 @@ public:
     void deactivate() override;
     bool shutdownForDestruction() override;
     void prefetchData() override;
+    bool needsTlsFetch() const override;
     void onConfigChanged(const EngineConfig* config) override;
     void onDisplayGeometryChanged(const DisplayGeometry& geometry) override;
 
@@ -41,6 +42,7 @@ private:
     DisplayGeometry m_geometry;
     DashboardLayout m_cachedLayout;
     bool m_layoutDirty;
+    bool m_hasPsram = false;
 
     DashboardDataProvider m_dataProvider;
     String m_weatherApiKey;

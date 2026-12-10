@@ -32,6 +32,7 @@ public:
     void deactivate() override;
     void onConfigChanged(const EngineConfig* config) override;
     bool isRealtime() const override { return true; }
+    bool evictOnInactiveLowMemory() const override { return true; }
     bool shutdownForDestruction() override;
 
 private:
@@ -56,7 +57,7 @@ private:
     TaskHandle_t m_pollTaskHandle = nullptr;
     volatile bool m_taskRunning = false;
     volatile bool m_isActive = false;
-    std::atomic<bool> m_taskStopped{false};
+    std::atomic<bool> m_taskStopped{true};
     static void pollTaskStatic(void* pvParameters);
     void pollTaskLoop();
 

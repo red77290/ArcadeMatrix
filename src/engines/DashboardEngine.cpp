@@ -25,6 +25,8 @@ EngineError DashboardEngine::initialize(EngineContext* context, const EngineConf
     }
     matrix = context->getSurface();
     m_geometry = context->getGeometry();
+    m_hasPsram = context->hasPsram();
+    m_dataProvider.setHasPsram(m_hasPsram);
 
     onConfigChanged(engineConfig);
 
@@ -35,10 +37,14 @@ EngineError DashboardEngine::initialize(EngineContext* context, const EngineConf
 
 void DashboardEngine::activate() {
     LOGI("Dashboard", "DashboardEngine::activate called.");
-    m_dataProvider.start();
-    if (m_dataProvider.getLastBatchFetch() == 0) {
-        m_dataProvider.forceFetchWeather();
-        m_dataProvider.forceFetchMarkets();
+    if (m_hasPsram) {
+        m_dataProvider.start();
+        if (m_dataProvider.getLastBatchFetch() == 0) {
+            m_dataProvider.forceFetchWeather();
+            m_dataProvider.forceFetchMarkets();
+        }
+    } else {
+        m_dataProvider.preloadIconsFromSd();
     }
     LOGI("Dashboard", "DashboardEngine::activate complete.");
 }
@@ -51,6 +57,10 @@ void DashboardEngine::deactivate() {
 bool DashboardEngine::shutdownForDestruction() {
     LOGI("Dashboard", "DashboardEngine::shutdownForDestruction called on Core 0.");
     return m_dataProvider.shutdown();
+}
+
+bool DashboardEngine::needsTlsFetch() const {
+    return m_dataProvider.needsTlsFetch();
 }
 
 void DashboardEngine::prefetchData() {

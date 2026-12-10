@@ -14,6 +14,7 @@
 #include "../../core/Globals.h"
 #include "../../core/SDUtils.h"
 #include "../../core/SdLockGuard.h"
+#include "../../hal/BuildCapabilities.h"
 
 DashboardDataProvider::DashboardDataProvider()
     : m_weatherProvider(nullptr),
@@ -79,14 +80,32 @@ void DashboardDataProvider::initialize(IWeatherProvider* weatherProvider) {
         delete m_weatherProvider;
     }
     m_weatherProvider = weatherProvider;
-    start();
+}
+
+bool DashboardDataProvider::needsTlsFetch() const {
+    if (!m_config.showWeather && !m_config.showMarkets) {
+        return false;
+    }
+    const uint32_t intervalMs = (uint32_t)max(1, m_config.refreshIntervalMin) * 60000UL;
+    return (m_lastBatchFetch == 0) ||
+           ((millis() - m_lastBatchFetch) >= intervalMs) ||
+           m_forceFetchWeather ||
+           m_forceFetchMarkets;
 }
 
 void DashboardDataProvider::start() {
-    if (m_taskRunning.load(std::memory_order_acquire)) return;
+    m_isActive.store(true, std::memory_order_release);
+    // On non-PSRAM boards (esp32dev), Dashboard fetches exclusively in DisplayRuntime's
+    // DMA-released prefetchData() window — never pin an 8 KB DashFetch task stack in DRAM.
+    if (!m_hasPsram) {
+        return;
+    }
+#if AM_CAP_PSRAM_FEATURES
+    if (m_taskRunning.load(std::memory_order_acquire) || !m_taskExited.load(std::memory_order_acquire)) {
+        return;
+    }
     m_taskRunning.store(true, std::memory_order_release);
     m_taskExited.store(false, std::memory_order_release);
-    m_isActive.store(true, std::memory_order_release);
 
     BaseType_t res = xTaskCreatePinnedToCore(
         fetchTaskStatic,
@@ -106,12 +125,19 @@ void DashboardDataProvider::start() {
     } else {
         LOGI("Dashboard", "DashFetch task spawned successfully on Core 0.");
     }
+#endif
 }
 
 void DashboardDataProvider::deactivate() {
-    // Non-blocking state transition on Core 1: signal abort and cooperative cancellation
+    // Non-blocking state transition on Core 1: signal abort and cooperative exit so the
+    // 8 KB DashFetch stack is never pinned in DRAM while Dashboard is inactive.
     m_isActive.store(false, std::memory_order_release);
+    m_taskRunning.store(false, std::memory_order_release);
     net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_DASHBOARD);
+    if (!m_hasPsram) {
+        // No background worker exists on !m_hasPsram; safe to release cached 8x8 market icons immediately.
+        m_iconCache.clear();
+    }
 }
 
 bool DashboardDataProvider::shutdown() {
@@ -119,7 +145,7 @@ bool DashboardDataProvider::shutdown() {
     m_taskRunning.store(false, std::memory_order_release);
     net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_DASHBOARD);
 
-    if (m_fetchTaskHandle) {
+    if (m_fetchTaskHandle || !m_taskExited.load(std::memory_order_acquire)) {
         for (int i = 0; i < 30 && !m_taskExited.load(std::memory_order_acquire); i++) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
@@ -221,26 +247,26 @@ const DashboardSnapshot& DashboardDataProvider::getSnapshot() const {
 }
 
 void DashboardDataProvider::fetchTaskStatic(void* param) {
+#if AM_CAP_PSRAM_FEATURES
     DashboardDataProvider* self = static_cast<DashboardDataProvider*>(param);
     if (self) {
         self->fetchTaskLoop();
     }
     vTaskDelete(NULL);
+#else
+    (void)param;
+#endif
 }
 
 void DashboardDataProvider::fetchSynchronousBurst() {
     if (WiFi.status() != WL_CONNECTED) return;
-    uint32_t now = millis();
-    uint32_t intervalMs = (uint32_t)max(1, m_config.refreshIntervalMin) * 60000UL;
-    bool needsFetch = (m_lastBatchFetch == 0) || (now - m_lastBatchFetch >= intervalMs) || m_forceFetchWeather || m_forceFetchMarkets;
-    if (!needsFetch) {
-        LOGD("Dashboard", "Synchronous pre-fetch skipped: data is fresh (age=%u s, interval=%u s).",
-             (unsigned)((now - m_lastBatchFetch) / 1000), (unsigned)(intervalMs / 1000));
+    if (!needsTlsFetch()) {
+        LOGD("Dashboard", "Synchronous pre-fetch skipped: data is fresh.");
         return;
     }
 
     LOGI("Dashboard", "Executing synchronous transition pre-fetch in DMA-released memory window...");
-    m_lastBatchFetch = now;
+    m_lastBatchFetch = millis();
     m_forceFetchWeather = false;
     m_forceFetchMarkets = false;
 
@@ -261,18 +287,13 @@ void DashboardDataProvider::fetchSynchronousBurst() {
 }
 
 void DashboardDataProvider::fetchTaskLoop() {
+#if AM_CAP_PSRAM_FEATURES
     LOGI("Dashboard", "DashFetch background task started on Core 0.");
 
     // Core 0 background preload of any existing icons on SD card (zero impact on Core 1)
     preloadIconsFromSd();
 
-#if defined(ESP32)
-    // If data was already synchronously pre-fetched during DMA release window, do not wait 4 seconds
-    if (!psramFound() && m_lastBatchFetch > 0) {
-        // Skip boot delay: data was freshly acquired in DMA-released window
-    } else
-#endif
-    {
+    if (m_lastBatchFetch == 0) {
         for (int i = 0; i < 40 && m_taskRunning.load(std::memory_order_acquire); i++) {
             vTaskDelay(pdMS_TO_TICKS(100)); // Delay initial network queries so boot settles
         }
@@ -281,16 +302,6 @@ void DashboardDataProvider::fetchTaskLoop() {
     while (m_taskRunning.load(std::memory_order_acquire)) {
         if (m_isActive.load(std::memory_order_acquire) && WiFi.status() == WL_CONNECTED) {
             uint32_t now = millis();
-#if defined(ESP32)
-            // On classic ESP32 without PSRAM, once initial data is fetched (m_lastBatchFetch > 0),
-            // defer mid-rotation timer refreshes to next rotation/activation (when panel is released & 72 KB is free)
-            // unless explicitly forced via m_forceFetchWeather or m_forceFetchMarkets.
-            if (!psramFound() && m_lastBatchFetch > 0 && !m_forceFetchWeather && !m_forceFetchMarkets) {
-                vTaskDelay(pdMS_TO_TICKS(1000));
-                continue;
-            }
-#endif
-
             uint32_t intervalMs = (uint32_t)max(1, m_config.refreshIntervalMin) * 60000UL;
             bool shouldFetch = m_forceFetchWeather || m_forceFetchMarkets || (m_lastBatchFetch == 0) || (now - m_lastBatchFetch >= intervalMs);
 
@@ -300,15 +311,13 @@ void DashboardDataProvider::fetchTaskLoop() {
                 m_lastBatchFetch = now;
                 LOGI("Dashboard", "Executing sequential synchronized data fetch (interval=%d min)...", m_config.refreshIntervalMin);
 
-                // 1. Fetch Weather first
                 if (m_config.showWeather && m_isActive.load(std::memory_order_acquire) && m_taskRunning.load(std::memory_order_acquire)) {
                     fetchWeather();
                     for (int i = 0; i < 5 && m_isActive.load(std::memory_order_acquire) && m_taskRunning.load(std::memory_order_acquire); i++) {
-                        vTaskDelay(pdMS_TO_TICKS(100)); // Yield to let Core 0 network memory settle
+                        vTaskDelay(pdMS_TO_TICKS(100));
                     }
                 }
 
-                // 2. Fetch Market items strictly one by one
                 if (m_config.showMarkets && m_isActive.load(std::memory_order_acquire) && m_taskRunning.load(std::memory_order_acquire)) {
                     fetchMarkets();
                     for (int i = 0; i < 3 && m_isActive.load(std::memory_order_acquire) && m_taskRunning.load(std::memory_order_acquire); i++) {
@@ -334,8 +343,10 @@ void DashboardDataProvider::fetchTaskLoop() {
         }
     }
 
+    m_fetchTaskHandle = nullptr;
     m_taskRunning.store(false, std::memory_order_release);
     m_taskExited.store(true, std::memory_order_release);
+#endif
 }
 
 void DashboardDataProvider::updateWorldTimes(const String& clocks) {

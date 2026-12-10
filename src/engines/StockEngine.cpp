@@ -23,12 +23,16 @@ StockEngine::StockEngine()
 
 StockEngine::~StockEngine() {
     net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_STOCK);
+    releaseActiveIcon();
     delete m_yahoo;
     m_yahoo = nullptr;
     providers.clear();
 }
 
 void StockEngine::setActiveSymbol(const String& sym) {
+    if (sym != m_activeIconSymbol) {
+        m_activeIconLoaded = false;
+    }
     activeSymbol = sym;
     m_activeHistKey = activeSymbol + "_" + timeframeLabel(config_chart_timeframe);
 }
@@ -108,29 +112,29 @@ void StockEngine::activate() {
             changePercent24h = 0.0f;
             fetchSuccess = false;
         }
+        loadOrDownloadIcon(activeSymbol, cache.imageUrl, cache);
     }
-    // Preload icons for active symbols while DRAM is clean (before TLS fragments the heap)
-    for (const auto& sym : symbolList) {
-        if (!sym.isEmpty()) {
-            AssetQuoteCache& c = quoteCache[sym];
-            if (!c.hasIcon && !c.iconAttempted) {
-                loadOrDownloadIcon(sym, c.imageUrl, c);
-            }
-        }
-    }
-
     requestRedraw();
 }
 
 void StockEngine::loadOrDownloadIcon(const String& symbol, const String& newImgUrl, AssetQuoteCache& cache) {
-    if (cache.hasIcon || cache.iconAttempted) return;
+    if (symbol != activeSymbol) return;
+    if (hasActiveIcon()) return;
+    if (cache.iconAttempted && !cache.hasIcon) return;
+    if (!m_activeIconPixels) {
+        m_activeIconPixels = static_cast<uint16_t*>(malloc(256U * sizeof(uint16_t)));
+        if (!m_activeIconPixels) return;
+    }
     cache.iconAttempted = true;
-    cache.hasIcon = iconService.loadOrFetchIcon("stock", symbol, newImgUrl, cache.iconPixels, 16, 16);
+    cache.hasIcon = iconService.loadOrFetchIcon("stock", symbol, newImgUrl, m_activeIconPixels, 16, 16);
+    m_activeIconLoaded = cache.hasIcon;
+    m_activeIconSymbol = symbol;
 }
 
 void StockEngine::deactivate() {
     net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_STOCK);
-    // Note: quoteCache and historyCache persist across rotations for the duration of config_cache_ttl_min.
+    releaseActiveIcon();
+    // Note: quoteCache and historyCache (without 512 B icon bitmaps) persist across rotations for config_cache_ttl_min.
     currentPrice = 0.0f;
     changePercent24h = 0.0f;
     fetchSuccess = false;
@@ -484,7 +488,7 @@ void StockEngine::update(EngineContext* context) {
                 currentPrice = nextCache.price;
                 changePercent24h = nextCache.changePercent24h;
                 fetchSuccess = true;
-                if (!nextCache.hasIcon) {
+                if (!hasActiveIcon()) {
                     loadOrDownloadIcon(activeSymbol, nextCache.imageUrl, nextCache);
                 }
             } else {
@@ -531,7 +535,7 @@ void StockEngine::update(EngineContext* context) {
                         currentPrice = nextCache.price;
                         changePercent24h = nextCache.changePercent24h;
                         fetchSuccess = true;
-                        if (!nextCache.hasIcon) {
+                        if (!hasActiveIcon()) {
                             loadOrDownloadIcon(activeSymbol, nextCache.imageUrl, nextCache);
                         }
                     } else {
@@ -572,7 +576,7 @@ void StockEngine::update(EngineContext* context) {
                     currentPrice = nextCache.price;
                     changePercent24h = nextCache.changePercent24h;
                     fetchSuccess = true;
-                    if (!nextCache.hasIcon) {
+                    if (!hasActiveIcon()) {
                         loadOrDownloadIcon(activeSymbol, nextCache.imageUrl, nextCache);
                     }
                 } else {
@@ -666,10 +670,10 @@ void StockEngine::renderUnifiedVertical(EngineContext* context) {
         int iconX = 2;
         int iconY = 2;
 
-        if (cache.hasIcon) {
+        if (hasActiveIcon()) {
             for (int y = 0; y < 16; y++) {
                 for (int x = 0; x < 16; x++) {
-                    uint16_t color = cache.iconPixels[y * 16 + x];
+                    uint16_t color = m_activeIconPixels[y * 16 + x];
                     if (color != 0) matrix->drawPixel(iconX + x, iconY + y, color);
                 }
             }
@@ -730,10 +734,10 @@ void StockEngine::renderUnifiedVertical(EngineContext* context) {
         // Narrow 32x64 layout
         int iconX = 1;
         int iconY = 1;
-        if (cache.hasIcon) {
+        if (hasActiveIcon()) {
             for (int y = 0; y < 8; y++) {
                 for (int x = 0; x < 8; x++) {
-                    uint16_t color = cache.iconPixels[(y * 2) * 16 + (x * 2)];
+                    uint16_t color = m_activeIconPixels[(y * 2) * 16 + (x * 2)];
                     if (color != 0) matrix->drawPixel(iconX + x, iconY + y, color);
                 }
             }
@@ -817,10 +821,10 @@ void StockEngine::renderUnifiedWide(EngineContext* context) {
 
     int iconX = 4;
     int iconY = 4;
-    if (cache.hasIcon) {
+    if (hasActiveIcon()) {
         for (int y = 0; y < 16; y++) {
             for (int x = 0; x < 16; x++) {
-                uint16_t color = cache.iconPixels[y * 16 + x];
+                uint16_t color = m_activeIconPixels[y * 16 + x];
                 if (color != 0) matrix->drawPixel(iconX + x, iconY + y, color);
             }
         }
@@ -953,10 +957,10 @@ void StockEngine::renderQuote(EngineContext* context) {
     static const AssetQuoteCache s_emptyQuote{};
     auto qIt = quoteCache.find(activeSymbol);
     const AssetQuoteCache& cache = (qIt != quoteCache.end()) ? qIt->second : s_emptyQuote;
-    if (cache.hasIcon) {
+    if (hasActiveIcon()) {
         for (int y = 0; y < 8; y++) {
             for (int x = 0; x < 8; x++) {
-                uint16_t color = cache.iconPixels[(y * 2) * 16 + (x * 2)];
+                uint16_t color = m_activeIconPixels[(y * 2) * 16 + (x * 2)];
                 if (color != 0) {
                     matrix->fillRect(iconX + (x * 2), iconY + (y * 2), 2, 2, color);
                 }
@@ -1046,10 +1050,10 @@ void StockEngine::renderFullScreenQuote(EngineContext* context) {
 
         int iconY = startY;
         if (iconSize == 16) {
-            if (cache.hasIcon) {
+            if (hasActiveIcon()) {
                 for (int y = 0; y < 16; y++) {
                     for (int x = 0; x < 16; x++) {
-                        uint16_t color = cache.iconPixels[y * 16 + x];
+                        uint16_t color = m_activeIconPixels[y * 16 + x];
                         if (color != 0) matrix->drawPixel(iconX + x, iconY + y, color);
                     }
                 }
@@ -1062,10 +1066,10 @@ void StockEngine::renderFullScreenQuote(EngineContext* context) {
                 }
             }
         } else {
-            if (cache.hasIcon) {
+            if (hasActiveIcon()) {
                 for (int y = 0; y < 8; y++) {
                     for (int x = 0; x < 8; x++) {
-                        uint16_t color = cache.iconPixels[(y * 2) * 16 + (x * 2)];
+                        uint16_t color = m_activeIconPixels[(y * 2) * 16 + (x * 2)];
                         if (color != 0) matrix->drawPixel(iconX + x, iconY + y, color);
                     }
                 }
@@ -1134,10 +1138,10 @@ void StockEngine::renderFullScreenQuote(EngineContext* context) {
         int iconY = (mH - 32) / 2;
         if (iconY < 2) iconY = 2;
 
-        if (cache.hasIcon) {
+        if (hasActiveIcon()) {
             for (int y = 0; y < 16; y++) {
                 for (int x = 0; x < 16; x++) {
-                    uint16_t color = cache.iconPixels[y * 16 + x];
+                    uint16_t color = m_activeIconPixels[y * 16 + x];
                     if (color != 0) matrix->fillRect(iconX + (x * 2), iconY + (y * 2), 2, 2, color);
                 }
             }

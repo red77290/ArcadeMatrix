@@ -16,6 +16,11 @@ EngineError MessageEngine::initialize(EngineContext* context, const EngineConfig
 }
 
 void MessageEngine::activate() {
+    if (m_customAmfPath.length() > 0 && customFont == nullptr) {
+        if (fontLoader.loadFromSD(m_customAmfPath.c_str())) {
+            customFont = fontLoader.getFont();
+        }
+    }
     active = true;
     startTime = millis();
     lastUpdate = millis();
@@ -28,6 +33,11 @@ void MessageEngine::deactivate() {
     pendingFlag = false;
     portEXIT_CRITICAL(&pendingMux);
     active = false;
+    if (m_customAmfPath.length() > 0) {
+        fontLoader.unload();
+        customFont = nullptr;
+        m_renderFont = nullptr;
+    }
 }
 
 void MessageEngine::resume() {
@@ -62,20 +72,28 @@ void MessageEngine::onConfigChanged(const EngineConfig* config) {
             fontSetting = config->getString("font_path", "");
         }
 
+        m_customAmfPath = "";
         if (fontSetting.equalsIgnoreCase("PressStart2P")) {
+            fontLoader.unload();
             customFont = (GFXfont*)&PressStart2P9pt7b;
         } else if (fontSetting.equalsIgnoreCase("namco")) {
+            fontLoader.unload();
             customFont = (GFXfont*)&namco__9pt7b;
         } else if (fontSetting.equalsIgnoreCase("FreeSansBold")) {
+            fontLoader.unload();
             customFont = (GFXfont*)&FreeSansBold9pt7b;
         } else if (fontSetting.equalsIgnoreCase("FreeMonoBold")) {
+            fontLoader.unload();
             customFont = (GFXfont*)&FreeMonoBold9pt7b;
         } else if (fontSetting.equalsIgnoreCase("RetroGaming")) {
+            fontLoader.unload();
             customFont = (GFXfont*)&Retro_Gaming9pt7b;
         } else if (fontSetting.endsWith(".amf") || fontSetting.startsWith("/")) {
-            if (fontLoader.loadFromSD(fontSetting.c_str())) {
+            m_customAmfPath = fontSetting;
+            if (active && fontLoader.loadFromSD(fontSetting.c_str())) {
                 customFont = fontLoader.getFont();
             } else {
+                fontLoader.unload();
                 customFont = nullptr;
             }
         } else {

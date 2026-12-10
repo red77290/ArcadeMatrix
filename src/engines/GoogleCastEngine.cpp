@@ -248,9 +248,19 @@ void GoogleCastEngine::pollTaskLoop() {
 
 EngineError GoogleCastEngine::initialize(EngineContext* context, const EngineConfig* config) {
     applyConfig(config);
-    m_hasPsram = (context && context->hasPsram()) || psramFound();
+    m_hasPsram = context ? context->hasPsram() : false;
+    LOGI("GoogleCast", "Initialized. PSRAM Mode: %s, Device IP: %s, Device Name: '%s'",
+         m_hasPsram ? "ENABLED" : "DISABLED", m_deviceIp.c_str(), m_deviceName.c_str());
+    return EngineError::OK;
+}
 
-    if (!m_pollTaskHandle) {
+void GoogleCastEngine::activate() {
+    m_marqueeOffset = 0;
+    m_lastMarqueeTick = millis();
+    m_lastAnimTick = millis();
+    m_lastMdnsQuery = 0;
+    m_isActive = true;
+    if (!m_pollTaskHandle && m_taskStopped.load(std::memory_order_acquire)) {
         m_taskRunning = true;
         m_taskStopped.store(false, std::memory_order_release);
         BaseType_t ret = xTaskCreatePinnedToCore(
@@ -265,31 +275,26 @@ EngineError GoogleCastEngine::initialize(EngineContext* context, const EngineCon
         if (ret != pdPASS) {
             LOGE("GoogleCast", "Failed to create CastPoll worker task!");
             m_taskRunning = false;
+            m_taskStopped.store(true, std::memory_order_release);
         }
-    }
-
-    LOGI("GoogleCast", "Initialized. PSRAM Mode: %s, Device IP: %s, Device Name: '%s'",
-         m_hasPsram ? "ENABLED" : "DISABLED", m_deviceIp.c_str(), m_deviceName.c_str());
-    return EngineError::OK;
-}
-
-void GoogleCastEngine::activate() {
-    m_marqueeOffset = 0;
-    m_lastMarqueeTick = millis();
-    m_lastAnimTick = millis();
-    m_lastMdnsQuery = 0;
-    m_isActive = true;
-    if (m_pollTaskHandle) {
+    } else if (m_pollTaskHandle) {
+        m_taskRunning = true;
         xTaskNotifyGive(m_pollTaskHandle);
     }
 }
 
 void GoogleCastEngine::deactivate() {
-    // Non-blocking state transition on Core 1: wake CastPoll on Core 0 to close m_client
+    // Non-blocking state transition on Core 1: wake CastPoll on Core 0 to close m_client and exit
     m_isActive = false;
+    m_taskRunning = false;
     m_lastTransportId = "";
     if (m_pollTaskHandle) {
         xTaskNotifyGive(m_pollTaskHandle);
+    }
+    if (!m_hasPsram) {
+        artworkService.clear();
+        m_artworkId = "";
+        m_loadedImageUrl = "";
     }
 }
 

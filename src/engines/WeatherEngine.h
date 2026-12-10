@@ -18,6 +18,8 @@ public:
     ~WeatherEngine();
     
     EngineError initialize(EngineContext* context, const EngineConfig* config) override;
+    void prefetchData() override;
+    bool needsTlsFetch() const override;
     void activate() override;
     void update(EngineContext* context) override;
     void render(EngineContext* context) override;
@@ -57,23 +59,15 @@ public:
 private:
     IDrawingSurface* matrix;
     std::vector<IWeatherProvider*> providers;
-    // The forecast is fetched on a task of its own. Doing it from loop() meant the render path
-    // stopped for the length of an HTTPS round trip, which showed as a black panel for a second or
-    // more right after the rotation switched to weather.
     TaskHandle_t m_fetchTask = nullptr;
     std::atomic<bool> m_newData{false};
-    // The task is asked to leave its loop and is given time to do so, rather than being deleted
-    // where it stands: vTaskDelete on a task inside an HTTPS round trip drops the socket and the
-    // buffers it holds, and could land while it is still reading the providers this object owns.
     std::atomic<bool> m_stopFetch{false};
     std::atomic<bool> m_fetchExited{true};
+    bool m_hasPsram = false;
     void startFetchTask();
     void stopFetchTask();
     static void fetchTaskEntry(void* arg);
     void fetchOnce();
-    // Two forecast buffers with an atomic index instead of a mutex: Core 0 fills the buffer that is
-    // not on screen and then publishes it, so the render loop on Core 1 reads a complete forecast
-    // without ever taking a lock (the Core 1 hot path stays mutex-free).
     WeatherData m_forecastBuf[2][MAX_FORECAST_DAYS];
     uint8_t m_forecastCount[2] = {0, 0};
     std::atomic<uint8_t> m_activeBuf{0};

@@ -79,9 +79,17 @@ void SpotifyEngine::pollTaskLoop() {
 
 EngineError SpotifyEngine::initialize(EngineContext* context, const EngineConfig* config) {
     applyConfig(config);
-    m_hasPsram = (context && context->hasPsram()) || psramFound();
+    m_hasPsram = context ? context->hasPsram() : false;
+    LOGI("Spotify", "Initialized with client_id: %s (PSRAM: %s)", m_clientId.c_str(), m_hasPsram ? "ENABLED" : "DISABLED");
+    return EngineError::OK;
+}
 
-    if (!m_pollTaskHandle) {
+void SpotifyEngine::activate() {
+    m_marqueeOffset = 0;
+    m_lastMarqueeTick = millis();
+    m_lastAnimTick = millis();
+    m_isActive = true;
+    if (!m_pollTaskHandle && m_taskStopped.load(std::memory_order_acquire)) {
         m_taskRunning = true;
         m_taskStopped.store(false, std::memory_order_release);
         BaseType_t ret = xTaskCreatePinnedToCore(
@@ -96,28 +104,25 @@ EngineError SpotifyEngine::initialize(EngineContext* context, const EngineConfig
         if (ret != pdPASS) {
             LOGE("Spotify", "Failed to create SpotPoll worker task!");
             m_taskRunning = false;
+            m_taskStopped.store(true, std::memory_order_release);
         }
-    }
-
-    LOGI("Spotify", "Initialized with client_id: %s (PSRAM: %s)", m_clientId.c_str(), m_hasPsram ? "ENABLED" : "DISABLED");
-    return EngineError::OK;
-}
-
-void SpotifyEngine::activate() {
-    m_marqueeOffset = 0;
-    m_lastMarqueeTick = millis();
-    m_lastAnimTick = millis();
-    m_isActive = true;
-    if (m_pollTaskHandle) {
+    } else if (m_pollTaskHandle) {
+        m_taskRunning = true;
         xTaskNotifyGive(m_pollTaskHandle);
     }
 }
 
 void SpotifyEngine::deactivate() {
     m_isActive = false;
+    m_taskRunning = false;
     net::SecureHttpClient::abortSessionsOwnedBy(net::OWNER_SPOTIFY);
     if (m_pollTaskHandle) {
         xTaskNotifyGive(m_pollTaskHandle);
+    }
+    if (!m_hasPsram) {
+        artworkService.clear();
+        m_artworkId = "";
+        m_loadedImageUrl = "";
     }
 }
 

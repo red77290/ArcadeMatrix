@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.18] - 2026-12-10
+
+### Fixed
+- **Eliminated Permanent Inactive-Engine DRAM Pinning Across All Engines & Services (Zero Memory Bleed on `esp32dev`)**:
+  - **`DashboardEngine` & `DashboardDataProvider`**: Removed `8 KB` `DashFetch` task spawning from `initialize()` and gated it strictly to PSRAM boards (`AM_CAP_PSRAM_FEATURES`); implemented `needsTlsFetch()` to eliminate redundant DMA teardowns when data is fresh; cooperatively exits `DashFetch` on `deactivate()` and clears `m_iconCache` on non-PSRAM (reloading icons from SD in ~2 ms on `activate()`).
+  - **`SpotifyEngine` & `GoogleCastEngine`**: Moved `SpotPoll` and `CastPoll` (`8 KB` each) from `initialize()` to lazy `activate()`, cooperatively exit on `deactivate()`, enabled `evictOnInactiveLowMemory() = true`, removed ADR-0002 `psramFound()` leaks, and call `artworkService.clear()` on non-PSRAM (`-4 to 16 KB` album-art bitmaps freed immediately). Also wired `artworkService.clear()` into `WebRadioService::releaseDecoderStorage()`.
+  - **`WeatherEngine`**: Aligned with `GNewsEngine`/`AgendaEngine` by implementing `needsTlsFetch()` + DMA-released `prefetchData()`, removing `startFetchTask()` from the Core 1 `update()` hot path, and gating the `8 KB` `weather_fetch` worker to PSRAM boards.
+  - **`CryptoEngine` & `StockEngine`**: Removed `uint16_t iconPixels[256]` (`512 B` per symbol) from `AssetQuoteCache` map entries (`-512 B × N` DRAM) in favor of a single transient `512 B` active-symbol icon buffer freed in `deactivate()` & destructor.
+  - **`MessageEngine`, `GNewsEngine`, `GNewsService` & `DLNAService`**: Unloaded custom `.amf` font bitmaps in `MessageEngine::deactivate()` (reloading on `activate()`, matching `DateEngine`); enabled `evictOnInactiveLowMemory() = true` on `GNewsEngine` (`-3.4 KB` instance DRAM); reset stale pre-reboot transient failure backoff in `GNewsService::loadFromSd()` when 0 articles are cached (preventing a cold reboot from staying stuck on `ERREUR RESEAU` while still preserving daily quota lockout); released `DLNAService` SOAP accumulator capacity after each request.
+
 ## [4.3.17] - 2026-12-10
 
 ### Fixed

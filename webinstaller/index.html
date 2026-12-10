@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.17",
+      latest_version: "v4.3.18",
       posts: [
+        {
+          version: "v4.3.18",
+          date: "2026-12-10",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.18",
+          title: {
+            en: "Zero Pinned DRAM Across All Inactive Engines & GNews Cold-Boot Recovery",
+            fr: "Zéro DRAM Épinglée sur Tous les Moteurs Inactifs & Reprise GNews au Boot",
+            es: "Cero DRAM Bloqueada en Motores Inactivos y Recuperación GNews al Arranque"
+          },
+          summary: {
+            en: "Eliminates every remaining permanent DRAM allocation held by inactive engines and services (Dashboard, Spotify, GoogleCast, Weather, Crypto, Stock, Message, GNews, ArtworkService, WebRadio, DLNA), restoring maximum contiguous internal DRAM on Classic ESP32 for Showcase, TLS, and OTA, and fixes GNews cold-boot backoff so boards never stay stuck on NETWORK ERROR after a reboot.",
+            fr: "Élimine toutes les allocations DRAM permanentes conservées par les moteurs et services inactifs (Dashboard, Spotify, GoogleCast, Weather, Crypto, Stock, Message, GNews, ArtworkService, WebRadio, DLNA), restaurant un maximum de DRAM interne contiguë sur ESP32 classique pour Showcase, TLS et OTA, et réinitialise le backoff transitoire GNews au boot pour éviter un blocage sur ERREUR RESEAU.",
+            es: "Elimina todas las asignaciones permanentes de DRAM retenidas por motores y servicios inactivos (Dashboard, Spotify, GoogleCast, Weather, Crypto, Stock, Message, GNews, ArtworkService, WebRadio, DLNA), restaurando la máxima DRAM interna contigua en ESP32 clásico para Showcase, TLS y OTA, y limpia el backoff transitorio de GNews al reiniciar."
+          },
+          before_after: {
+            before: {
+              en: "Inactive engines kept 8 KB worker stacks (DashFetch, SpotPoll, CastPoll, weather_fetch), 4-16 KB ArtworkService bitmaps, 512 B/symbol Crypto/Stock icon buffers, and custom .amf fonts pinned permanently in internal DRAM, progressively shrinking largestBlock. GNews also restored pre-reboot transient failure backoff when 0 articles were cached.",
+              fr: "Les moteurs inactifs gardaient des stacks de 8 Ko (DashFetch, SpotPoll, CastPoll, weather_fetch), 4 à 16 Ko de pochettes ArtworkService, 512 o/symbole d'icônes Crypto/Stock et des polices .amf épinglées en DRAM interne, réduisant progressivement largestBlock. GNews restaurait aussi un backoff d'erreur pré-reboot avec 0 article en cache.",
+              es: "Los motores inactivos mantenían pilas de 8 KB (DashFetch, SpotPoll, CastPoll, weather_fetch), 4-16 KB en ArtworkService, 512 B/símbolo en Crypto/Stock y fuentes .amf en DRAM interna, reduciendo progresivamente largestBlock. GNews también restauraba el backoff de error previo al reinicio con 0 artículos."
+            },
+            after: {
+              en: "All background worker tasks exit or are disabled on non-PSRAM in favor of DMA-released prefetchData() + needsTlsFetch(), ArtworkService/Crypto/Stock/Message/GNews release all buffers on deactivate/eviction, and GNews retries immediately after a cold boot when 0 articles are cached (while preserving daily quota lockout).",
+              fr: "Toutes les tâches de fond s'arrêtent ou basculent en prefetchData() hors DMA + needsTlsFetch() sans PSRAM, ArtworkService/Crypto/Stock/Message/GNews libèrent leurs buffers sur deactivate/éviction, et GNews relance immédiatement après reboot si 0 article est en cache (tout en préservant le verrouillage quota).",
+              es: "Todas las tareas en segundo plano se cierran o pasan a prefetchData() sin DMA + needsTlsFetch() sin PSRAM, ArtworkService/Crypto/Stock/Message/GNews liberan sus búferes al desactivarse, y GNews reintenta al reiniciar si hay 0 artículos (manteniendo el límite de cuota diario)."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF (`Dashboard`, `Spotify`, `GoogleCast`, `Weather`) — Eliminates permanently pinned `8 KB` Core 0 task stacks on `esp32dev`, adds `needsTlsFetch()` + `prefetchData()` to `Weather` & `Dashboard`, and clears `ArtworkService` bitmaps (`4–16 KB`) on deactivate.",
+              "PERF (`Crypto`, `Stock`, `Message`, `GNews`) — Replaces `512 B × N` per-symbol icon arrays with a single transient `512 B` buffer freed on deactivate, unloads custom `.amf` fonts in `MessageEngine::deactivate()`, and evicts inactive `GNewsEngine` (`-3.4 KB`).",
+              "FIX (`GNewsService` Cold-Boot Recovery) — Resets stale pre-reboot failure backoff when `/gnews_cache.json` holds `0` articles (preserving HTTP 429 / daily quota lockout)."
+            ],
+            fr: [
+              "PERF (`Dashboard`, `Spotify`, `GoogleCast`, `Weather`) — Supprime les stacks Core 0 de `8 Ko` épinglées à vie sur `esp32dev`, ajoute `needsTlsFetch()` + `prefetchData()` à `Weather` & `Dashboard`, et vide `ArtworkService` (`4–16 Ko`) sur `deactivate()`.",
+              "PERF (`Crypto`, `Stock`, `Message`, `GNews`) — Remplace les tableaux d'icônes `512 o × N` par un unique buffer transitoire `512 o` libéré sur `deactivate()`, décharge les polices `.amf` dans `MessageEngine::deactivate()`, et évince `GNewsEngine` inactif (`-3,4 Ko`).",
+              "FIX (Reprise `GNewsService` au Boot) — Réinitialise le backoff d'erreur transitoire pré-reboot si `/gnews_cache.json` contient `0` article (en préservant le verrouillage quota / 429)."
+            ],
+            es: [
+              "PERF (`Dashboard`, `Spotify`, `GoogleCast`, `Weather`) — Elimina las pilas Core 0 de `8 KB` fijas en `esp32dev`, añade `needsTlsFetch()` + `prefetchData()` a `Weather` y `Dashboard`, y limpia `ArtworkService` (`4–16 KB`) al desactivar.",
+              "PERF (`Crypto`, `Stock`, `Message`, `GNews`) — Reemplaza los búferes de iconos `512 B × N` por un único búfer transitorio de `512 B` liberado al desactivar, descarga fuentes `.amf` en `MessageEngine::deactivate()` y evicta `GNewsEngine` inactivo (`-3,4 KB`).",
+              "FIX (Recuperación `GNewsService` al Arranque) — Limpia el backoff transitorio previo al reinicio cuando `/gnews_cache.json` tiene `0` artículos (manteniendo el bloqueo de cuota diaria)."
+            ]
+          }
+        },
         {
           version: "v4.3.17",
           date: "2026-12-10",

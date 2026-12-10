@@ -32,6 +32,7 @@ public:
     bool selfPaced() const override { return true; }
     bool isRealtime() const override { return true; }
     bool needsClear() const override { return false; }
+    bool evictOnInactiveLowMemory() const override { return true; }
 
     void onDisplayGeometryChanged(const DisplayGeometry& geometry) override {
         _geometry = geometry;

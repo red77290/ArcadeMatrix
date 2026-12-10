@@ -66,6 +66,7 @@ private:
     GFXfont* customFont;
     GFXfont* m_renderFont = nullptr;
     BitmapFontLoader fontLoader;
+    String m_customAmfPath;
     
     unsigned long startTime;
     unsigned long lastUpdate;

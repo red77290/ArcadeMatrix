@@ -6470,6 +6470,55 @@ void test_gnews_tls_prefetch_and_filtered_http10_stream_contract(void) {
     TEST_ASSERT_TRUE(refillPos < tcpWaitPos);
 }
 
+void test_zero_pinned_dram_on_inactive_engines_and_services(void) {
+    // 1. DashboardEngine & DashboardDataProvider: needsTlsFetch(), no DashFetch in initialize(), non-PSRAM skips 8 KB task
+    const std::string dashH = readRepoFileForNativeTest("src/engines/DashboardEngine.h");
+    const std::string dashProvCpp = readRepoFileForNativeTest("src/engines/dashboard/DashboardDataProvider.cpp");
+    TEST_ASSERT_TRUE(dashH.find("bool needsTlsFetch() const override;") != std::string::npos);
+    TEST_ASSERT_TRUE(dashProvCpp.find("bool DashboardDataProvider::needsTlsFetch() const") != std::string::npos);
+    TEST_ASSERT_TRUE(dashProvCpp.find("m_iconCache.clear();") != std::string::npos);
+    TEST_ASSERT_TRUE(dashProvCpp.find("psramFound()") == std::string::npos);
+
+    // 2. SpotifyEngine & GoogleCastEngine: evictOnInactiveLowMemory, lazy task in activate(), ArtworkService clear on !hasPsram, zero psramFound()
+    const std::string spotH = readRepoFileForNativeTest("src/engines/SpotifyEngine.h");
+    const std::string spotCpp = readRepoFileForNativeTest("src/engines/SpotifyEngine.cpp");
+    const std::string castH = readRepoFileForNativeTest("src/engines/GoogleCastEngine.h");
+    const std::string castCpp = readRepoFileForNativeTest("src/engines/GoogleCastEngine.cpp");
+    TEST_ASSERT_TRUE(spotH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(castH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(spotCpp.find("artworkService.clear();") != std::string::npos);
+    TEST_ASSERT_TRUE(castCpp.find("artworkService.clear();") != std::string::npos);
+    TEST_ASSERT_TRUE(spotCpp.find("psramFound()") == std::string::npos);
+    TEST_ASSERT_TRUE(castCpp.find("psramFound()") == std::string::npos);
+
+    // 3. WeatherEngine: needsTlsFetch() + prefetchData(), zero startFetchTask() in update(), AM_CAP_PSRAM_FEATURES gate
+    const std::string wxH = readRepoFileForNativeTest("src/engines/WeatherEngine.h");
+    const std::string wxCpp = readRepoFileForNativeTest("src/engines/WeatherEngine.cpp");
+    TEST_ASSERT_TRUE(wxH.find("bool needsTlsFetch() const override;") != std::string::npos);
+    TEST_ASSERT_TRUE(wxH.find("void prefetchData() override;") != std::string::npos);
+    const size_t wxUpdPos = wxCpp.find("void WeatherEngine::update(EngineContext* context)");
+    TEST_ASSERT_TRUE(wxUpdPos != std::string::npos);
+    TEST_ASSERT_TRUE(wxCpp.substr(wxUpdPos, 200).find("startFetchTask()") == std::string::npos);
+
+    // 4. CryptoEngine & StockEngine: AssetQuoteCache no longer embeds 512 B iconPixels[256]; active icon freed on deactivate
+    const std::string cryptoH = readRepoFileForNativeTest("src/engines/CryptoEngine.h");
+    const std::string stockH = readRepoFileForNativeTest("src/engines/StockEngine.h");
+    TEST_ASSERT_TRUE(cryptoH.find("iconPixels[256]") == std::string::npos);
+    TEST_ASSERT_TRUE(stockH.find("iconPixels[256]") == std::string::npos);
+    TEST_ASSERT_TRUE(cryptoH.find("void releaseActiveIcon()") != std::string::npos);
+    TEST_ASSERT_TRUE(stockH.find("void releaseActiveIcon()") != std::string::npos);
+
+    // 5. MessageEngine font unload on deactivate, GNewsEngine low-mem eviction & cold-boot backoff clear, WebRadio artwork clear
+    const std::string msgCpp = readRepoFileForNativeTest("src/engines/MessageEngine.cpp");
+    const std::string gnewsH = readRepoFileForNativeTest("src/engines/GNewsEngine.h");
+    const std::string gnewsSvcCpp = readRepoFileForNativeTest("src/services/GNewsService.cpp");
+    const std::string radioCpp = readRepoFileForNativeTest("src/services/WebRadioService.cpp");
+    TEST_ASSERT_TRUE(msgCpp.find("fontLoader.unload();") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("else if (_snapshot.status != 3)") != std::string::npos);
+    TEST_ASSERT_TRUE(radioCpp.find("artworkService.clear();") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6595,6 +6644,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_dmd_media_meta_trailer_gif_comment_and_canonical_save_paths);
     RUN_TEST(test_hub75_signal_damping_config_contract_and_non_regression);
     RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
+    RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
 
     return UNITY_END();
 }

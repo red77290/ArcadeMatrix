@@ -308,7 +308,7 @@ void DLNAService::registerRoutes(AsyncWebServer* server) {
 
             if (index + len >= total) {
                 handleAVTransportSOAP(request, bodyAccumulator);
-                bodyAccumulator = "";
+                bodyAccumulator = String();
             }
         }
     );
@@ -323,7 +323,7 @@ void DLNAService::registerRoutes(AsyncWebServer* server) {
 
             if (index + len >= total) {
                 handleRenderingControlSOAP(request, bodyAccumulator);
-                bodyAccumulator = "";
+                bodyAccumulator = String();
             }
         }
     );
@@ -338,7 +338,7 @@ void DLNAService::registerRoutes(AsyncWebServer* server) {
 
             if (index + len >= total) {
                 handleConnectionManagerSOAP(request, bodyAccumulator);
-                bodyAccumulator = "";
+                bodyAccumulator = String();
             }
         }
     );

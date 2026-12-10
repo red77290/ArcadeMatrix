@@ -22,7 +22,6 @@ struct AssetQuoteCache {
     uint32_t lastFetchTime = 0;
     bool hasData = false;
     String imageUrl = "";
-    uint16_t iconPixels[256]; // 16x16 RGB565 buffer
     bool hasIcon = false;
     bool iconAttempted = false;
 };
@@ -100,7 +99,22 @@ private:
     float changePercent24h;
     bool fetchSuccess;
     String currentImageUrl;
-    
+    uint16_t* m_activeIconPixels = nullptr; // Transient 512 B active-symbol icon (freed on deactivate)
+    String m_activeIconSymbol;
+    bool m_activeIconLoaded = false;
+
+    bool hasActiveIcon() const {
+        return m_activeIconPixels != nullptr && m_activeIconLoaded && m_activeIconSymbol == activeSymbol;
+    }
+    void releaseActiveIcon() {
+        if (m_activeIconPixels) {
+            free(m_activeIconPixels);
+            m_activeIconPixels = nullptr;
+        }
+        m_activeIconSymbol = "";
+        m_activeIconLoaded = false;
+    }
+
     void setActiveSymbol(const String& sym);
     void loadOrDownloadIcon(const String& symbol, const String& newImgUrl, AssetQuoteCache& cache);
     
