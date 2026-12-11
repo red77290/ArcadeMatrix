@@ -89,10 +89,21 @@
  * `PNGdec` 34 KB stateful decoder (`1` on PSRAM targets) vs paged `< 20 KB` `LitePngDecoder` (`0` on non-PSRAM).
  */
 #ifndef AM_CAP_PNGDEC
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if defined(HARDWARE_PROFILE_ESP32_DEV) || defined(AM_FORCE_CONSTRAINED_CAPS)
 #define AM_CAP_PNGDEC 0
 #else
 #define AM_CAP_PNGDEC 1
+#endif
+#endif
+
+/**
+ * `JPEGDEC` decoder (`1` on PSRAM targets) vs unified `LitePngDecoder` + plain-HTTP PNG proxy (`0` on 4 MB Dual-OTA).
+ */
+#ifndef AM_CAP_JPEGDEC
+#if defined(HARDWARE_PROFILE_ESP32_DEV) || defined(AM_FORCE_CONSTRAINED_CAPS)
+#define AM_CAP_JPEGDEC 0
+#else
+#define AM_CAP_JPEGDEC 1
 #endif
 #endif
 

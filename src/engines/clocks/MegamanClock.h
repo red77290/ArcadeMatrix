@@ -93,7 +93,7 @@ private:
     int climbStage = 0;
     float jumpT = 0.0f;
 
-    void blitSprite(const uint16_t* data, int w, int h, int x, int y, bool transparent = true, bool flipH = false);
+    void blitSprite(const uint8_t* packedPixels, int w, int h, int x, int y, bool transparent = true, bool flipH = false);
     void drawScene(int w, int h);
     void drawTechPlatform(int startX, int startY, int tileCount);
     void drawCapcomDigit(int x, int y, char c, uint16_t color);

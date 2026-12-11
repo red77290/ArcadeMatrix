@@ -412,34 +412,29 @@ def generate_mario():
                 dp.rectangle([x, y, x + 7, y + 7], fill=(200, 76, 12, 255), outline=(0, 0, 0, 255))
                 dp.rectangle([x + 1, y + 1, x + 5, y + 5], fill=(236, 136, 68, 255))
 
-    # Mario sprites from MarioAssets.h
-    palette_mario = {
-        '_MASK': (0,0,0,0),
-        'M_RED': rgb565_to_rgb888(0xF800),
-        'M_HAIR': rgb565_to_rgb888(0x6A40),
-        'M_SKIN': rgb565_to_rgb888(0xFDC0),
-        'M_SHIRT': rgb565_to_rgb888(0x9A40),
-        'M_SHOES': rgb565_to_rgb888(0x6A40)
-    }
+    # Mario sprites from MarioAssets.h (4-bpp PROGMEM using MARIO_HERO_PAL)
+    mario_hero_pal_rgba = [
+        (0, 0, 0, 0),
+        rgb565_to_rgb888(0x6A40),
+        rgb565_to_rgb888(0xF800),
+        rgb565_to_rgb888(0xFDC0),
+        rgb565_to_rgb888(0x6A40),
+        rgb565_to_rgb888(0x9A40),
+    ]
     with open(f"{CLOCKS_SRC_DIR}/MarioAssets.h") as f:
         m_txt = f.read()
-    def get_mario_arr(name, size):
-        m = re.search(name + r'\s*\[\]\s*=\s*\{([^}]+)\};', m_txt)
-        toks = [t.strip() for t in m.group(1).replace('\n', ',').split(',') if t.strip()]
-        return toks[:size]
+    def get_mario_4bpp(name, w, h):
+        m = re.search(name + r'\s*\[\s*\d*\s*\]\s*(?:PROGMEM\s*)?=\s*\{([^}]+)\};', m_txt)
+        packed = [int(t.strip(), 0) for t in m.group(1).replace('\n', ',').split(',') if t.strip()]
+        im = Image.new('RGBA', (w, h))
+        for i in range(w * h):
+            b = packed[i >> 1]
+            idx = (b & 0x0F) if (i & 1) else ((b >> 4) & 0x0F)
+            im.putpixel((i % w, i // w), mario_hero_pal_rgba[idx])
+        return im
 
-    idle_toks = get_mario_arr('MARIO_IDLE', 208)
-    jump_toks = get_mario_arr('MARIO_JUMP', 272)
-
-    im_mario_idle = Image.new('RGBA', (13, 16))
-    for r in range(16):
-        for c in range(13):
-            im_mario_idle.putpixel((c, r), palette_mario[idle_toks[r * 13 + c]])
-
-    im_mario_jump = Image.new('RGBA', (17, 16))
-    for r in range(16):
-        for c in range(17):
-            im_mario_jump.putpixel((c, r), palette_mario[jump_toks[r * 17 + c]])
+    im_mario_idle = get_mario_4bpp('MARIO_IDLE', 13, 16)
+    im_mario_jump = get_mario_4bpp('MARIO_JUMP', 17, 16)
 
     # 128x32
     raw128 = Image.new("RGBA", (128, 32), c_sky)

@@ -22,6 +22,7 @@
 #include "engines/PixelcadeArtResolver.h"
 #include "engines/WebUiSyncEngine.h"
 #include "services/IconService.h"
+#include "services/ArtworkService.h"
 #include "../../include/core/EngineContract.h"
 #include "engines/mqttdata/GraphPayload.h"
 #include "engines/mqttdata/FeedPayloads.h"
@@ -1297,6 +1298,73 @@ void test_icon_service_sanitization_and_paths() {
     TEST_ASSERT_EQUAL_STRING("/stock_icons/aapl.png", IconService::getSdPath("stock", "AAPL").c_str());
     TEST_ASSERT_EQUAL_STRING("/stock_icons/_gspc.png", IconService::getSdPath("stock", "^GSPC").c_str());
     TEST_ASSERT_EQUAL_STRING("/media_icons/spotify.png", IconService::getSdPath("media", "Spotify").c_str());
+}
+
+void test_artwork_service_png_proxy_and_lan_bypass_contract() {
+    // 1. Spotify HTTPS cover -> plain HTTP weserv PNG proxy on esp32dev (usePngProxy = true), direct HTTP on PSRAM S3
+    const String spotifyUrl = "https://i.scdn.co/image/ab67616d0000b2731234567890abcdef";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fab67616d0000b2731234567890abcdef&w=32&h=32&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(spotifyUrl, 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://i.scdn.co/image/ab67616d0000b2731234567890abcdef",
+        ArtworkService::resolveArtworkDownloadUrl(spotifyUrl, 64, 64, false).c_str()
+    );
+
+    // 2. Google Cast / YouTube Music CDN -> upstream thumbnail size normalized to =w64-h64-c before weserv PNG proxy
+    const String castUrl = "https://lh3.googleusercontent.com/xyz987=w544-h544-l90-rj";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Flh3.googleusercontent.com%2Fxyz987%3Dw64-h64-c&w=32&h=32&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(castUrl, 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://lh3.googleusercontent.com/xyz987=w64-h64-c",
+        ArtworkService::resolveArtworkDownloadUrl(castUrl, 64, 64, false).c_str()
+    );
+
+    // 3. Signed CDN URLs preserve query parameters via percent-encoding
+    const String signedUrl = "https://cdn.example.com/cover.jpg?token=a+b&exp=123";
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=https%3A%2F%2Fcdn.example.com%2Fcover.jpg%3Ftoken%3Da%2Bb%26exp%3D123&w=52&h=52&fit=cover&output=png",
+        ArtworkService::resolveArtworkDownloadUrl(signedUrl, 52, 52, true).c_str()
+    );
+
+    // 4. Private RFC1918, loopback, link-local, .local mDNS, and single-label LAN hosts bypass public proxy
+    TEST_ASSERT_EQUAL_STRING(
+        "http://192.168.1.50:8008/cover.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://192.168.1.50:8008/cover.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://10.0.0.12:8443/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("https://10.0.0.12:8443/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://172.20.4.5/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://172.20.4.5/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://127.0.0.1:9000/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://127.0.0.1:9000/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://cast-livingroom.local:8008/art.png",
+        ArtworkService::resolveArtworkDownloadUrl("http://cast-livingroom.local:8008/art.png", 32, 32, true).c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://jellyfin:8096/Items/1/Images/Primary",
+        ArtworkService::resolveArtworkDownloadUrl("http://jellyfin:8096/Items/1/Images/Primary", 32, 32, true).c_str()
+    );
+
+    // 5. Public 172.32.x.x (outside 172.16.0.0/12) IS proxied; already-proxied weserv URL is idempotent
+    TEST_ASSERT_TRUE(
+        ArtworkService::resolveArtworkDownloadUrl("http://172.32.0.10/cover.jpg", 32, 32, true)
+            .startsWith("http://images.weserv.nl/?url=")
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "http://images.weserv.nl/?url=foo.bar/a.jpg&w=32&h=32&output=png",
+        ArtworkService::resolveArtworkDownloadUrl("https://images.weserv.nl/?url=foo.bar/a.jpg&w=32&h=32", 32, 32, true).c_str()
+    );
 }
 
 void test_pipeline_selection_effective_color_depth(void) {
@@ -4295,9 +4363,11 @@ void test_fireworks_lut_renderer_q8_8_integer_physics_and_clock_sprite_bank(void
     TEST_ASSERT_EQUAL_INT8(-6, fw.currentHeaderBounceOffset());
 
     const auto marioJump = ClockSpriteBank::getCameoFrame(CameoSprite::MARIO_JUMP, 0);
+    TEST_ASSERT_TRUE(marioJump.isValid());
     TEST_ASSERT_EQUAL_UINT8(17U, marioJump.w);
     TEST_ASSERT_EQUAL_UINT8(16U, marioJump.h);
-    TEST_ASSERT_NOT_NULL(marioJump.pixels565);
+    TEST_ASSERT_NOT_NULL(marioJump.packed4bpp);
+    TEST_ASSERT_NOT_NULL(marioJump.palette);
 
     const auto sonicRun = ClockSpriteBank::getCameoFrame(CameoSprite::SONIC_SMS_RUN, 0);
     TEST_ASSERT_EQUAL_UINT8(20U, sonicRun.w);
@@ -5256,9 +5326,14 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     TEST_ASSERT_TRUE(pioIni.find("huge_app.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("no_ota.csv") == std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("board_build.partitions = partitions/esp32dev_ota_4MB.csv") != std::string::npos);
-    TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("lib_ignore = SD_MMC, PNGdec, JPEGDEC") != std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("PubSubClient") == std::string::npos);
+    TEST_ASSERT_TRUE(pioIni.find("-D AM_CAP_JPEGDEC=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-D CORE_DEBUG_LEVEL=0") != std::string::npos);
     TEST_ASSERT_TRUE(pioIni.find("-Os") != std::string::npos);
+    const std::string mqttDataCpp = readRepoFileForNativeTest("src/engines/MqttDataEngine.cpp");
+    TEST_ASSERT_TRUE(mqttDataCpp.find("PubSubClient") == std::string::npos);
+    TEST_ASSERT_TRUE(mqttDataCpp.find("RawMqttSocket.h") != std::string::npos);
 
     // 2. partitions/esp32dev_ota_4MB.csv: exact 64 KB alignment, symmetric 0x1F0000 (2,031,616 B) ota_0/ota_1, total == 4 MB
     const std::string partCsv = readRepoFileForNativeTest("partitions/esp32dev_ota_4MB.csv");
@@ -5279,11 +5354,13 @@ void test_esp32dev_dual_ota_4mb_partition_and_bluetooth_exclusion_guard(void) {
     );
     TEST_ASSERT_TRUE(halCpp.find("_capabilities.audio.bluetoothClassic = false;") != std::string::npos);
 
-    // 4. IconService & ArtworkService use LitePngDecoder (zero <PNGdec.h>) on HARDWARE_PROFILE_ESP32_DEV
+    // 4. IconService & ArtworkService use LitePngDecoder (zero <PNGdec.h> and zero <JPEGDEC.h>) on esp32dev
     const std::string iconCpp = readRepoFileForNativeTest("src/services/IconService.cpp");
     const std::string artCpp = readRepoFileForNativeTest("src/services/ArtworkService.cpp");
-    TEST_ASSERT_TRUE(iconCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
-    TEST_ASSERT_TRUE(artCpp.find("#if defined(HARDWARE_PROFILE_ESP32_DEV)\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(iconCpp.find("#if !AM_CAP_PNGDEC\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(artCpp.find("#if !AM_CAP_PNGDEC\n#include \"../core/drawing/LitePngDecoder.h\"\n#else\n#include <PNGdec.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(iconCpp.find("#if AM_CAP_JPEGDEC\n#include <JPEGDEC.h>") != std::string::npos);
+    TEST_ASSERT_TRUE(artCpp.find("#if AM_CAP_JPEGDEC\n#include <JPEGDEC.h>\n#endif") != std::string::npos);
 
     // 5. Critical 60 FPS HUB75 & streaming loops preserve explicit O2 optimization under global -Os
     const std::string hubCpp = readRepoFileForNativeTest("src/core/drawing/Hub75BulkEncoder.cpp");
@@ -6598,6 +6675,307 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
     TEST_ASSERT_TRUE(lifeCpp.find("5120,") != std::string::npos);
 }
 
+#include "engines/clocks/MarioAssets.h"
+#include "engines/clocks/MegamanAssets.h"
+#include "engines/clocks/CastlevaniaAssets.h"
+#include "engines/clocks/SonicAssets.h"
+
+void test_palettized_clock_sprites_bit_exact_and_zero_sram(void) {
+    MockPresentationBackend backend(64, 64);
+    CanvasBufferedSurface surf(64, 64, CanvasStorage::SRAM, &backend, true);
+    uint16_t* const fb = surf.getRawCanvasBuffer();
+    TEST_ASSERT_NOT_NULL(fb);
+
+    // Sentinel RGB565 value absent from all Mario, Megaman, Castlevania, and Sonic palettes
+    constexpr uint16_t kSentinel = 0x1235U;
+
+    auto hashBlittedSprite = [&](const uint16_t* pal, const uint8_t* packed,
+                                 int16_t w, int16_t h, bool transparent) -> uint64_t {
+        surf.fillScreen(kSentinel);
+        ClockSpriteBank::blitPacked4bpp(&surf, pal, packed, w, h, 0, 0, transparent, false);
+        uint64_t hash = 0xCBF29CE484222325ULL;
+        for (int16_t y = 0; y < h; ++y) {
+            for (int16_t x = 0; x < w; ++x) {
+                const uint16_t px = fb[y * 64 + x];
+                const uint32_t v = (px == kSentinel) ? 0xFFFF000EU : static_cast<uint32_t>(px);
+                for (int shift = 0; shift < 32; shift += 8) {
+                    hash ^= (v >> shift) & 0xFFULL;
+                    hash *= 0x100000001B3ULL;
+                }
+            }
+        }
+        return hash;
+    };
+
+    // 1. Mario sprites (transparent & opaque modes, odd & even widths)
+    TEST_ASSERT_EQUAL_UINT64(0xD187436D6BA96F1DULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK, 19, 19, true));
+    TEST_ASSERT_EQUAL_UINT64(0x62D3A98FA1327D53ULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK, 19, 19, false));
+    TEST_ASSERT_EQUAL_UINT64(0x2178B128C9A6F7E5ULL, hashBlittedSprite(MARIO_SCENE_PAL, BLOCK_14X14, 14, 14, true));
+    TEST_ASSERT_EQUAL_UINT64(0xCD4D6CE05F0F6003ULL, hashBlittedSprite(MARIO_SCENE_PAL, BUSH, 21, 9, true));
+    TEST_ASSERT_EQUAL_UINT64(0x679B56E4D5808FD9ULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD1, 13, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC317A53D91B44B89ULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD2, 13, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x32692605D63D0F9DULL, hashBlittedSprite(MARIO_SCENE_PAL, CLOUD_FULL, 19, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x40239B7137421C15ULL, hashBlittedSprite(MARIO_SCENE_PAL, GROUND, 8, 8, true));
+    TEST_ASSERT_EQUAL_UINT64(0x40239B7137421C15ULL, hashBlittedSprite(MARIO_SCENE_PAL, GROUND, 8, 8, false));
+    TEST_ASSERT_EQUAL_UINT64(0xD2E4DD899E141035ULL, hashBlittedSprite(MARIO_SCENE_PAL, HILL, 20, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0x63D974C15B1013DAULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_WALK1, 16, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x723B543594340AE9ULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_WALK2, 16, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x6FA102F94ABE2E6DULL, hashBlittedSprite(MARIO_SCENE_PAL, KOOPA_SHELL, 16, 15, true));
+    TEST_ASSERT_EQUAL_UINT64(0x5701D143F5125B35ULL, hashBlittedSprite(MARIO_SCENE_PAL, GOLD_COIN, 8, 8, true));
+    TEST_ASSERT_EQUAL_UINT64(0x9FC884CBFDE1060FULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_IDLE, 13, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xBE3337D6125ED901ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_JUMP, 17, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x2E73684C5C40B646ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN1, 13, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x2EF3C2B203A2A398ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN2, 15, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC690182C85A26FF5ULL, hashBlittedSprite(MARIO_HERO_PAL, MARIO_RUN3, 11, 16, true));
+
+    // 2. Megaman sprites (all 14 sprites against unified 15-color MEGAMAN_PAL)
+    TEST_ASSERT_EQUAL_UINT64(0x7F0A73B5A19D7E31ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_IDLE, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0x28F4827758109955ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_BLINK, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xCC2047DA0089F921ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN1, 24, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDF01C24708F8203BULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN2, 21, 22, true));
+    TEST_ASSERT_EQUAL_UINT64(0xFFA29B30A68C6B87ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN_PASS1, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xAFEF696AFC383387ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_RUN_PASS2, 21, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC1C8ED7B38FDDAEBULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, true));
+    TEST_ASSERT_EQUAL_UINT64(0xC254B2020805CD0AULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_JUMP, 26, 28, true));
+    TEST_ASSERT_EQUAL_UINT64(0x343B8E00A8CAB931ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_JUMP_SHOOT, 29, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x56925FE9407F252DULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::BUSTER_BULLET, 8, 6, true));
+    TEST_ASSERT_EQUAL_UINT64(0xA755364624A8E375ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::HIT_SPARK, 12, 12, true));
+    TEST_ASSERT_EQUAL_UINT64(0x68C9B7842ECD3DF4ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::METOOL_SLEEP, 16, 13, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDCA172C0F63D2758ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::METOOL_PEEK, 16, 13, true));
+    TEST_ASSERT_EQUAL_UINT64(0xA41984B3AC024035ULL, hashBlittedSprite(MegamanAssets::MEGAMAN_PAL, MegamanAssets::GROUND_TILE, 8, 8, false));
+
+    // 3. Castlevania sprites (all 13 4-bpp sprites)
+    TEST_ASSERT_EQUAL_UINT64(0x689A95ED081C6E4AULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_0_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x9761BAC8F0CD5F15ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_1_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0xEDB3A85111E2E21DULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WALK_2_PIXELS, 16, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0xAC9BF52438E51582ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WHIP_WINDUP_PIXELS, 24, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x0154FE4BBDC0BCC5ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::SIMON_WHIP_STRIKE_PIXELS, 20, 30, true));
+    TEST_ASSERT_EQUAL_UINT64(0x6B9C70B1D0A0E215ULL, hashBlittedSprite(CastlevaniaAssets::SIMON_IDLE_PAL, CastlevaniaAssets::WHIP_EXTENDED_PIXELS, 40, 6, true));
+    TEST_ASSERT_EQUAL_UINT64(0x8737D89710299FF9ULL, hashBlittedSprite(CastlevaniaAssets::BAT_F0_PAL, CastlevaniaAssets::BAT_F0_PIXELS, 16, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x94C923D845FBAE1DULL, hashBlittedSprite(CastlevaniaAssets::BAT_F1_PAL, CastlevaniaAssets::BAT_F1_PIXELS, 16, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x5149C2BD77191075ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F0_PAL, CastlevaniaAssets::FLAME_F0_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0x97054CF14E18BF85ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F1_PAL, CastlevaniaAssets::FLAME_F1_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0xD7466E03AA30BE51ULL, hashBlittedSprite(CastlevaniaAssets::FLAME_F2_PAL, CastlevaniaAssets::FLAME_F2_PIXELS, 8, 10, true));
+    TEST_ASSERT_EQUAL_UINT64(0xDFDAADD71BDD07AAULL, hashBlittedSprite(CastlevaniaAssets::SIMON_STAIR_BACK_0_PAL, CastlevaniaAssets::SIMON_STAIR_BACK_0_PIXELS, 17, 32, true));
+    TEST_ASSERT_EQUAL_UINT64(0x0B67AA79B40941BEULL, hashBlittedSprite(CastlevaniaAssets::SIMON_STAIR_BACK_1_PAL, CastlevaniaAssets::SIMON_STAIR_BACK_1_PIXELS, 18, 32, true));
+
+    // 4. Sonic 4-bpp rings & Item Box
+    TEST_ASSERT_EQUAL_UINT64(0x588B7E5B2DCFEE45ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F0_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0xD2B5C4AAAA47B89DULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F1_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x62B9170C653E9D29ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F2_PIXELS, 16, 16, true));
+    TEST_ASSERT_EQUAL_UINT64(0x391E3BB8DC182B08ULL, hashBlittedSprite(SonicAssets::SONIC_RING_PAL, SonicAssets::SONIC_RING_F3_PIXELS, 16, 16, true));
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
+    TEST_ASSERT_EQUAL_UINT64(0xE7A024606726609AULL, hashBlittedSprite(SonicAssets::SONIC_ITEM_BOX_PAL, SonicAssets::SONIC_ITEM_BOX_PIXELS, 32, 32, true));
+#endif
+
+    // 5. Horizontal flip (`flipH = true`) & off-screen clipping parity on odd-width sprite (31x24 MEGAMAN_SHOOT)
+    surf.fillScreen(kSentinel);
+    ClockSpriteBank::blitPacked4bpp(&surf, MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, 0, 0, true, false);
+    ClockSpriteBank::blitPacked4bpp(&surf, MegamanAssets::MEGAMAN_PAL, MegamanAssets::MEGAMAN_SHOOT, 31, 24, 32, 0, true, true);
+    for (int16_t y = 0; y < 24; ++y) {
+        for (int16_t x = 0; x < 31; ++x) {
+            TEST_ASSERT_EQUAL_HEX16(fb[y * 64 + x], fb[y * 64 + 32 + (30 - x)]);
+        }
+    }
+    // Off-screen negative/positive clipping must never write outside panel bounds
+    surf.fillScreen(kSentinel);
+    ClockSpriteBank::blitPacked4bpp(&surf, MARIO_HERO_PAL, MARIO_JUMP, 17, 16, -7, -5, true, false);
+    ClockSpriteBank::blitPacked4bpp(&surf, MARIO_HERO_PAL, MARIO_JUMP, 17, 16, 55, 55, true, true);
+    TEST_ASSERT_EQUAL_HEX16(kSentinel, fb[32 * 64 + 32]);
+
+    // 6. ClockSpriteBank cameo frames (used by SyncCelebration & AgendaEngine) all resolve valid 4-bpp / 8-bpp descriptors
+    const ClockSpriteBank::CameoSprite kCameos[] = {
+        ClockSpriteBank::CameoSprite::MARIO_IDLE,
+        ClockSpriteBank::CameoSprite::MARIO_RUN,
+        ClockSpriteBank::CameoSprite::MARIO_JUMP,
+        ClockSpriteBank::CameoSprite::GOLD_COIN,
+        ClockSpriteBank::CameoSprite::KOOPA_SHELL,
+        ClockSpriteBank::CameoSprite::GROUND_TILE_MARIO,
+        ClockSpriteBank::CameoSprite::SONIC_RING,
+        ClockSpriteBank::CameoSprite::MEGAMAN_RUN,
+        ClockSpriteBank::CameoSprite::MEGAMAN_SHOOT,
+        ClockSpriteBank::CameoSprite::MEGAMAN_JUMP_SHOOT,
+        ClockSpriteBank::CameoSprite::BUSTER_BULLET,
+        ClockSpriteBank::CameoSprite::HIT_SPARK,
+        ClockSpriteBank::CameoSprite::METOOL_SLEEP,
+        ClockSpriteBank::CameoSprite::METOOL_PEEK,
+        ClockSpriteBank::CameoSprite::GROUND_TILE_MEGAMAN,
+    };
+    for (size_t i = 0; i < sizeof(kCameos) / sizeof(kCameos[0]); ++i) {
+        const auto ref = ClockSpriteBank::getCameoFrame(kCameos[i], 1U);
+        TEST_ASSERT_TRUE(ref.isValid());
+        TEST_ASSERT_NOT_NULL(ref.packed4bpp);
+        TEST_ASSERT_NOT_NULL(ref.palette);
+        ClockSpriteBank::blitSprite(&surf, ref, 2, 2, false);
+    }
+}
+
+void test_mqttdata_raw_mqtt_stream_parser_retained_truncated_and_keepalive(void) {
+    const mqd::Limits lim = mqd::limitsFor(false); // Classic esp32dev budget: 4096 B payload, 4 topics, 12 KB JSON
+    TEST_ASSERT_EQUAL_UINT32(4096U, static_cast<uint32_t>(lim.payloadBytes));
+    TEST_ASSERT_EQUAL_UINT8(4U, lim.maxTopics);
+
+    char topics[4][mqd::TOPIC_LEN] = {0};
+    const uint8_t count = mqd::parseTopics(
+        "arcadematrix/value/solar, arcadematrix/table/energy, arcadematrix/graph/power, arcadematrix/weather/home",
+        topics,
+        lim.maxTopics
+    );
+    TEST_ASSERT_EQUAL_UINT8(4U, count);
+
+    const mqd::Allocator hostAlloc{
+        [](size_t n) -> void* { return malloc(n); },
+        [](void* p) { free(p); }
+    };
+
+    mqd::Session session;
+    TEST_ASSERT_TRUE(session.create(lim, topics, count, hostAlloc));
+
+    DynamicJsonDocument doc(lim.jsonBytes);
+    std::vector<char> payloadBuf(lim.payloadBytes + 1U, '\0');
+    net::MqttStreamParser parser;
+    parser.attachBuffer(payloadBuf.data(), payloadBuf.size());
+
+    struct StreamBridge {
+        mqd::Session* sess;
+        JsonDocument* doc;
+        char* buf;
+        uint32_t publishCalls = 0U;
+        uint32_t truncatedCalls = 0U;
+        uint32_t pubAckCalls = 0U;
+        uint16_t lastAckId = 0U;
+
+        static void onPublish(void* raw, const char* topic, const char*, size_t len, bool truncated) {
+            StreamBridge* b = static_cast<StreamBridge*>(raw);
+            b->publishCalls++;
+            if (truncated) b->truncatedCalls++;
+            b->sess->handleStreamPublish(topic, b->buf, len, truncated, *b->doc);
+        }
+        static void onPubAck(void* raw, uint16_t pktId) {
+            StreamBridge* b = static_cast<StreamBridge*>(raw);
+            b->pubAckCalls++;
+            b->lastAckId = pktId;
+        }
+    } bridge{&session, &doc, payloadBuf.data()};
+
+    auto appendPublish = [](std::vector<uint8_t>& out, const char* topic, const std::string& body, bool retain, uint16_t qos1Id = 0U) {
+        const uint16_t tLen = static_cast<uint16_t>(strlen(topic));
+        const bool qos1 = (qos1Id != 0U);
+        const size_t rem = 2U + tLen + (qos1 ? 2U : 0U) + body.size();
+        uint8_t hdr[8];
+        hdr[0] = static_cast<uint8_t>(0x30U | (qos1 ? 0x02U : 0x00U) | (retain ? 0x01U : 0x00U));
+        const size_t rl = net::encodeMqttRemainingLength(hdr + 1, rem);
+        out.insert(out.end(), hdr, hdr + 1U + rl);
+        out.push_back(static_cast<uint8_t>((tLen >> 8) & 0xFFU));
+        out.push_back(static_cast<uint8_t>(tLen & 0xFFU));
+        out.insert(out.end(), topic, topic + tLen);
+        if (qos1) {
+            out.push_back(static_cast<uint8_t>((qos1Id >> 8) & 0xFFU));
+            out.push_back(static_cast<uint8_t>(qos1Id & 0xFFU));
+        }
+        out.insert(out.end(), body.begin(), body.end());
+    };
+
+    // 1. Coalesced CONNACK + 4 SUBACKs + 4 retained PUBLISH payloads (value, table, graph, weather) fed in 7-byte TCP chunks
+    std::vector<uint8_t> burst;
+    const uint8_t connAck[4] = {0x20U, 0x02U, 0x00U, 0x00U};
+    burst.insert(burst.end(), connAck, connAck + 4);
+    for (uint16_t id = 1U; id <= 4U; ++id) {
+        const uint8_t subAck[5] = {0x90U, 0x03U, 0x00U, static_cast<uint8_t>(id), 0x00U};
+        burst.insert(burst.end(), subAck, subAck + 5);
+    }
+    appendPublish(burst, "arcadematrix/value/solar", "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"1.8 kW\",\"seconds\":8}", true);
+    appendPublish(burst, "arcadematrix/table/energy", "{\"type\":\"table\",\"title\":\"ENERGY\",\"tiles\":[{\"label\":\"GRID\",\"value\":\"320W\"}]}", true);
+    appendPublish(burst, "arcadematrix/graph/power", "{\"type\":\"graph\",\"title\":\"POWER\",\"series\":[{\"data\":[10,20,30,25]}]}", true);
+    appendPublish(burst, "arcadematrix/weather/home", "{\"type\":\"weather\",\"city\":\"LYON\",\"current\":{\"temp\":21,\"condition\":\"clear\"},\"days\":[{\"day\":\"MON\",\"min\":12,\"max\":24,\"condition\":\"clear\"}]}", true);
+
+    for (size_t off = 0U; off < burst.size(); off += 7U) {
+        const size_t n = (off + 7U <= burst.size()) ? 7U : (burst.size() - off);
+        TEST_ASSERT_TRUE(parser.feed(burst.data() + off, n, &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    }
+
+    TEST_ASSERT_TRUE(parser.connAckReceived);
+    TEST_ASSERT_EQUAL_UINT8(0x00U, parser.lastConnAckRc);
+    TEST_ASSERT_EQUAL_UINT16(4U, parser.subAckCount);
+    TEST_ASSERT_EQUAL_UINT32(4U, bridge.publishCalls);
+    TEST_ASSERT_EQUAL_UINT32(0U, bridge.truncatedCalls);
+
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+    TEST_ASSERT_EQUAL_UINT16(8U, session.view().seconds);
+    TEST_ASSERT_TRUE(session.snapshot(1));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Table), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(2));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Graph), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(3));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Weather), static_cast<int>(session.view().kind));
+
+    // 2. Exact boundary 4096-byte JSON payload must NOT truncate (`payloadCap = 4097` reserves 1 byte for NUL)
+    std::string exactJson = "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"4096W\",\"pad\":\"";
+    exactJson.append(4096U - exactJson.size() - 2U, 'A');
+    exactJson += "\"}";
+    TEST_ASSERT_EQUAL_UINT32(4096U, static_cast<uint32_t>(exactJson.size()));
+
+    std::vector<uint8_t> exactPkt;
+    appendPublish(exactPkt, "arcadematrix/value/solar", exactJson, false);
+    TEST_ASSERT_TRUE(parser.feed(exactPkt.data(), exactPkt.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_EQUAL_UINT32(0U, bridge.truncatedCalls);
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+
+    // 3. Oversized 5000-byte payload (> 4096 B) coalesced with a valid QoS 1 PUBLISH + PINGRESP:
+    //    must mark topic 0 as Unsupported WITHOUT disconnecting or corrupting framing for subsequent packets!
+    std::string hugeJson = "{\"type\":\"value\",\"title\":\"TOO BIG\",\"value\":\"9999W\",\"pad\":\"";
+    hugeJson.append(5000U - hugeJson.size() - 2U, 'Z');
+    hugeJson += "\"}";
+    TEST_ASSERT_EQUAL_UINT32(5000U, static_cast<uint32_t>(hugeJson.size()));
+
+    std::vector<uint8_t> mixedStream;
+    appendPublish(mixedStream, "arcadematrix/value/solar", hugeJson, false);
+    appendPublish(
+        mixedStream,
+        "arcadematrix/table/energy",
+        "{\"type\":\"table\",\"title\":\"ENERGY\",\"tiles\":[{\"label\":\"GRID\",\"value\":\"510W\"}]}",
+        false,
+        0x4242U
+    );
+    mixedStream.push_back(0xD0U); // PINGRESP
+    mixedStream.push_back(0x00U);
+
+    for (size_t off = 0U; off < mixedStream.size(); off += 13U) {
+        const size_t n = (off + 13U <= mixedStream.size()) ? 13U : (mixedStream.size() - off);
+        TEST_ASSERT_TRUE(parser.feed(mixedStream.data() + off, n, &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.truncatedCalls);
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.pubAckCalls);
+    TEST_ASSERT_EQUAL_HEX16(0x4242U, bridge.lastAckId);
+    TEST_ASSERT_TRUE(parser.takePingResp());
+    TEST_ASSERT_FALSE(parser.takePingResp());
+
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Unsupported), static_cast<int>(session.view().kind));
+    TEST_ASSERT_TRUE(session.snapshot(1));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Table), static_cast<int>(session.view().kind));
+
+    // 4. Empty retained PUBLISH (0-byte payload = retained clear) immediately after a truncated/non-empty message:
+    //    must reset topic 0 cleanly to Kind::None (NO DATA) and recover back to Kind::Value on next valid payload!
+    std::vector<uint8_t> clearAndRecover;
+    appendPublish(clearAndRecover, "arcadematrix/value/solar", "", true);
+    TEST_ASSERT_TRUE(parser.feed(clearAndRecover.data(), clearAndRecover.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_EQUAL_UINT32(1U, bridge.truncatedCalls); // Must NOT increment truncatedCalls!
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::None), static_cast<int>(session.view().kind));
+
+    clearAndRecover.clear();
+    appendPublish(clearAndRecover, "arcadematrix/value/solar", "{\"type\":\"value\",\"title\":\"SOLAR\",\"value\":\"2.4 kW\"}", true);
+    TEST_ASSERT_TRUE(parser.feed(clearAndRecover.data(), clearAndRecover.size(), &StreamBridge::onPublish, &StreamBridge::onPubAck, &bridge));
+    TEST_ASSERT_TRUE(session.snapshot(0));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(feed::Kind::Value), static_cast<int>(session.view().kind));
+
+    session.destroy();
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6652,6 +7030,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_mqttdata_session_pages_types_and_handoff);
     RUN_TEST(test_mqttdata_page_cycle);
     RUN_TEST(test_mqttdata_blueprint_payloads);
+    RUN_TEST(test_mqttdata_raw_mqtt_stream_parser_retained_truncated_and_keepalive);
 
     // CompatibilityEvaluator Tests
     RUN_TEST(test_compatibility_evaluator_hardware_gating);
@@ -6660,8 +7039,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_compatibility_evaluator_multi_issue_bitmask);
     RUN_TEST(test_e2e_gif_to_clock_transition_and_catalog_invariance);
 
-    // IconService Tests
+    // IconService & ArtworkService Tests
     RUN_TEST(test_icon_service_sanitization_and_paths);
+    RUN_TEST(test_artwork_service_png_proxy_and_lan_bypass_contract);
 
     // Color Depth & Pipeline Selection Tests
     RUN_TEST(test_pipeline_selection_effective_color_depth);
@@ -6725,6 +7105,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
     RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
     RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
+    RUN_TEST(test_palettized_clock_sprites_bit_exact_and_zero_sram);
 
     return UNITY_END();
 }

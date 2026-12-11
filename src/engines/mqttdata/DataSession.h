@@ -111,6 +111,13 @@ public:
      */
     bool handle(const char* topic, char* payload, size_t length, JsonDocument& doc);
 
+    /**
+     * Dispatches a frame decoded by `net::MqttStreamParser` into `handle()`.
+     * When `truncated` is true (payload exceeded `limits.payloadBytes` and was drained in-stream),
+     * marks the topic's page as `feed::Kind::Unsupported` without dropping the MQTT session.
+     */
+    bool handleStreamPublish(const char* topic, char* mutablePayloadBuf, size_t payloadLen, bool truncated, JsonDocument& doc);
+
     // ---- reader (the render loop) ----
     /// Time one full cycle of the pages takes: each page's seconds times its sub-pages, a page without
     /// a payload counting DEFAULT_SECONDS. Lock-free; changes as payloads arrive.

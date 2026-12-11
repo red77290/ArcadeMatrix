@@ -90,7 +90,7 @@ This standalone package bundles all PC, Mac, Linux, and retro-console companion 
 
 | Folder / Script | Purpose | Target Machine |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README.md) | Real-time EmulationStation sync (`install.sh` / `install.ps1`), standalone 100 ms MQTT wheel simulator (`simulate_recalbox_sync.py`), universal high-score extractor (~3,100 MAME/FBNeo `.hi` + Neo-Geo/CPS NVRAM), and Showcase triggers for Recalbox, Batocera, and RetroPie. | PC / Mac / Console SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README.md) | Real-time frontend sync (`install.sh` / `install.ps1`), standalone 100 ms MQTT wheel simulator (`simulate_recalbox_sync.py`), universal high-score extractor (~3,100 MAME/FBNeo `.hi` / MiSTer `.nvm` + Neo-Geo/CPS NVRAM), and Showcase triggers for Recalbox, Batocera, RetroPie, and MiSTer FPGA. | PC / Mac / Console SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README.md) | Downloads and organizes official Pixelcade arcade/console marquees onto your SD card (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README.md) | Converts MUGEN characters (`chars/`) into optimized `.fgt` RGB565 sprites + `index.txt` manifests for the `fighter` overlay. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README.md) | Batch SD folder converter (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) turning every `.bdf` in `SD:/fonts/` into `.amf` in-place. | PC / Mac / Linux (Python 3) |
@@ -98,7 +98,7 @@ This standalone package bundles all PC, Mac, Linux, and retro-console companion 
 | [`gif_indexation/`](gif_indexation/README.md) | Optional bulk offline playlist indexer (`generate_index.sh` / `generate_index.ps1`) when preparing large SD cards on a computer. | PC / Mac / Linux |
 | `anim_compiler/` | Compiles multi-frame `.gif` animations into raw `.amanim` streams (`run_gif2amanim.sh` / `run_gif2amanim.ps1` / `gif2amanim.py`). | PC / Mac / Linux (Python 3 + Pillow) |
 | `home_assistant/` | Ready-to-import Home Assistant automation blueprints for the `mqttdata` engine. | Home Assistant |
-| `rpi_emulationstation_base_os_setup.sh` | Automated SSH helper for base Linux / RetroPie EmulationStation installations. | Linux / Raspberry Pi |
+| `rpi_emulationstation_base_os_setup.sh` | Automated on-device helper for Linux / RetroPie EmulationStation & MiSTer FPGA installations. | Linux / Raspberry Pi / MiSTer |
 
 ## Quick Links
 - **ESP32 Web Installer & Portal**: https://red77290.github.io/ArcadeMatrix/
@@ -115,7 +115,7 @@ Cette archive autonome regroupe tous les outils compagnons PC, Mac, Linux et con
 
 | Dossier / Script | Rôle | Machine Cible |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README_FR.md) | Synchronisation temps réel EmulationStation (`install.sh` / `install.ps1`), simulateur MQTT autonome à 100 ms (`simulate_recalbox_sync.py`), extracteur universel de High-Scores (~3 100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) et déclenchement Showcase pour Recalbox, Batocera et RetroPie. | PC / Mac / Console SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README_FR.md) | Synchronisation temps réel (`install.sh` / `install.ps1`), simulateur MQTT autonome à 100 ms (`simulate_recalbox_sync.py`), extracteur universel de High-Scores (~3 100 ROMs MAME/FBNeo `.hi` / MiSTer `.nvm` + NVRAM Neo-Geo/CPS) et déclenchement Showcase pour Recalbox, Batocera, RetroPie et MiSTer FPGA. | PC / Mac / Console SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README_FR.md) | Télécharge et organise les marquees officiels Pixelcade sur votre carte SD (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README_FR.md) | Convertit vos personnages MUGEN (`chars/`) en sprites `.fgt` RGB565 optimisés + manifeste `index.txt` pour l'overlay `fighter`. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README_FR.md) | Convertisseur en lot de dossier SD (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) transformant toutes les polices `.bdf` de `SD:/fonts/` en `.amf`. | PC / Mac / Linux (Python 3) |
@@ -123,7 +123,7 @@ Cette archive autonome regroupe tous les outils compagnons PC, Mac, Linux et con
 | [`gif_indexation/`](gif_indexation/README_FR.md) | Scripts optionnels d'indexation hors-ligne en lot (`generate_index.sh` / `generate_index.ps1`) pour préparer une grosse carte SD sur PC. | PC / Mac / Linux |
 | `anim_compiler/` | Compile des animations `.gif` en flux binaires `.amanim` (`run_gif2amanim.sh` / `run_gif2amanim.ps1` / `gif2amanim.py`). | PC / Mac / Linux (Python 3 + Pillow) |
 | `home_assistant/` | Blueprints d'automatisation Home Assistant prêts à importer pour le moteur `mqttdata`. | Home Assistant |
-| `rpi_emulationstation_base_os_setup.sh` | Assistant d'installation SSH pour systèmes Linux / RetroPie avec EmulationStation. | Linux / Raspberry Pi |
+| `rpi_emulationstation_base_os_setup.sh` | Assistant d'installation directe pour Linux / RetroPie EmulationStation et MiSTer FPGA. | Linux / Raspberry Pi / MiSTer |
 
 ## Liens Utiles
 - **Web Installer & Portail ESP32** : https://red77290.github.io/ArcadeMatrix/
@@ -140,7 +140,7 @@ Este paquete independiente reúne todas las herramientas para PC, Mac, Linux y c
 
 | Carpeta / Script | Propósito | Equipo Destino |
 | :--- | :--- | :--- |
-| [`recalbox_daemon/`](recalbox_daemon/README_ES.md) | Sincronización en tiempo real con EmulationStation (`install.sh` / `install.ps1`), simulador MQTT autónomo a 100 ms (`simulate_recalbox_sync.py`), extractor universal de récords (~3.100 ROMs MAME/FBNeo `.hi` + NVRAM Neo-Geo/CPS) y eventos Showcase para Recalbox, Batocera y RetroPie. | PC / Mac / Consola SSH |
+| [`recalbox_daemon/`](recalbox_daemon/README_ES.md) | Sincronización en tiempo real (`install.sh` / `install.ps1`), simulador MQTT autónomo a 100 ms (`simulate_recalbox_sync.py`), extractor universal de récords (~3.100 ROMs MAME/FBNeo `.hi` / MiSTer `.nvm` + NVRAM Neo-Geo/CPS) y eventos Showcase para Recalbox, Batocera, RetroPie y MiSTer FPGA. | PC / Mac / Consola SSH |
 | [`pixelcade_sync/`](pixelcade_sync/README_ES.md) | Descarga y organiza marquesinas oficiales de Pixelcade en tu tarjeta SD (`pixelcade_sync.sh` / `pixelcade_sync.ps1`). | PC / Mac / Linux |
 | [`mugen_extractor/`](mugen_extractor/README_ES.md) | Convierte personajes MUGEN (`chars/`) en sprites `.fgt` RGB565 + manifiesto `index.txt` para el overlay `fighter`. | PC / Mac / Linux (Python 3 + Pillow) |
 | [`font_conversion/`](font_conversion/README_ES.md) | Convertidor por lotes de carpeta SD (`generate_fonts.py <SD_PATH>` / `start_generate_fonts.sh` / `.bat`) que transforma cada `.bdf` de `SD:/fonts/` en `.amf`. | PC / Mac / Linux (Python 3) |
@@ -148,7 +148,7 @@ Este paquete independiente reúne todas las herramientas para PC, Mac, Linux y c
 | [`gif_indexation/`](gif_indexation/README_ES.md) | Scripts opcionales de indexación por lotes sin conexión (`generate_index.sh` / `generate_index.ps1`) para preparar tarjetas SD en PC. | PC / Mac / Linux |
 | `anim_compiler/` | Compila animaciones `.gif` en flujos binarios `.amanim` (`run_gif2amanim.sh` / `run_gif2amanim.ps1` / `gif2amanim.py`). | PC / Mac / Linux (Python 3 + Pillow) |
 | `home_assistant/` | Blueprints de automatización de Home Assistant listos para importar con el motor `mqttdata`. | Home Assistant |
-| `rpi_emulationstation_base_os_setup.sh` | Asistente SSH automatizado para sistemas base Linux / RetroPie con EmulationStation. | Linux / Raspberry Pi |
+| `rpi_emulationstation_base_os_setup.sh` | Asistente directo en consola para sistemas Linux / RetroPie EmulationStation y MiSTer FPGA. | Linux / Raspberry Pi / MiSTer |
 
 ## Enlaces Rápidos
 - **Instalador Web y Portal ESP32**: https://red77290.github.io/ArcadeMatrix/

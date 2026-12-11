@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <mutex>
 #include <atomic>
-#include "../hal/HardwareHAL.h"
+#include "../hal/BuildCapabilities.h"
 
 /**
  * @struct ArtworkSnapshot
@@ -19,7 +19,7 @@ struct ArtworkSnapshot {
 
 /**
  * @class ArtworkService
- * @brief Memory-bounded Album Art caching in PSRAM with generational snapshot publishing.
+ * @brief Memory-bounded Album Art caching with generational snapshot publishing.
  * Supports plain HTTP (port 80) via WiFiClient and HTTPS via WiFiClientSecure with admission budget.
  */
 class ArtworkService {
@@ -33,9 +33,18 @@ public:
     static String normalizeArtworkUrl(const String& url);
 
     /**
-     * @brief Fetches and decodes cover artwork from an HTTP/HTTPS URL into PSRAM cache.
+     * @brief Resolves the effective download URL for a target panel size.
+     * When `usePngProxy` is true (`!AM_CAP_JPEGDEC` on `esp32dev`), public Internet URLs are routed
+     * through `http://images.weserv.nl/?url=...&w=W&h=H&fit=cover&output=png` (0 TLS SRAM overhead,
+     * pre-resized ~2 KB PNG decoded by `LitePngDecoder`), while private RFC1918 / `.local` LAN URLs
+     * are fetched directly.
+     */
+    static String resolveArtworkDownloadUrl(const String& url, int targetWidth, int targetHeight, bool usePngProxy);
+
+    /**
+     * @brief Fetches and decodes cover artwork from an HTTP/HTTPS URL into cache.
      * @param url Image URL (JPEG/PNG)
-     * @param targetWidth Desired target width (e.g. 52 or 64)
+     * @param targetWidth Desired target width (e.g. 32, 52, or 64)
      * @param targetHeight Desired target height
      * @return Generated artwork identifier string or empty on failure.
      */

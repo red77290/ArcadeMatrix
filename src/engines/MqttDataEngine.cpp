@@ -1,11 +1,11 @@
 #include "MqttDataEngine.h"
 #include "../core/drawing/IDrawingSurface.h"
 #include <WiFi.h>
-#include <PubSubClient.h>
 #include <esp_heap_caps.h>
 #include "../core/ConfigLoader.h"
 #include "../core/Logger.h"
 #include "../core/SpiRamJsonDocument.h"
+#include "../core/net/RawMqttSocket.h"
 #include "mqttdata/GraphRenderer.h"
 #include "mqttdata/ValuesRenderer.h"
 #include "mqttdata/WeatherPageRenderer.h"
@@ -27,6 +27,45 @@ const mqd::Allocator kAllocator{dataAlloc, dataRelease};
 constexpr uint32_t kNoDataAfterMs = 3000;      ///< a topic with no retained payload by then shows NO DATA
 constexpr uint32_t kRetryMs = 5000;            ///< reconnect interval while on screen
 constexpr uint32_t kStopWaitMs = 3000;         ///< shutdownForDestruction: how long to wait for the task
+constexpr uint16_t kKeepAliveSec = 30;         ///< MQTT 3.1.1 CONNECT keepalive
+constexpr uint32_t kPingIntervalMs = 20000;    ///< idle interval before sending PINGREQ
+constexpr uint32_t kPingTimeoutMs = 8000;      ///< max wait for PINGRESP before reconnect
+constexpr uint32_t kHandshakeTimeoutMs = 3000; ///< TCP connect & CONNACK deadline
+
+struct MqttDataStreamCtx {
+    mqd::Session* session;
+    SpiRamJsonDocument* doc;
+    char* payloadBuf;
+    net::RawMqttSocket* sock;
+    const std::atomic<bool>* wantActive;
+    uint32_t* lastTxMs;
+};
+
+void onMqttDataPublish(
+    void* rawCtx,
+    const char* topic,
+    const char* /*payload*/,
+    size_t payloadLen,
+    bool truncated
+) {
+    MqttDataStreamCtx* ctx = static_cast<MqttDataStreamCtx*>(rawCtx);
+    if (!ctx || !ctx->session || !ctx->doc) return;
+    ctx->session->handleStreamPublish(topic, ctx->payloadBuf, payloadLen, truncated, *ctx->doc);
+}
+
+void onMqttDataPubAck(void* rawCtx, uint16_t pktId) {
+    MqttDataStreamCtx* ctx = static_cast<MqttDataStreamCtx*>(rawCtx);
+    if (!ctx || !ctx->sock || !ctx->sock->connected() || !ctx->wantActive) return;
+    const uint8_t ack[4] = {
+        0x40U,
+        0x02U,
+        static_cast<uint8_t>((pktId >> 8) & 0xFFU),
+        static_cast<uint8_t>(pktId & 0xFFU),
+    };
+    if (ctx->sock->writeAll(ack, sizeof(ack), *ctx->wantActive, 300U) && ctx->lastTxMs) {
+        *ctx->lastTxMs = millis();
+    }
+}
 
 }  // namespace
 
@@ -146,10 +185,12 @@ void MqttDataEngine::runSession() {
     m_link.store(Link::Connecting, std::memory_order_release);
 
     bool ok = m_topicCount[idx] > 0 && m_session.create(limits, m_topics[idx], m_topicCount[idx], kAllocator);
-    SpiRamJsonDocument* doc = ok ? new SpiRamJsonDocument(limits.jsonBytes) : nullptr;
+    char* payloadBuf = ok ? static_cast<char*>(dataAlloc(limits.payloadBytes + 1U)) : nullptr;
+    SpiRamJsonDocument* doc = (ok && payloadBuf) ? new SpiRamJsonDocument(limits.jsonBytes) : nullptr;
     if (!doc || doc->capacity() == 0) {
         LOGE("MqttData", "out of memory for %u topic(s)", m_topicCount[idx]);
         delete doc;
+        if (payloadBuf) dataRelease(payloadBuf);
         m_session.destroy();
         m_link.store(Link::Failed, std::memory_order_release);
         while (m_wantActive.load(std::memory_order_acquire) && gen == m_configGen.load(std::memory_order_acquire)) vTaskDelay(pdMS_TO_TICKS(100));
@@ -161,14 +202,9 @@ void MqttDataEngine::runSession() {
          (unsigned)heapBefore, (unsigned)ESP.getFreeHeap(), (unsigned)psramBefore, (unsigned)ESP.getFreePsram());
 
     {
-        WiFiClient net;
-        PubSubClient client(net);
-        client.setBufferSize((uint16_t)(limits.payloadBytes + 256));   // topic + MQTT header headroom
-        client.setKeepAlive(30);
-        client.setSocketTimeout(3);
-        client.setCallback([this, doc](char* topic, uint8_t* payload, unsigned int length) {
-            m_session.handle(topic, reinterpret_cast<char*>(payload), length, *doc);
-        });
+        net::RawMqttSocket sock;
+        net::MqttStreamParser parser;
+        parser.attachBuffer(payloadBuf, limits.payloadBytes + 1U);
 
         DataMqttConfig dm;
         String clientId;
@@ -178,42 +214,148 @@ void MqttDataEngine::runSession() {
             const String& host = guard->wifi.hostname.length() ? guard->wifi.hostname : guard->mqtt.deviceName;
             clientId = (host.length() ? host : String("arcadematrix")) + "-data";
         }
-        client.setServer(dm.broker.c_str(), (uint16_t)dm.port);
+        const uint16_t port = (dm.port > 0) ? static_cast<uint16_t>(dm.port) : 1883U;
 
         uint32_t nextTry = 0;
+        uint32_t lastRxMs = 0;
+        uint32_t lastTxMs = 0;
+        uint32_t pingSentMs = 0;
+        bool pingOutstanding = false;
+        uint8_t rxChunk[256];
+
+        MqttDataStreamCtx streamCtx{&m_session, doc, payloadBuf, &sock, &m_wantActive, &lastTxMs};
+
         while (m_wantActive.load(std::memory_order_acquire) && gen == m_configGen.load(std::memory_order_acquire)) {
-            if (client.connected()) {
-                client.loop();   // messages arrive through the callback above, on this task
-                vTaskDelay(pdMS_TO_TICKS(20));
-                continue;
+            if (sock.connected()) {
+                for (int iter = 0; iter < 16 && sock.connected(); ++iter) {
+                    const int n = sock.recvNonBlocking(rxChunk, sizeof(rxChunk));
+                    if (n > 0) {
+                        lastRxMs = millis();
+                        if (!parser.feed(rxChunk, static_cast<size_t>(n), onMqttDataPublish, onMqttDataPubAck, &streamCtx)) {
+                            LOGW("MqttData", "MQTT framing error on %s:%u; closing socket", dm.broker.c_str(), (unsigned)port);
+                            sock.closeAbort();
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if (parser.takePingResp()) {
+                    pingOutstanding = false;
+                    lastRxMs = millis();
+                }
+                if (sock.connected()) {
+                    const uint32_t now = millis();
+                    if (pingOutstanding) {
+                        if ((now - pingSentMs) >= kPingTimeoutMs) {
+                            LOGW("MqttData", "keepalive timeout on %s:%u", dm.broker.c_str(), (unsigned)port);
+                            sock.closeAbort();
+                            pingOutstanding = false;
+                        }
+                    } else if ((now - lastRxMs) >= kPingIntervalMs && (now - lastTxMs) >= kPingIntervalMs) {
+                        static const uint8_t kPingReq[2] = {0xC0U, 0x00U};
+                        if (sock.writeAll(kPingReq, sizeof(kPingReq), m_wantActive, 300U)) {
+                            pingOutstanding = true;
+                            pingSentMs = now;
+                            lastTxMs = now;
+                        } else {
+                            sock.closeAbort();
+                        }
+                    }
+                }
+                if (sock.connected()) {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                    continue;
+                }
             }
-            if (m_link.load(std::memory_order_acquire) == Link::Connected) m_link.store(Link::Failed, std::memory_order_release);
+
+            if (m_link.load(std::memory_order_acquire) == Link::Connected) {
+                m_link.store(Link::Failed, std::memory_order_release);
+            }
+            pingOutstanding = false;
             if ((int32_t)(millis() - nextTry) < 0 || WiFi.status() != WL_CONNECTED || dm.broker.isEmpty()) {
                 if (dm.broker.isEmpty()) m_link.store(Link::Failed, std::memory_order_release);
                 vTaskDelay(pdMS_TO_TICKS(100));
                 continue;
             }
-            bool connected = dm.user.length() ? client.connect(clientId.c_str(), dm.user.c_str(), dm.pass.c_str())
-                                              : client.connect(clientId.c_str());
-            for (uint8_t i = 0; connected && i < m_session.pageCount(); i++) connected = client.subscribe(m_session.topic(i));
+
+            parser.reset();
+            bool connected = sock.connectHost(dm.broker.c_str(), port, m_wantActive, kHandshakeTimeoutMs);
+            const char* user = dm.user.length() ? dm.user.c_str() : nullptr;
+            const char* pass = (user && dm.pass.length()) ? dm.pass.c_str() : nullptr;
             if (connected) {
-                m_connectedAt.store(millis(), std::memory_order_release);
+                connected = net::sendMqttConnectAuthPacket(sock, clientId.c_str(), user, pass, kKeepAliveSec, m_wantActive);
+            }
+
+            const uint32_t hsStart = millis();
+            while (connected && !parser.connAckReceived &&
+                   m_wantActive.load(std::memory_order_acquire) &&
+                   gen == m_configGen.load(std::memory_order_acquire)) {
+                const int n = sock.recvNonBlocking(rxChunk, sizeof(rxChunk));
+                if (n > 0) {
+                    if (!parser.feed(rxChunk, static_cast<size_t>(n), onMqttDataPublish, onMqttDataPubAck, &streamCtx)) {
+                        connected = false;
+                        break;
+                    }
+                } else if (n < 0 || (millis() - hsStart) >= kHandshakeTimeoutMs) {
+                    connected = false;
+                    break;
+                } else {
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                }
+            }
+            if (connected) {
+                connected = parser.connAckReceived && (parser.lastConnAckRc == 0x00U);
+            }
+
+            for (uint8_t i = 0; connected && i < m_session.pageCount(); ++i) {
+                connected = net::sendMqttSubscribePacket(
+                    sock,
+                    static_cast<uint16_t>(i + 1U),
+                    m_session.topic(i),
+                    m_wantActive
+                );
+                // Drain immediate SUBACK / retained PUBLISH bursts so LwIP TCP_WND never stalls
+                while (connected && sock.connected()) {
+                    const int n = sock.recvNonBlocking(rxChunk, sizeof(rxChunk));
+                    if (n > 0) {
+                        if (!parser.feed(rxChunk, static_cast<size_t>(n), onMqttDataPublish, onMqttDataPubAck, &streamCtx)) {
+                            connected = false;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+
+            if (!m_wantActive.load(std::memory_order_acquire) || gen != m_configGen.load(std::memory_order_acquire)) {
+                break;
+            }
+
+            if (connected) {
+                const uint32_t now = millis();
+                m_connectedAt.store(now, std::memory_order_release);
                 m_link.store(Link::Connected, std::memory_order_release);
-                LOGI("MqttData", "connected to %s:%d as %s", dm.broker.c_str(), dm.port, clientId.c_str());
+                lastRxMs = now;
+                lastTxMs = now;
+                nextTry = now + kRetryMs;
+                pingOutstanding = false;
+                LOGI("MqttData", "connected to %s:%u as %s", dm.broker.c_str(), (unsigned)port, clientId.c_str());
             } else {
-                LOGW("MqttData", "cannot reach %s:%d (state %d)", dm.broker.c_str(), dm.port, client.state());
-                if (client.connected()) client.disconnect();
+                LOGW("MqttData", "cannot reach %s:%u (connack 0x%02X)", dm.broker.c_str(), (unsigned)port, (unsigned)parser.lastConnAckRc);
+                sock.closeAbort();
                 m_link.store(Link::Failed, std::memory_order_release);
                 nextTry = millis() + kRetryMs;
             }
         }
-        if (client.connected()) client.disconnect();   // the broker drops the subscriptions with it
+        net::sendMqttDisconnectAndStop(sock, m_wantActive);   // zero-TIME_WAIT SO_LINGER {1,0} teardown
     }
 
     // Withdraw the pages, wait out a render-loop read in progress, then free everything.
     m_live.store(nullptr, std::memory_order_seq_cst);
     while (m_readers.load(std::memory_order_seq_cst) != 0) vTaskDelay(pdMS_TO_TICKS(1));
     delete doc;
+    dataRelease(payloadBuf);
     m_session.destroy();
     m_link.store(Link::Idle, std::memory_order_release);
     LOGI("MqttData", "deactivate: heap %u, psram %u", (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());

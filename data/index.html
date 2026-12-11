@@ -2328,8 +2328,8 @@ select.input option {
               
               <hr style="margin: 2rem 0; border-color: rgba(255,255,255,0.1);">
               
-              <h4 style="margin-top: 1.5rem;" data-i18n="recalbox_title">Recalbox / Batocera / RetroPie Sync</h4>
-              <p class="text-muted" style="font-size: 0.9em;" data-i18n="recalbox_desc">Automatically install the MQTT sync scripts onto your retro-gaming console via SSH.</p>
+              <h4 style="margin-top: 1.5rem;" data-i18n="recalbox_title">Recalbox / Batocera / RetroPie / MiSTer FPGA Sync</h4>
+              <p class="text-muted" style="font-size: 0.9em;" data-i18n="recalbox_desc">Automatically install the MQTT sync scripts onto your retro-gaming console or MiSTer FPGA via SSH.</p>
               <div class="form-group" style="margin-top: 1rem;">
                 <label style="display:block; margin-bottom:0.35rem;"><span data-i18n="recalbox_target_os">Target Gaming OS</span> <span class="tooltip-icon" data-i18n-tooltip="tt_mqtt_target_os">?</span></label>
                 <select id="hw-mqtt-target-os" class="input" style="font-weight: 600;">
@@ -2337,6 +2337,7 @@ select.input option {
                   <option value="recalbox">Recalbox (/recalbox/share)</option>
                   <option value="batocera">Batocera (/userdata/system)</option>
                   <option value="retropie">RetroPie (/opt/retropie)</option>
+                  <option value="mister">MiSTer FPGA (/media/fat)</option>
                 </select>
               </div>
               <div class="form-group" style="margin-top: 1rem;">
@@ -3110,8 +3111,8 @@ const translations = {
     dmqtt_save_btn: "Save Data MQTT Settings",
     dmqtt_saved: "Data MQTT settings saved",
     dmqtt_save_failed: "Failed to save Data MQTT settings",
-    recalbox_title: "Recalbox / Batocera Sync",
-    recalbox_desc: "Automatically install the MQTT sync scripts onto your retro-gaming console via SSH.",
+    recalbox_title: "Recalbox / Batocera / RetroPie / MiSTer FPGA Sync",
+    recalbox_desc: "Automatically install the MQTT sync scripts onto your retro-gaming console or MiSTer FPGA via SSH.",
     recalbox_custom_auth: "Use custom SSH credentials (Default: root / recalboxroot)",
     recalbox_ssh_user: "SSH Username",
     recalbox_ssh_pass: "SSH Password",
@@ -3123,11 +3124,11 @@ const translations = {
     api_token: "API Token",
     api_auth_prompt: "API Token required or invalid. Enter your API Token:",
     api_save_btn: "Save API Auth",
-    mqtt_subtab_frontend: "🎮 FrontendSync (Recalbox)",
+    mqtt_subtab_frontend: "🎮 FrontendSync",
     mqtt_subtab_data: "🏠 MQTT Data (Home Automation)",
     mqtt_subtab_auth: "🔒 API Authentication",
     mqtt_subtab_showcase: "🎬 DMD Media Showcase",
-    mqtt_desc: "Real-time gaming event synchronization for Recalbox, Batocera, and RetroPie consoles.",
+    mqtt_desc: "Real-time gaming event synchronization for Recalbox, Batocera, RetroPie, and MiSTer FPGA.",
     showcase_title: "DMD Media Showcase",
     showcase_desc: "Central network and broker configuration for the 4 DMD Media Showcase engines (Games, Movies, Series, Anime).",
     showcase_enable: "Enable DMD Media Showcase",
@@ -4267,8 +4268,8 @@ const translations = {
     dmqtt_save_btn: "Enregistrer le MQTT Données",
     dmqtt_saved: "Paramètres MQTT Données enregistrés",
     dmqtt_save_failed: "Échec de l'enregistrement du MQTT Données",
-    recalbox_title: "Synchronisation Recalbox / Batocera",
-    recalbox_desc: "Installe automatiquement les scripts de synchro MQTT sur votre console retro-gaming via SSH.",
+    recalbox_title: "Synchronisation Recalbox / Batocera / RetroPie / MiSTer FPGA",
+    recalbox_desc: "Installe automatiquement les scripts de synchro MQTT sur votre console retro-gaming ou MiSTer FPGA via SSH.",
     recalbox_custom_auth: "Utiliser des identifiants SSH personnalisés (Défaut : root / recalboxroot)",
     recalbox_ssh_user: "Nom d'utilisateur SSH",
     recalbox_ssh_pass: "Mot de passe SSH",
@@ -4280,11 +4281,11 @@ const translations = {
     api_token: "Jeton API (Token)",
     api_auth_prompt: "Jeton API requis ou invalide. Entrez votre jeton API :",
     api_save_btn: "Enregistrer l'authentification API",
-    mqtt_subtab_frontend: "🎮 FrontendSync (Recalbox)",
+    mqtt_subtab_frontend: "🎮 FrontendSync",
     mqtt_subtab_data: "🏠 MQTT Data (Domotique)",
     mqtt_subtab_auth: "🔒 Authentification API",
     mqtt_subtab_showcase: "🎬 DMD Media Showcase",
-    mqtt_desc: "Synchronisation des événements de jeu en temps réel pour consoles Recalbox, Batocera et RetroPie.",
+    mqtt_desc: "Synchronisation des événements de jeu en temps réel pour Recalbox, Batocera, RetroPie et MiSTer FPGA.",
     showcase_title: "DMD Media Showcase",
     showcase_desc: "Configuration réseau et broker centralisée pour les 4 moteurs DMD Media Showcase (Jeux, Films, Séries, Animés).",
     showcase_enable: "Activer DMD Media Showcase",
@@ -5424,8 +5425,8 @@ const translations = {
     dmqtt_save_btn: "Guardar MQTT de Datos",
     dmqtt_saved: "Ajustes de MQTT de Datos guardados",
     dmqtt_save_failed: "Error al guardar el MQTT de Datos",
-    recalbox_title: "Sincronización Recalbox / Batocera",
-    recalbox_desc: "Instala automáticamente los scripts de sincronización MQTT en tu consola vía SSH.",
+    recalbox_title: "Sincronización Recalbox / Batocera / RetroPie / MiSTer FPGA",
+    recalbox_desc: "Instala automáticamente los scripts de sincronización MQTT en tu consola o MiSTer FPGA vía SSH.",
     recalbox_custom_auth: "Usar credenciales SSH personalizadas (Por defecto: root / recalboxroot)",
     recalbox_ssh_user: "Usuario SSH",
     recalbox_ssh_pass: "Contraseña SSH",
@@ -5437,11 +5438,11 @@ const translations = {
     api_token: "Token de API",
     api_auth_prompt: "Token API requerido o inválido. Ingrese su token API:",
     api_save_btn: "Guardar autenticación API",
-    mqtt_subtab_frontend: "🎮 FrontendSync (Recalbox)",
+    mqtt_subtab_frontend: "🎮 FrontendSync",
     mqtt_subtab_data: "🏠 Datos MQTT (Domótica)",
     mqtt_subtab_auth: "🔒 Autenticación API",
     mqtt_subtab_showcase: "🎬 DMD Media Showcase",
-    mqtt_desc: "Sincronización de eventos de juego en tiempo real para consolas Recalbox, Batocera y RetroPie.",
+    mqtt_desc: "Sincronización de eventos de juego en tiempo real para Recalbox, Batocera, RetroPie y MiSTer FPGA.",
     showcase_title: "DMD Media Showcase",
     showcase_desc: "Configuración centralizada de red y broker para los 4 motores DMD Media Showcase (Juegos, Películas, Series, Anime).",
     showcase_enable: "Activar DMD Media Showcase",
@@ -11017,6 +11018,9 @@ function initNetworkSettings() {
         } else if (osVal === 'batocera') {
           if (userInput) userInput.placeholder = 'root';
           if (passInput) passInput.placeholder = 'linux';
+        } else if (osVal === 'mister') {
+          if (userInput) userInput.placeholder = 'root';
+          if (passInput) passInput.placeholder = '1';
         } else {
           if (userInput) userInput.placeholder = 'root';
           if (passInput) passInput.placeholder = 'recalboxroot';
@@ -11044,8 +11048,12 @@ function initNetworkSettings() {
         btnInstallMqtt.disabled = true;
         btnInstallMqtt.textContent = 'Installing...';
         try {
-          await API.postAuth('/api/mqtt/install', { ip, os, user, pass });
-          window.showToast('MQTT Sync Script Installed!', 'success');
+          const res = await API.postAuth('/api/mqtt/install', { ip, os, user, pass });
+          if (res && res.success === false) {
+            window.showToast(res.message || 'Failed to install script', 'error');
+          } else {
+            window.showToast('MQTT Sync Script Installed!', 'success');
+          }
         } catch (e) {
           window.showToast('Failed to install script', 'error');
         } finally {

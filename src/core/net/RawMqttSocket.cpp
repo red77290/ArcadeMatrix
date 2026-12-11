@@ -265,6 +265,11 @@ bool MqttStreamParser::feed(
                 }
                 topicStored = 0U;
                 topicBuf[0] = '\0';
+                payloadStored = 0U;
+                payloadTruncated = false;
+                if (payloadBuf && payloadCap > 0U) {
+                    payloadBuf[0] = '\0';
+                }
                 if (topicRem > 0U) {
                     state = State::PublishTopicBody;
                 } else if (qos > 0U) {
@@ -799,7 +804,7 @@ bool sendMqttConnectAuthPacket(
     uint16_t keepAliveSec,
     const std::atomic<bool>& wantActive
 ) {
-    uint8_t pkt[256];
+    uint8_t pkt[384];
     size_t len = 0U;
     if (!buildMqttConnectPacket(pkt, sizeof(pkt), len, clientId, user, pass, keepAliveSec)) {
         return false;

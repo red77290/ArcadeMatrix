@@ -63,7 +63,7 @@ private:
 
     void drawScene(int w, int h);
     void drawBlockAt(int x, int y, const char* text, bool downscaled = false);
-    void blitSprite(const uint16_t* data, int w, int h, int x, int y, bool transparent, bool flipH = false);
+    void blitSprite(const uint16_t* palette, const uint8_t* packedPixels, int w, int h, int x, int y, bool transparent, bool flipH = false);
 };
 
 #endif

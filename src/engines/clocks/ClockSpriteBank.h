@@ -17,13 +17,18 @@ namespace ClockSpriteBank {
 struct SpriteFrameRef {
     const uint16_t* pixels565 = nullptr;
     const uint8_t* indexedPixels = nullptr;
+    const uint8_t* packed4bpp = nullptr;
     const uint16_t* palette = nullptr;
     uint8_t w = 0;
     uint8_t h = 0;
     uint16_t maskColor = 0x000E;
 
     constexpr bool isValid() const {
-        return (w > 0 && h > 0) && (pixels565 != nullptr || (indexedPixels != nullptr && palette != nullptr));
+        return (w > 0 && h > 0) && (
+            pixels565 != nullptr ||
+            (indexedPixels != nullptr && palette != nullptr) ||
+            (packed4bpp != nullptr && palette != nullptr)
+        );
     }
 };
 
@@ -80,9 +85,18 @@ enum class HeroFamily : uint8_t {
 SpriteFrameRef getCameoFrame(CameoSprite sprite, uint8_t frameIndex = 0);
 
 /**
- * @brief Blits a SpriteFrameRef (RGB565 or 8-bit indexed palette) with transparent mask and panel clipping.
+ * @brief Blits a SpriteFrameRef (RGB565, 8-bit indexed, or 4-bit packed palette) with transparent mask and panel clipping.
  */
 void blitSprite(IDrawingSurface* surface, const SpriteFrameRef& ref, int16_t x, int16_t y, bool flipH = false);
+
+/**
+ * @brief Blits a 4-bpp linearly packed PROGMEM sprite (2 pixels/byte: high nibble = even index,
+ *        low nibble = odd index). Index 0 is skipped when transparent == true, or drawn from
+ *        palette[0] when transparent == false. Zero heap/SRAM allocation.
+ */
+void blitPacked4bpp(IDrawingSurface* surface, const uint16_t* palette, const uint8_t* packedPixels,
+                    int16_t w, int16_t h, int16_t x, int16_t y,
+                    bool transparent = true, bool flipH = false);
 
 /**
  * @brief Draws classic 13x13 Pac-Man (3 mouth frames) at (x, y).

@@ -130,7 +130,7 @@ Always buy **Indoor RGB `HUB75` / `HUB75E` LED Panels** (avoid *Outdoor* panels)
    ```
    *(If your panel resolution differs from the default `128×32` = `2× 64×32`, also edit `config/hardware.json` — e.g. for `256×64` using `2× 128×64`, set `"width": 128, "height": 64, "chainLength": 2`).*
 3. **Flash the firmware in 1 click** at **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** in Chrome or Edge (`Standard ESP32`, `ESP32-S3 (N16R8 / N8R8)`, or `Waveshare ESP32-S3 (N32R16V)`).
-4. **Insert the MicroSD card & power on**: the DMD joins your Wi-Fi and displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera sync](FRONTEND_SYNC.md)).
+4. **Insert the MicroSD card & power on**: the DMD joins your Wi-Fi and displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera / RetroPie / MiSTer FPGA sync](FRONTEND_SYNC.md)).
 
 ---
 
@@ -152,9 +152,9 @@ All optional PC, Mac, Linux, and retro-console helper scripts are bundled in a s
 
 Unzip `ArcadeMatrix-tools.zip` on your computer to access the following tools inside `ArcadeMatrix-tools/`:
 
-1. **`recalbox_daemon/` — Sync Recalbox, Batocera & RetroPie (Marquees + High-Scores + Showcase)**
-   - **What it does**: Displays system & game marquees in `0 ms` as you browse your console menus, triggers optional In-Game Showcase cards/gameplay videos, and celebrates personal High-Score records at 60 FPS when exiting a game (~3,100 MAME/FBNeo `.hi` ROMs + Neo-Geo/CPS NVRAM decoded natively without external binaries).
-   - **How to use**: Run `recalbox_daemon/install.ps1` (Windows PowerShell) or `./recalbox_daemon/install.sh` (macOS / Linux) — or `rpi_emulationstation_base_os_setup.sh` for base RetroPie/Linux setups — and enter your console IP + your ArcadeMatrix IP.
+1. **`recalbox_daemon/` — Sync Recalbox, Batocera, RetroPie & MiSTer FPGA (Marquees + High-Scores + Showcase)**
+   - **What it does**: Displays system & game marquees in `0 ms` as you browse your console or MiSTer OSD menus, triggers optional In-Game Showcase cards/gameplay videos, and celebrates personal High-Score records at 60 FPS (~3,100 MAME/FBNeo `.hi` ROMs, MiSTer `.nvm` / Neo-Geo `.sav`, and NVRAM decoded natively without external binaries).
+   - **How to use**: Run `recalbox_daemon/install.ps1` (Windows PowerShell) or `./recalbox_daemon/install.sh` (macOS / Linux) — or `rpi_emulationstation_base_os_setup.sh` directly on RetroPie/MiSTer — and enter your console IP + your ArcadeMatrix IP.
 2. **`pixelcade_sync/` — Download Official Pixelcade Marquees to Your SD Card**
    - **What it does**: Automatically downloads and organizes official Pixelcade console and arcade marquee banners onto your MicroSD card.
    - **How to use**: Plug your MicroSD card into your computer and run `pixelcade_sync/pixelcade_sync.ps1` (Windows) or `./pixelcade_sync/pixelcade_sync.sh` (macOS / Linux), selecting your SD card drive.
