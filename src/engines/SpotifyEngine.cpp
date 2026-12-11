@@ -1,4 +1,5 @@
 #include "SpotifyEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/drawing/IDrawingSurface.h"
 #include "../core/Logger.h"
 #include "../core/NetworkBudget.h"
@@ -230,6 +231,7 @@ void SpotifyEngine::pollSpotifyStatus() {
     }
 
     String artworkId = "";
+#if AM_CAP_PSRAM_FEATURES
     if (m_hasPsram && m_showAlbumArt && !imageUrl.isEmpty()) {
         if (imageUrl != m_loadedImageUrl) {
             m_loadedImageUrl = imageUrl;
@@ -241,6 +243,7 @@ void SpotifyEngine::pollSpotifyStatus() {
         m_artworkId = "";
         m_loadedImageUrl = "";
     }
+#endif
 
     uint8_t target = 1 - m_publishedPodIdx.load(std::memory_order_relaxed);
     SpotifyMediaStatePOD& next = m_podBuffers[target];
@@ -374,8 +377,9 @@ void SpotifyEngine::render(EngineContext* context) {
     }
 
     int textX = 2;
-    bool hasArt = (m_hasPsram && m_showAlbumArt && st.imageUrl[0] != '\0');
-
+    bool hasArt = false;
+#if AM_CAP_PSRAM_FEATURES
+    hasArt = (m_hasPsram && m_showAlbumArt && st.imageUrl[0] != '\0');
     if (hasArt) {
         int imgSize = (h >= 64) ? 52 : 24;
         int imgX = 1;
@@ -394,6 +398,7 @@ void SpotifyEngine::render(EngineContext* context) {
         }
         textX = imgX + imgSize + 4;
     }
+#endif
 
     bool isCompact = (w <= 64);
     int rightReserved = 2;

@@ -20,7 +20,7 @@ void Core0LifecycleDispatcher::begin() {
         BaseType_t ret = xTaskCreatePinnedToCore(
             lifecycleTaskFunc,
             "Lifecycle0",
-            4608,
+            5120,
             this,
             2,
             &_lifecycleTaskHandle,

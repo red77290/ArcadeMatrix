@@ -459,8 +459,17 @@ FrameRenderResult DisplayRuntime::render(const DisplayDecision& decision, AppEng
         m_overlayManager->configure(m_rotationManager->getCurrentOverlays());
         m_overlayManager->update();
         m_overlayManager->render();
-        // An active combat pass draws over the engine's frame; a dirty-pixel engine must repaint under it.
-        if (m_overlayManager->isRenderingCombat()) matrixEngine.markExternalDraw();
+        // An active combat pass draws over the engine's frame; force presentation at full FPS and
+        // notify the drawing surface so dirty-tracked clocks/engines repaint a clean background next tick.
+        if (m_overlayManager->isRenderingCombat()) {
+            if (m_surface) {
+                m_surface->markExternalDraw();
+            } else {
+                matrixEngine.markExternalDraw();
+            }
+            result.rendered = true;
+            result.framebufferChanged = true;
+        }
     } else if (m_overlayManager) {
         m_overlayManager->deactivate();
     }

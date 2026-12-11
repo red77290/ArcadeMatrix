@@ -427,8 +427,13 @@ void GifEngine::deactivate() {
     std::vector<String>().swap(activeFiles);
     std::vector<String>().swap(defaultPlaylists);
     std::vector<String>().swap(pendingPlaylists);
-    if (currentFile) currentFile.close();
-    if (pngFile) pngFile.close();
+    if (currentFile || pngFile) {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (guard) {
+            if (currentFile) currentFile.close();
+            if (pngFile) pngFile.close();
+        }
+    }
     lastPlayedGif = String();
     // m_configuredFolders is deliberately kept: onConfigChanged() only runs on config edits and on
     // initialize(), never on a rotation slot switch, so clearing it here makes the next activate()
@@ -937,7 +942,7 @@ void GifEngine::startPreloadTask() {
     }
     m_stopPreload.store(false, std::memory_order_release);
     m_preloadExited.store(false, std::memory_order_release);
-    const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 4096U;
+    const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 5120U;
     if (xTaskCreatePinnedToCore(preloadTaskEntry, "gif_preload", preloadStackBytes, this, 1, &m_preloadTask, 0) != pdPASS) {
         m_preloadTask = nullptr;
         m_preloadExited.store(true, std::memory_order_release);
@@ -1824,11 +1829,13 @@ void GifEngine::stop() {
     if (isPlaying) {
         {
             SdLockGuard guard(pdMS_TO_TICKS(500));
-            if (!isRaw && !isPng && gif && s_sharedGifDecoderOwner == this) {
-                gif->close();
-                s_sharedGifDecoderOwner = nullptr;
+            if (guard) {
+                if (!isRaw && !isPng && gif && s_sharedGifDecoderOwner == this) {
+                    gif->close();
+                    s_sharedGifDecoderOwner = nullptr;
+                }
+                if (currentFile) currentFile.close();
             }
-            if (currentFile) currentFile.close();
         }
         isPlaying = false;
     }

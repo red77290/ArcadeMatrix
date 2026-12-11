@@ -64,6 +64,11 @@ private:
     std::atomic<bool> m_stopFetch{false};
     std::atomic<bool> m_fetchExited{true};
     bool m_hasPsram = false;
+    bool m_followSystemLang = true;
+    uint32_t m_lastExternalDrawGen = 0U;
+    bool needsRefresh() const;
+    bool loadFromSdCache();
+    void saveToSdCache(const WeatherData days[], int count) const;
     void startFetchTask();
     void stopFetchTask();
     static void fetchTaskEntry(void* arg);

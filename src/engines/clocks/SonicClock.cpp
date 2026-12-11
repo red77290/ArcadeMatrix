@@ -505,6 +505,9 @@ void SonicClock::update() {
             break;
     }
 
+    if (consumeExternalDraw() && m_dirty < 2) {
+        m_dirty = 2;
+    }
     // Double buffer sleep check
     if (m_dirty == 0) {
         m_hasFrame = false;

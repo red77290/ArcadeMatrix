@@ -36,6 +36,8 @@ public:
     static const char* getOutdoorLabel(Lang l);
     static const char* getIndoorLabel(Lang l);
     static const char* getClimateLabel(Lang l);
+    static const char* getWeatherLoadingLabel();
+    static const char* getWeatherLoadingLabel(Lang l);
     
     // WordClock
     static std::vector<String> getWordClockLines(int hours, int minutes);

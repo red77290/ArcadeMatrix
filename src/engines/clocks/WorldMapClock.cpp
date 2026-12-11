@@ -55,6 +55,7 @@ void WorldMapClock::update() {
         lastMinute = storedTime.minutes;
         m_dirty = 2;
     }
+    if (consumeExternalDraw() && m_dirty < 2) m_dirty = 2;
     if (m_dirty == 0) { m_hasFrame = false; return; }
     m_dirty--;
     m_hasFrame = true;

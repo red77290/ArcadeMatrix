@@ -24,6 +24,15 @@
 #include "clocks/SonicClock.h"
 #include <esp_heap_caps.h>
 
+bool ClockFace::consumeExternalDraw() {
+    const uint32_t gen = matrix ? matrix->externalDrawGeneration() : 0U;
+    if (gen != m_lastExternalDrawGen) {
+        m_lastExternalDrawGen = gen;
+        return true;
+    }
+    return false;
+}
+
 ClockEngine::ClockEngine() : matrixDisplay(nullptr), activeFace(nullptr), currentTheme(THEME_NONE) {
     currentTime = {10, 42, 00};
 }

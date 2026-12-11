@@ -23,6 +23,7 @@ static inline constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
 FighterEngine::FighterEngine() : matrix(nullptr) {
     memset(&m_streamCmd, 0, sizeof(m_streamCmd));
     memset(m_streamBoxes, 0, sizeof(m_streamBoxes));
+    memset(m_streamSlotKeys, 0, sizeof(m_streamSlotKeys));
     m_streamOpenPathP1[0] = '\0';
     m_streamOpenPathP2[0] = '\0';
 }
@@ -107,7 +108,9 @@ bool FighterEngine::shutdownForDestruction() {
             m_lastNote = "CRITICAL: FgtLoader task failed to stop within 800ms!";
             return false; // Quarantined: do not delete object, no UAF
         }
-        vTaskDelay(1);
+        // Give IDLE0 a short window to reap FgtLoader's 6 KB task stack before returning to the
+        // incoming engine (e.g. GifEngine 22.6 KB AnimatedGIF or Showcase SPSC ring allocation).
+        vTaskDelay(pdMS_TO_TICKS(15));
         loaderTaskHandle = nullptr;
     }
 
@@ -139,7 +142,7 @@ FighterEngine::~FighterEngine() {
         while (!m_loaderStopped.load(std::memory_order_acquire)) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }
-        vTaskDelay(1);
+        vTaskDelay(pdMS_TO_TICKS(15));
         loaderTaskHandle = nullptr;
     }
     releaseStreamResourcesOnCore0();
@@ -173,11 +176,11 @@ String FighterEngine::getFightersDir() {
     bool has64 = false;
     bool has32 = false;
     bool hasDef = false;
-    SdLockGuard guard(pdMS_TO_TICKS(1000));
-    if (guard) {
+    SdLockGuard guard(pdMS_TO_TICKS(150));
+    if (guard && !m_taskShouldExit) {
         if (targetHeight == 64 && sd.exists("/fighters_64/index.txt")) has64 = true;
-        if (sd.exists("/fighters_32/index.txt")) has32 = true;
-        if (sd.exists("/fighters/index.txt")) hasDef = true;
+        if (!m_taskShouldExit && sd.exists("/fighters_32/index.txt")) has32 = true;
+        if (!m_taskShouldExit && sd.exists("/fighters/index.txt")) hasDef = true;
     }
     if (has64) {
         cachedFightersDir = "/fighters_64";
@@ -463,7 +466,7 @@ bool FighterEngine::loadFighterAnim(FgtAnimation& anim, const char* filepath) {
     }
 
     SdLockGuard sdGuard(pdMS_TO_TICKS(60));
-    for (int s = 0; !sdGuard && s < (m_hasPsram ? 25 : 6) && !m_taskShouldExit; ++s) {
+    for (int s = 0; !sdGuard && s < (m_hasPsram ? 25 : 3) && !m_taskShouldExit; ++s) {
         vTaskDelay(pdMS_TO_TICKS(10));
         if (!m_taskShouldExit) {
             sdGuard.reacquire(pdMS_TO_TICKS(60));
@@ -914,7 +917,7 @@ bool FighterEngine::streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cach
         return false;
     }
 
-    uint8_t batchBuf[256];
+    uint8_t batchBuf[512];
     const bool multiRowBatch = (rowBytes <= sizeof(batchBuf));
     const int rowsPerBatch = multiRowBatch ? max(1, (int)(sizeof(batchBuf) / rowBytes)) : 1;
     for (int y = visY0; y < visY1; ) {
@@ -1008,22 +1011,16 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
         m_streamPlaneCapPixels = needPixels;
         m_streamPlaneW = cmd.screenW;
         m_streamPlaneH = cmd.screenH;
+        memset(m_streamSlotKeys, 0, sizeof(m_streamSlotKeys));
     } else if (m_streamPlaneW != cmd.screenW || m_streamPlaneH != cmd.screenH || needPixels > m_streamPlaneCapPixels) {
         return;
     }
 
     const uint32_t curPub = m_publishedStreamState.load(std::memory_order_relaxed);
-    const uint32_t backIdx = ((curPub & 2U) != 0U && (curPub >> 2U) == cmd.fightEpoch)
-                             ? ((curPub & 1U) ^ 1U)
-                             : 0U;
+    const bool hasPrevFront = ((curPub & 2U) != 0U && (curPub >> 2U) == cmd.fightEpoch);
+    const uint32_t prevFrontIdx = curPub & 1U;
+    const uint32_t backIdx = hasPrevFront ? (prevFrontIdx ^ 1U) : 0U;
     uint16_t* dstPlane = m_streamPlanes[backIdx];
-
-    SdLockGuard sdGuard(pdMS_TO_TICKS(60));
-    if (!sdGuard) return;
-
-    if (!useDualTiles) {
-        for (size_t i = 0; i < (size_t)screenPixels; ++i) dstPlane[i] = kStreamTransparent;
-    }
 
     const int scale = cmd.scale > 0 ? (int)cmd.scale : 1;
     const StreamPlayerCmd* const cmds[2] = {
@@ -1041,34 +1038,83 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
     const uint16_t caps[2] = { cmd.slot0CapPixels, cmd.slot1CapPixels };
     const uint16_t offsets[2] = { 0U, cmd.slot0CapPixels };
 
+    StreamSpriteBox boxes[2];
+    int visY0s[2] = {0, 0};
+    int visY1s[2] = {0, 0};
+    StreamTileCacheKey nextKeys[2];
+    bool slotCanCopy[2] = {false, false};
+    bool needSd = !useDualTiles;
+
     for (int slot = 0; slot < 2; ++slot) {
-        StreamSpriteBox box;
-        int visY0 = 0, visY1 = 0;
+        memset(&nextKeys[slot], 0, sizeof(nextKeys[slot]));
         const size_t capPx = useDualTiles ? (size_t)caps[slot] : (size_t)screenPixels;
         const uint16_t offPx = useDualTiles ? offsets[slot] : 0U;
         if (cmds[slot]->valid) {
             FighterStreamUtils::computeClippedSpriteBox(
                 cmds[slot]->x, cmds[slot]->y, cmds[slot]->width, cmds[slot]->height,
-                cmd.screenW, cmd.screenH, scale, capPx, offPx, box, visY0, visY1
+                cmd.screenW, cmd.screenH, scale, capPx, offPx, boxes[slot], visY0s[slot], visY1s[slot]
             );
         } else {
-            memset(&box, 0, sizeof(box));
-            box.pixelOffset = offPx;
+            memset(&boxes[slot], 0, sizeof(boxes[slot]));
+            boxes[slot].pixelOffset = offPx;
         }
+        const size_t px = (size_t)boxes[slot].w * (size_t)boxes[slot].h;
+        if (useDualTiles && px > 0U && cmds[slot]->valid) {
+            strlcpy(nextKeys[slot].filepath, cmds[slot]->filepath, sizeof(nextKeys[slot].filepath));
+            nextKeys[slot].frame = cmds[slot]->currentFrame;
+            nextKeys[slot].clipX = (int16_t)(boxes[slot].dstX - cmds[slot]->x);
+            nextKeys[slot].visY0 = (int16_t)visY0s[slot];
+            nextKeys[slot].visY1 = (int16_t)visY1s[slot];
+            nextKeys[slot].w = boxes[slot].w;
+            nextKeys[slot].h = boxes[slot].h;
+            nextKeys[slot].direction = cmds[slot]->direction;
+            nextKeys[slot].scale = (uint8_t)scale;
+            nextKeys[slot].invert = cmds[slot]->invert;
+            nextKeys[slot].valid = true;
 
+            if (hasPrevFront && m_streamSlotKeys[slot].valid &&
+                m_streamBoxes[prevFrontIdx][slot].pixelOffset == offPx &&
+                memcmp(&m_streamSlotKeys[slot], &nextKeys[slot], sizeof(StreamTileCacheKey)) == 0) {
+                slotCanCopy[slot] = true;
+            } else {
+                needSd = true;
+            }
+        }
+    }
+
+    SdLockGuard sdGuard(needSd ? pdMS_TO_TICKS(60) : 0);
+    if (needSd && !sdGuard) return;
+
+    if (!useDualTiles) {
+        for (size_t i = 0; i < (size_t)screenPixels; ++i) dstPlane[i] = kStreamTransparent;
+    }
+    for (int slot = 0; slot < 2; ++slot) {
+        const uint16_t offPx = useDualTiles ? offsets[slot] : 0U;
+        const size_t px = (size_t)boxes[slot].w * (size_t)boxes[slot].h;
         if (useDualTiles) {
             uint16_t* tileDst = dstPlane + offPx;
-            const size_t px = (size_t)box.w * (size_t)box.h;
-            for (size_t i = 0; i < px; ++i) tileDst[i] = kStreamTransparent;
-            if (px > 0U) {
-                streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], tileDst,
-                                    box.w, box.dstX, box.dstY, box.w, box.h, visY0, visY1, scale);
+            if (slotCanCopy[slot]) {
+                if (px > 0U) {
+                    memcpy(tileDst, m_streamPlanes[prevFrontIdx] + offPx, px * sizeof(uint16_t));
+                }
+            } else {
+                for (size_t i = 0; i < px; ++i) tileDst[i] = kStreamTransparent;
+                if (px > 0U &&
+                    !streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], tileDst,
+                                         boxes[slot].w, boxes[slot].dstX, boxes[slot].dstY,
+                                         boxes[slot].w, boxes[slot].h, visY0s[slot], visY1s[slot], scale)) {
+                    nextKeys[slot].valid = false;
+                }
             }
-            m_streamBoxes[backIdx][slot] = box;
-        } else if (box.w > 0U && box.h > 0U) {
+            m_streamBoxes[backIdx][slot] = boxes[slot];
+            m_streamSlotKeys[slot] = nextKeys[slot];
+        } else if (px > 0U) {
             streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], dstPlane,
-                                cmd.screenW, 0, 0, cmd.screenW, cmd.screenH, visY0, visY1, scale);
+                                cmd.screenW, 0, 0, cmd.screenW, cmd.screenH, visY0s[slot], visY1s[slot], scale);
         }
+    }
+    if (needSd) {
+        sdGuard.unlock();
     }
 
     if (!useDualTiles) {
@@ -1078,8 +1124,8 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
         m_streamBoxes[backIdx][0].h = cmd.screenH;
         m_streamBoxes[backIdx][0].pixelOffset = 0U;
         memset(&m_streamBoxes[backIdx][1], 0, sizeof(StreamSpriteBox));
+        memset(m_streamSlotKeys, 0, sizeof(m_streamSlotKeys));
     }
-    sdGuard.unlock();
 
     if (m_fightEpoch.load(std::memory_order_acquire) == cmd.fightEpoch) {
         m_publishedStreamState.store((cmd.fightEpoch << 2U) | 2U | backIdx, std::memory_order_release);
@@ -1115,6 +1161,7 @@ void FighterEngine::releaseStreamResourcesOnCore0() {
         m_streamPlaneW = 0;
         m_streamPlaneH = 0;
         memset(m_streamBoxes, 0, sizeof(m_streamBoxes));
+        memset(m_streamSlotKeys, 0, sizeof(m_streamSlotKeys));
     }
 }
 

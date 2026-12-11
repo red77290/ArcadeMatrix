@@ -1286,6 +1286,8 @@ void AppRuntime::update() {
         lastPerfLogMs = nowMs;
     }
 
-    bool isRealtime = decision.isRealtime || (rotationManager && rotationManager->isCurrentRealtime());
+    bool isRealtime = decision.isRealtime ||
+                      (rotationManager && rotationManager->isCurrentRealtime()) ||
+                      m_displayRuntime.isOverlayRenderingCombat();
     m_displayRuntime.getScheduler().delayUntilNextFrame(isRealtime, renderResult.nextDueInMs);
 }

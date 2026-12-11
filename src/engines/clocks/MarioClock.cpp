@@ -693,6 +693,9 @@ void MarioClock::update() {
         }
     }
 
+    if (consumeExternalDraw() && m_dirty < 2) {
+        m_dirty = 2;
+    }
     bool animating = (phase != Phase::Waiting) || blockBounce[0] > 0.0f || blockBounce[1] > 0.0f || (!isWideTall && !isPortrait);
     if (!animating && m_dirty == 0) {
         m_hasFrame = false;

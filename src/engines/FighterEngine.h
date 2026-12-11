@@ -231,12 +231,27 @@ private:
         StreamPlayerCmd p2;
     };
 
+    struct StreamTileCacheKey {
+        char filepath[64];
+        int16_t frame;
+        int16_t clipX;
+        int16_t visY0;
+        int16_t visY1;
+        uint16_t w;
+        uint16_t h;
+        int8_t direction;
+        uint8_t scale;
+        bool invert;
+        bool valid;
+    };
+
     static constexpr uint16_t kStreamTransparent = 0x0020U;
     std::atomic<uint32_t> m_fightEpoch{0};            ///< Odd = active fight, even = idle
     std::atomic<uint32_t> m_streamCmdSeq{0};          ///< Seqlock counter (odd = writing, even = committed)
     StreamComposeCmd m_streamCmd;                     ///< Latest frame composition command from Core 1
     uint16_t* m_streamPlanes[2] = {nullptr, nullptr}; ///< Core 0 double-buffered compact RGB565 sprite tiles (!m_hasPsram)
     StreamSpriteBox m_streamBoxes[2][2];              ///< Clipped screen boxes for [planeIdx][drawOrder 0..1]
+    StreamTileCacheKey m_streamSlotKeys[2];           ///< Cached sprite tile keys of last published front buffer
     uint32_t m_streamPlaneCapPixels = 0;
     uint16_t m_streamPlaneW = 0;
     uint16_t m_streamPlaneH = 0;

@@ -758,6 +758,14 @@ const char* I18n::getConnectingLabel(Lang l) {
     return (l == Lang::FR) ? "CONNEXION" : (l == Lang::ES) ? "CONECTANDO" : "CONNECTING";
 }
 
+const char* I18n::getWeatherLoadingLabel() {
+    return getWeatherLoadingLabel(getLang());
+}
+
+const char* I18n::getWeatherLoadingLabel(Lang l) {
+    return (l == Lang::FR) ? "METEO..." : (l == Lang::ES) ? "CLIMA..." : "WEATHER...";
+}
+
 const char* I18n::getIncomingSuffix(Lang l) {
     return (l == Lang::FR) ? " EN COURS..." : (l == Lang::ES) ? " CARGANDO..." : " INCOMING...";
 }

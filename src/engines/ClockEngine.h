@@ -32,8 +32,11 @@ public:
     virtual void onActivated() {}
 
 protected:
+    bool consumeExternalDraw();
+
     IDrawingSurface* matrix;
     IDrawingSurface* display;
+    uint32_t m_lastExternalDrawGen = 0U;
 };
 
 enum class ClockFormatMode : uint8_t {

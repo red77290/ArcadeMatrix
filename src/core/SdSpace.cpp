@@ -2,6 +2,7 @@
 #include "SDUtils.h"
 #include "SdLockGuard.h"
 #include "Logger.h"
+#include "NetworkBudget.h"
 #include "../hal/BoardProfile.h"
 #include <Arduino.h>
 #include <atomic>
@@ -115,6 +116,11 @@ namespace SdSpace {
         if (!due && g_valid.load() && (now - g_measuredAt.load()) >= PERIODIC_MS) due = true;
 
         if (due) {
+            // Never lock sdMutex for a full FAT32 free-cluster scan during active streaming or OTA.
+            if (NetworkBudget::isOtaUpdateActive() ||
+                NetworkBudget::getDmdNetActivity() != NetworkBudget::DmdNetActivity::Idle) {
+                return;
+            }
 #if defined(ESP32) && !defined(HARDWARE_PROFILE_WAVESHARE_S3)
             // On Classic ESP32 without PSRAM, do not start SD space task if contiguous memory is tight
             if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20480) {

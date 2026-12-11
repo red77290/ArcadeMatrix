@@ -4163,25 +4163,24 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
             snprintf(defaultStem, sizeof(defaultStem), "default-%s", sysStem);
             const char* canonPtr = canonicalStem[0] != '\0' ? canonicalStem : nullptr;
             const char* fastStems[3] = {
-                canonPtr,
+                sysStem,
                 defaultStem,
-                sysStem
+                canonPtr
             };
+            const char* fastExts[2] = { ".png", ".gif" };
             const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
             for (const char* cDir : consoleDirs) {
                 if (foundArtPath[0] != '\0' || !sd.exists(cDir)) continue;
-                for (const char* st : fastStems) {
-                    if (!st || st[0] == '\0') continue;
-                    char probe[192];
-                    snprintf(probe, sizeof(probe), "%s/%s.png", cDir, st);
-                    if (sd.exists(probe)) {
-                        copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
-                        break;
-                    }
-                    snprintf(probe, sizeof(probe), "%s/%s.gif", cDir, st);
-                    if (sd.exists(probe)) {
-                        copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
-                        break;
+                for (const char* ext : fastExts) {
+                    if (foundArtPath[0] != '\0') break;
+                    for (const char* st : fastStems) {
+                        if (!st || st[0] == '\0') continue;
+                        char probe[192];
+                        snprintf(probe, sizeof(probe), "%s/%s%s", cDir, st, ext);
+                        if (sd.exists(probe)) {
+                            copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
+                            break;
+                        }
                     }
                 }
             }
@@ -4323,8 +4322,20 @@ void FrontendSyncEngine::processWorkerArtJob(
         sysVariants = getSystemNameVariants(String(job.query));
     };
 
-    // Fast offline SD check for system logos (`cps1.png`, `snes.png`, `default-*`, + mapped `sysVariants`) on Core 0
+    // Fast offline SD check for system logos on Core 0.
+    // IMPORTANT: `/pixelcade/console/` contains 1,200+ files in a single flat FAT32 folder!
+    // When `_catalog/console.txt` is present on SD, skip blind 60-80x `sysVariants` FAT32 scans
+    // and let the catalog matcher below resolve the exact filename in <15 ms (1 ms in PSRAM) -> 1 `sd.open()`.
     if (job.isSystem && !job.skipArtLookup) {
+        bool hasLocalConsoleCatalog = false;
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) {
+                hasLocalConsoleCatalog =
+                    sd.exists("/pixelcade/_catalog/console.txt") || sd.exists("/_catalog/console.txt");
+            }
+        }
+
         const char* localSrc = (strncmp(job.localStem, "sys_", 4) == 0 && job.localStem[4] != '\0')
             ? (job.localStem + 4)
             : job.localStem;
@@ -4337,52 +4348,57 @@ void FrontendSyncEngine::processWorkerArtJob(
             scratch->defaultStem[0] != '\0' ? scratch->defaultStem : nullptr,
             job.localStem[0] != '\0' ? job.localStem : nullptr
         };
+        const char* fastExts[2] = { ".png", ".gif" };
 
-        const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
-        for (const char* cDir : consoleDirs) {
-            if (downloaded || isCancelled()) break;
-            bool dirExists = false;
-            {
-                SdLockGuard guard(pdMS_TO_TICKS(500));
-                if (guard) {
-                    dirExists = sd.exists(cDir);
-                }
-            }
-            if (!dirExists) continue;
-
-            for (size_t si = 0U; si < 3U && !downloaded; ++si) {
-                const char* st = fastSysStems[si];
-                if (!st || st[0] == '\0') continue;
-                if (isCancelled()) return;
-                snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, st);
-                if (probeOrPreopenOnWorker(scratch->probe)) {
-                    downloaded = true;
-                    break;
-                }
-                snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, st);
-                if (probeOrPreopenOnWorker(scratch->probe)) {
-                    downloaded = true;
-                    break;
-                }
-            }
-
-            if (!downloaded && !isCancelled()) {
-                ensureSysVariantsBuilt();
-                for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
-                    if (isCancelled()) return;
-                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
-                    if (probeOrPreopenOnWorker(scratch->probe)) {
-                        downloaded = true;
-                        break;
-                    }
-                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
-                    if (probeOrPreopenOnWorker(scratch->probe)) {
-                        downloaded = true;
-                        break;
+        // On PSRAM boards `handleSystemEvent()` already probed all 3 `fastSysStems` on Core 1.
+        // Only run direct SD probing here on non-PSRAM boards or when no local catalog is available.
+        if (!hasPsram || !hasLocalConsoleCatalog) {
+            const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
+            for (const char* cDir : consoleDirs) {
+                if (downloaded || isCancelled()) break;
+                bool dirExists = false;
+                {
+                    SdLockGuard guard(pdMS_TO_TICKS(500));
+                    if (guard) {
+                        dirExists = sd.exists(cDir);
                     }
                 }
+                if (!dirExists) continue;
+
+                if (!hasPsram) {
+                    for (const char* ext : fastExts) {
+                        if (downloaded || isCancelled()) break;
+                        for (size_t si = 0U; si < 3U && !downloaded; ++si) {
+                            const char* st = fastSysStems[si];
+                            if (!st || st[0] == '\0') continue;
+                            if (isCancelled()) return;
+                            snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s%s", cDir, st, ext);
+                            if (probeOrPreopenOnWorker(scratch->probe)) {
+                                downloaded = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!downloaded && !hasLocalConsoleCatalog && !isCancelled()) {
+                    ensureSysVariantsBuilt();
+                    for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
+                        if (isCancelled()) return;
+                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
+                        if (probeOrPreopenOnWorker(scratch->probe)) {
+                            downloaded = true;
+                            break;
+                        }
+                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
+                        if (probeOrPreopenOnWorker(scratch->probe)) {
+                            downloaded = true;
+                            break;
+                        }
+                    }
+                }
+                esp_task_wdt_reset();
             }
-            esp_task_wdt_reset();
         }
     }
 

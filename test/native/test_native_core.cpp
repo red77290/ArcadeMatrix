@@ -5588,7 +5588,7 @@ void test_ephemeral_fighter_overlay_zero_retained_ram_and_fast_wheel_sync(void) 
     const size_t gifPrePos = gifCpp.find("startPreloadTask();", gifActPos);
     TEST_ASSERT_TRUE(gifActPos != std::string::npos && gifDecPos != std::string::npos && gifPrePos != std::string::npos);
     TEST_ASSERT_TRUE(gifDecPos < gifPrePos);
-    TEST_ASSERT_TRUE(gifCpp.find("const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 4096U;") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 5120U;") != std::string::npos);
 
     // FrontendSyncEngine dispatches `!hasPsram` local-SD jobs without Tier-2 delay and wakes worker within <= 2 ms
     TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") != std::string::npos);
@@ -6197,7 +6197,7 @@ void test_fighter_esp32dev_streaming_index_clipped_tiles_and_wdt_guards(void) {
     const std::string fighterHdr = readRepoFileForNativeTest("src/engines/FighterEngine.h");
     const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
 
-    TEST_ASSERT_TRUE(lifecycleCpp.find("4608") != std::string::npos);
+    TEST_ASSERT_TRUE(lifecycleCpp.find("5120") != std::string::npos);
     TEST_ASSERT_TRUE(overlayHdr.find("Core0LifecycleDispatcher::instance().getQuarantineCount() > 0U") != std::string::npos);
     TEST_ASSERT_TRUE(fighterHdr.find("char filepath[64];") != std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("abortActiveFightFromCore0(") != std::string::npos);
@@ -6465,9 +6465,9 @@ void test_gnews_tls_prefetch_and_filtered_http10_stream_contract(void) {
     //    prioritize full SPSC ring refill from SD before TCP staging, and keep overdue Core 1 wakeup snappy
     const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
     TEST_ASSERT_TRUE(playerCpp.find("file.preAllocate(preallocBytes)") != std::string::npos);
-    TEST_ASSERT_TRUE(playerCpp.find("(millis() - finishT0) < 6000U") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("(millis() - finishT0) < 8000U") != std::string::npos);
     const size_t refillPos = playerCpp.find("if (!pumpSdToRing(m_spscRing.capacity()))");
-    const size_t tcpWaitPos = playerCpp.find("const uint32_t tcpWaitMs = ringNeedsCore0");
+    const size_t tcpWaitPos = playerCpp.find("pumpTcpToSd(8192U, ringNeedsCore0 ? 0U : 6U, urgentFlush)");
     TEST_ASSERT_TRUE(refillPos != std::string::npos);
     TEST_ASSERT_TRUE(tcpWaitPos != std::string::npos);
     TEST_ASSERT_TRUE(refillPos < tcpWaitPos);
@@ -6527,6 +6527,75 @@ void test_zero_pinned_dram_on_inactive_engines_and_services(void) {
     TEST_ASSERT_TRUE(gnewsH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
     TEST_ASSERT_TRUE(gnewsSvcCpp.find("else if (_snapshot.status != 3)") != std::string::npos);
     TEST_ASSERT_TRUE(radioCpp.find("artworkService.clear();") != std::string::npos);
+}
+
+void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
+    // 1. WeatherEngine: plain HTTP (needsTls == false), trilingual I18n loading label, SD cache, filtered streaming OWM
+    const std::string wxCpp = readRepoFileForNativeTest("src/engines/WeatherEngine.cpp");
+    const std::string owmCpp = readRepoFileForNativeTest("src/api/OpenWeatherMapProvider.cpp");
+    const std::string i18nCpp = readRepoFileForNativeTest("src/core/I18n.cpp");
+    TEST_ASSERT_TRUE(wxCpp.find("desc_weather.requirements.needsTls = false;") != std::string::npos);
+    TEST_ASSERT_TRUE(wxCpp.find("\"WEATHER...\"") == std::string::npos);
+    TEST_ASSERT_TRUE(wxCpp.find("I18n::getWeatherLoadingLabel(") != std::string::npos);
+    TEST_ASSERT_TRUE(wxCpp.find("/weather_cache.bin") != std::string::npos);
+    TEST_ASSERT_TRUE(i18nCpp.find("METEO...") != std::string::npos);
+    TEST_ASSERT_TRUE(i18nCpp.find("CLIMA...") != std::string::npos);
+    TEST_ASSERT_TRUE(owmCpp.find("&cnt=24") != std::string::npos);
+    TEST_ASSERT_TRUE(owmCpp.find("http.useHTTP10(true);") != std::string::npos);
+    TEST_ASSERT_TRUE(owmCpp.find("DeserializationOption::Filter(filter)") != std::string::npos);
+    TEST_ASSERT_TRUE(owmCpp.find("http.getString()") == std::string::npos);
+    TEST_ASSERT_TRUE(owmCpp.find("SpiRamJsonDocument doc(8192);") != std::string::npos);
+
+    // 2. Fast system wheel logos: CPS1/2/3 & Sammy Atomiswave resolve immediately in top variants + catalog-first lookup
+    auto checkTopVariant = [](const char* rawSys, const char* expectedStem) {
+        const auto vars = engines::PixelcadeArtResolver::getSystemNameVariants(String(rawSys));
+        TEST_ASSERT_TRUE(vars.size() > 0U);
+        bool inTop4 = false;
+        const size_t limit = (vars.size() < 4U) ? vars.size() : 4U;
+        for (size_t i = 0U; i < limit; ++i) {
+            if (vars[i].name == expectedStem) {
+                inTop4 = true;
+                break;
+            }
+        }
+        TEST_ASSERT_TRUE(inTop4);
+    };
+    checkTopVariant("Capcom Play System 1", "cps1");
+    checkTopVariant("Capcom Play System 2", "cps2");
+    checkTopVariant("Capcom Play System 3", "cps3");
+    checkTopVariant("capcom_cps1", "cps1");
+    checkTopVariant("sammy_atomiswave", "atomiswave");
+    checkTopVariant("Sammy Atomiswave", "atomiswave");
+
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("bool hasLocalConsoleCatalog = false;") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!downloaded && !hasLocalConsoleCatalog && !isCancelled())") != std::string::npos);
+
+    // 3. Rotation, Showcase, Fighter, Gif & SdSpace stability hardening
+    const std::string showcaseH = readRepoFileForNativeTest("src/engines/MediaShowcaseEngines.h");
+    const std::string fighterCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    const std::string sdSpaceCpp = readRepoFileForNativeTest("src/core/SdSpace.cpp");
+    const std::string rotCpp = readRepoFileForNativeTest("src/core/RotationManager.cpp");
+    const std::string lifeCpp = readRepoFileForNativeTest("src/core/Core0Lifecycle.cpp");
+    const std::string streamCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    TEST_ASSERT_TRUE(showcaseH.find("if (!m_hasPsram) {\n            return false;\n        }") != std::string::npos);
+    TEST_ASSERT_TRUE(streamCpp.find("const size_t sectorRem = 512U - (sdWritePos & 511U);") != std::string::npos);
+    TEST_ASSERT_TRUE(streamCpp.find("(tcpNowMs - lastTcpBurstMs) >= 250U") != std::string::npos);
+    const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    const std::string clockH = readRepoFileForNativeTest("src/engines/ClockEngine.h");
+    const std::string megamanCpp = readRepoFileForNativeTest("src/engines/clocks/MegamanClock.cpp");
+    TEST_ASSERT_TRUE(dispCpp.find("m_surface->markExternalDraw();") != std::string::npos);
+    TEST_ASSERT_TRUE(clockH.find("bool consumeExternalDraw()") != std::string::npos);
+    TEST_ASSERT_TRUE(megamanCpp.find("if (consumeExternalDraw() && m_dirty < 2)") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("uint8_t batchBuf[512];") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("slotCanCopy[slot] = true;") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("SdLockGuard guard(pdMS_TO_TICKS(150));") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("vTaskDelay(pdMS_TO_TICKS(15));") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("const uint32_t preloadStackBytes = m_hasPsram ? 8192U : 5120U;") != std::string::npos);
+    TEST_ASSERT_TRUE(sdSpaceCpp.find("NetworkBudget::getDmdNetActivity() != NetworkBudget::DmdNetActivity::Idle") != std::string::npos);
+    TEST_ASSERT_TRUE(rotCpp.find("(millis() - waitStart) < 1200U") != std::string::npos);
+    TEST_ASSERT_TRUE(lifeCpp.find("5120,") != std::string::npos);
 }
 
 // =========================================================================
@@ -6655,6 +6724,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_hub75_signal_damping_config_contract_and_non_regression);
     RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
     RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
+    RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
 
     return UNITY_END();
 }

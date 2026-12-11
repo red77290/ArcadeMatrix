@@ -101,6 +101,10 @@ public:
         }
     }
 
+    bool isOverlayRenderingCombat() const {
+        return m_overlayManager && m_overlayManager->isRenderingCombat();
+    }
+
     void transitionSession(const DisplayDecision& decision);
 
     /**

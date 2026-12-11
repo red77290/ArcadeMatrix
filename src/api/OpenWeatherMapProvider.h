@@ -12,4 +12,8 @@ public:
     
     // Public parsing methods for TDD
     bool parsePayload(const String& payload, WeatherData outForecasts[], int maxDays, int& outNumForecasts, const String& lang, bool haveTime, int currentWday);
+
+private:
+    static void buildForecastFilter(JsonDocument& filter);
+    static bool extractForecasts(const JsonDocument& doc, WeatherData outForecasts[], int maxDays, int& outNumForecasts, const String& lang, bool haveTime, int currentWday);
 };

@@ -1,4 +1,31 @@
+#include "../hal/BuildCapabilities.h"
 #include "ArtworkService.h"
+
+#if !AM_CAP_PSRAM_FEATURES && !AM_CAP_AUDIO_SUBSYSTEM
+
+ArtworkService artworkService;
+
+ArtworkService::ArtworkService()
+    : _activeBitmapBuffer(nullptr), _retiredBitmapBuffer(nullptr),
+      _width(0), _height(0), _generation(0), _hasPsram(false) {}
+ArtworkService::~ArtworkService() {}
+void ArtworkService::clear() {}
+String ArtworkService::normalizeArtworkUrl(const String& url) { return url; }
+String ArtworkService::loadArtwork(const String&, int, int) { return String(); }
+ArtworkSnapshot ArtworkService::getSnapshot() const { return ArtworkSnapshot{}; }
+const uint16_t* ArtworkService::getArtworkBitmap(const char*, int& width, int& height) {
+    width = 0;
+    height = 0;
+    return nullptr;
+}
+const uint16_t* ArtworkService::getArtworkBitmap(const String&, int& width, int& height) {
+    width = 0;
+    height = 0;
+    return nullptr;
+}
+
+#else
+
 #include "../core/Logger.h"
 #include "../core/NetworkBudget.h"
 #include "../core/net/SecureHttpClient.h"
@@ -410,3 +437,5 @@ const uint16_t* ArtworkService::getArtworkBitmap(const char* artworkId, int& wid
 const uint16_t* ArtworkService::getArtworkBitmap(const String& artworkId, int& width, int& height) {
     return getArtworkBitmap(artworkId.c_str(), width, height);
 }
+
+#endif // AM_CAP_PSRAM_FEATURES || AM_CAP_AUDIO_SUBSYSTEM

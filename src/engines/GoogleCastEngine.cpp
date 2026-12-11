@@ -1,4 +1,5 @@
 #include "GoogleCastEngine.h"
+#include "../hal/BuildCapabilities.h"
 #include "../core/drawing/IDrawingSurface.h"
 #include "../core/Logger.h"
 #include "../core/NetworkBudget.h"
@@ -628,6 +629,7 @@ void GoogleCastEngine::pollCastStatus() {
         m_lastTransportId = "";
     }
 
+#if AM_CAP_PSRAM_FEATURES
     // Asynchronously load artwork on Core 0
     if (m_hasPsram && m_showAlbumArt && m_state.imageUrl[0] != '\0') {
         if (strcmp(m_state.imageUrl, m_loadedImageUrl.c_str()) != 0) {
@@ -645,6 +647,7 @@ void GoogleCastEngine::pollCastStatus() {
         m_artworkId = "";
         m_loadedImageUrl = "";
     }
+#endif
 
     m_state.localTimestampMs = millis();
 
@@ -778,6 +781,7 @@ void GoogleCastEngine::render(EngineContext* context) {
 
     int textX = 2;
     bool hasArt = false;
+#if AM_CAP_PSRAM_FEATURES
     if (m_hasPsram && m_showAlbumArt && st.imageUrl[0] != '\0') {
         ArtworkSnapshot snap = artworkService.getSnapshot();
         if (snap.bitmap && snap.width > 0 && snap.height > 0) {
@@ -793,6 +797,7 @@ void GoogleCastEngine::render(EngineContext* context) {
             textX = imgX + imgSize + 4;
         }
     }
+#endif
 
     bool isCompact = (w <= 64);
     int rightReserved = 2;

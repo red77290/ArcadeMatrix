@@ -48,6 +48,7 @@ void WordsClockFace::update() {
     const int w = matrix->width();
     const int h = matrix->height();
 
+    if (consumeExternalDraw() && m_dirty < 2) m_dirty = 2;
     // This face is laid out for a wide panel; on a small one it would overlap itself, so it says so
     // rather than drawing a mess. See the theme name, which carries the same warning.
     if (w < 192 || h < 64) {

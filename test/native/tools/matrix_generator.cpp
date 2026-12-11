@@ -104,10 +104,11 @@ static std::vector<EngineDescriptor> getCanonicalEngineDescriptors() {
         EngineDescriptor d;
         d.metadata = {"weather", "Live Weather", "info", FIRMWARE_VERSION};
         d.requirements.needsNetwork = true;
+        d.requirements.needsTls = false;
         d.requirements.targetFps = 10;
         d.requirements.supportsSingleBuffer = true;
-        d.requirements.internalPersistentBytes = 6000;
-        d.requirements.internalContiguousBytes = 12000;
+        d.requirements.internalPersistentBytes = 4000;
+        d.requirements.internalContiguousBytes = 8192;
         engines.push_back(d);
     }
     // 3. Message

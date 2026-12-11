@@ -59,6 +59,9 @@ public:
     bool selfPaced() const override { return true; }
 
     bool allowsOverlay() const override {
+        if (!m_hasPsram) {
+            return false;
+        }
         const uint8_t curPhase = m_phase.load(std::memory_order_acquire);
         return curPhase != static_cast<uint8_t>(Phase::StreamBlank) &&
                curPhase != static_cast<uint8_t>(Phase::LiveStream) &&

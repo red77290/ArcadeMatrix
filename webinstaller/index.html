@@ -2024,8 +2024,57 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.19",
+      latest_version: "v4.3.20",
       posts: [
+        {
+          version: "v4.3.20",
+          date: "2026-12-11",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.20",
+          title: {
+            en: "Weather HTTP Streaming & I18n, Instant System Logos & Fighter/GIF/Showcase Hardening",
+            fr: "Météo HTTP Légère & I18n, Logos Systèmes Instantanés & Stabilité Fighter/GIF/Showcase",
+            es: "Clima HTTP Ligero e I18n, Logos de Sistemas Instantáneos y Estabilidad Fighter/GIF/Showcase"
+          },
+          summary: {
+            en: "Removes Weather's false TLS requirement, cuts peak OpenWeatherMap JSON RAM by 84% with filtered HTTP/1.0 streaming + SD cache + trilingual loading label, accelerates CPS1/2/3 & Atomiswave system wheel logos via catalog-first lookup on both ESP32 and ESP32-S3, and hardens long rotations across Fighter overlay, GIF playlists, and Media Showcase.",
+            fr: "Supprime le faux prérequis TLS de la Météo, réduit de 84 % le pic RAM OpenWeatherMap (streaming HTTP/1.0 filtré + cache SD + libellé de chargement trilingue), accélère instantanément les logos systèmes CPS1/2/3 & Atomiswave via le catalogue sur ESP32 et ESP32-S3, et fiabilise les longues rotations entre overlay Fighter, GIFs et Media Showcase.",
+            es: "Elimina el falso requisito TLS del Clima, reduce un 84 % el pico de RAM de OpenWeatherMap (streaming HTTP/1.0 filtrado + caché SD + texto de carga trilingüe), acelera al instante los logos de sistemas CPS1/2/3 y Atomiswave mediante el catálogo en ESP32 y ESP32-S3, y blinda las rotaciones largas entre overlay Fighter, GIFs y Media Showcase."
+          },
+          before_after: {
+            before: {
+              en: "Weather declared needsTls=true over plain HTTP and allocated ~50 KB (failing back to hardcoded English 'WEATHER...' after WebUI evictions); CPS1/2/3 & Atomiswave logos triggered 60–80 FAT32 scans across 1,233 console files; Fighter -> GIF transitions and periodic SdSpace FAT scans could stutter Showcase or trigger a reboot.",
+              fr: "La Météo déclarait needsTls=true sur du HTTP en clair et allouait ~50 Ko (retombant sur 'WEATHER...' en anglais après un passage WebUI) ; les logos CPS1/2/3 & Atomiswave lançaient 60–80 scans FAT32 sur 1 233 fichiers ; les transitions Fighter → GIF et le scan SdSpace pouvaient faire laguer Showcase ou provoquer un reboot.",
+              es: "El Clima declaraba needsTls=true sobre HTTP plano y reservaba ~50 KB (cayendo en 'WEATHER...' en inglés tras abrir la WebUI); los logos CPS1/2/3 y Atomiswave hacían 60–80 escaneos FAT32 en 1.233 archivos; las transiciones Fighter → GIF y el escaneo SdSpace podían causar tirones en Showcase o un reinicio."
+            },
+            after: {
+              en: "Weather runs plain HTTP/1.0 filtered streaming (~8 KB) with /weather_cache.bin and I18n ('METEO...'/'CLIMA...'/'WEATHER...'), console logos resolve directly from _catalog/console.txt in milliseconds, and Fighter/GIF/Showcase transitions reclaim stacks safely with zero SD mutex conflicts.",
+              fr: "La Météo fonctionne en streaming HTTP/1.0 filtré (~8 Ko) avec cache /weather_cache.bin et I18n ('METEO...'/'CLIMA...'/'WEATHER...'), les logos systèmes sont résolus en quelques ms via _catalog/console.txt, et les transitions Fighter/GIF/Showcase libèrent proprement leurs piles sans conflit SD.",
+              es: "El Clima usa streaming HTTP/1.0 filtrado (~8 KB) con caché /weather_cache.bin e I18n ('METEO...'/'CLIMA...'/'WEATHER...'), los logos de sistema se resuelven en milisegundos desde _catalog/console.txt y las transiciones Fighter/GIF/Showcase liberan sus pilas de forma segura sin conflictos SD."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Weather HTTP, I18n & SD Cache) — Sets `needsTls = false`, adds `&cnt=24` filtered HTTP/1.0 streaming (`~8 KB` vs `~50 KB`), localizes the loading notice (`METEO...` / `CLIMA...` / `WEATHER...`), and caches forecasts to `/weather_cache.bin`.",
+              "PERF (Instant System Wheel Logos on ESP32 & S3) — Uses `/pixelcade/_catalog/console.txt` first instead of 60–80 blind FAT32 scans in `/pixelcade/console/` and adds direct aliases for `Capcom Play System 1/2/3` and `Sammy Atomiswave`.",
+              "FIX (Zero Fighter/GIF Reboots & Zero-Lag Showcase SD Streaming) — Aligns TCP→SD writes to `512 B` sectors (`1,536 B` bursts) and batches playback writes at `≤4 Hz` (zero per-frame seek thrashing), raises `gif_preload` & `Lifecycle0` stacks to `5 KB`, guards `GifEngine` SD closes, defers `SdSpace` during streams, and preserves `8.4 KB` SPSC rings.",
+              "PERF (Smooth 60 FPS Fighter Overlays Over Animated Clocks) — Fixes `1–4 FPS` overlay stutter on dirty-tracked clocks (`Megaman`, `Sonic`, `Mario`, `Castlevania`, `Weather`) via `m_surface->markExternalDraw()`, `ClockFace::consumeExternalDraw()`, forced combat presentation, and Core 0 sprite tile caching (`-75 %` SD reads on `esp32dev`)."
+            ],
+            fr: [
+              "FIX (Météo HTTP, I18n & Cache SD) — Passe `needsTls = false`, active le streaming HTTP/1.0 filtré `&cnt=24` (`~8 Ko` vs `~50 Ko`), traduit le texte de chargement (`METEO...` / `CLIMA...` / `WEATHER...`) et met en cache les prévisions sur `/weather_cache.bin`.",
+              "PERF (Logos Systèmes Instantanés ESP32 & S3) — Utilise `/pixelcade/_catalog/console.txt` en priorité au lieu de 60–80 scans FAT32 dans `/pixelcade/console/` et ajoute les alias directs `Capcom Play System 1/2/3` et `Sammy Atomiswave`.",
+              "FIX (Zéro Reboot Fighter/GIF & Streaming Showcase Sans Lag) — Aligne les écritures TCP→SD sur secteurs `512 o` (`1 536 o`) et regroupe les écritures en lecture à `≤4 Hz` (zéro seek-thrashing par frame), passe `gif_preload`/`Lifecycle0` à `5 Ko`, protège `GifEngine`, reporte `SdSpace` hors flux actif et préserve le ring SPSC `8,4 Ko`.",
+              "PERF (Overlays Fighter Fluides 60 FPS sur les Horloges Animées) — Corrige le lag à `1–4 FPS` sur les horloges à rendu différentiel (`Megaman`, `Sonic`, `Mario`, `Castlevania`, `Météo`) via `m_surface->markExternalDraw()`, `ClockFace::consumeExternalDraw()`, présentation forcée en combat et cache de tuiles sprites Core 0 (`-75 %` de lectures SD sur `esp32dev`)."
+            ],
+            es: [
+              "FIX (Clima HTTP, I18n y Caché SD) — Establece `needsTls = false`, añade streaming HTTP/1.0 filtrado `&cnt=24` (`~8 KB` vs `~50 KB`), traduce el aviso de carga (`METEO...` / `CLIMA...` / `WEATHER...`) y guarda la previsión en `/weather_cache.bin`.",
+              "PERF (Logos de Sistemas Instantáneos en ESP32 y S3) — Consulta `/pixelcade/_catalog/console.txt` primero en lugar de 60–80 escaneos FAT32 en `/pixelcade/console/` y añade alias directos para `Capcom Play System 1/2/3` y `Sammy Atomiswave`.",
+              "FIX (Cero Reinicios Fighter/GIF y Showcase Sin Lag) — Alinea las escrituras TCP→SD a sectores de `512 B` (ráfagas de `1.536 B`) y agrupa las escrituras en reproducción a `≤4 Hz` (cero seek-thrashing por fotograma), sube `gif_preload`/`Lifecycle0` a `5 KB`, protege `GifEngine`, pospone `SdSpace` y preserva el anillo SPSC de `8,4 KB`.",
+              "PERF (Overlays Fighter Fluidos a 60 FPS en Relojes Animados) — Corrige los tirones de `1–4 FPS` en relojes con refresco parcial (`Megaman`, `Sonic`, `Mario`, `Castlevania`, `Clima`) mediante `m_surface->markExternalDraw()`, `ClockFace::consumeExternalDraw()`, presentación forzada en combate y caché de sprites en Core 0 (`-75 %` lecturas SD en `esp32dev`)."
+            ]
+          }
+        },
         {
           version: "v4.3.19",
           date: "2026-12-10",

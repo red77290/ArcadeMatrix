@@ -631,7 +631,7 @@ bool MediaShowcaseBase::allocateBuffers() {
             FALLBACK_IO_SCRATCH_BYTES,
             MIN_IO_SCRATCH_BYTES
         };
-        const size_t headroom[3] = {16384U, 8192U, 0U};
+        const size_t headroom[3] = {10240U, 6144U, 0U};
         for (size_t i = 0U; i < 3U && !m_ioScratch; ++i) {
             const size_t cand = scratchCandidates[i];
             if (headroom[i] == 0U || free8 >= (posterBytes + cand + headroom[i])) {

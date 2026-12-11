@@ -472,10 +472,10 @@ bool ShowcaseStreamPlayer::allocateSpscRing(size_t preferredBytes, bool hasPsram
         SRAM_SPSC_MIN_RING_BYTES
     };
     const size_t postAllocMinFree8[4] = {
-        18432U,
-        12288U,
+        14336U,
         8192U,
-        5120U
+        6144U,
+        4096U
     };
     for (size_t i = 0U; i < 4U; ++i) {
         const size_t cand = candidates[i];
@@ -492,6 +492,14 @@ bool ShowcaseStreamPlayer::allocateSpscRing(size_t preferredBytes, bool hasPsram
         if (playerFree8BitHeap() >= postAllocMinFree8[i]) {
             m_spscRingStorage = mem;
             m_spscRing.init(mem, cand);
+#if !defined(UNIT_TEST)
+            if (cand < SRAM_SPSC_DEFAULT_RING_BYTES) {
+                LOGW("Showcase", "SPSC ring downgraded to %u B (< 1 full 128x32 frame; free8=%u, largest8=%u)",
+                     static_cast<unsigned>(cand),
+                     static_cast<unsigned>(playerFree8BitHeap()),
+                     static_cast<unsigned>(playerLargest8BitBlock()));
+            }
+#endif
             return true;
         }
         free(mem);
@@ -856,6 +864,8 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
 
         size_t sdWritePos = 16U;
         size_t sdReadPos = 16U;
+        size_t stageLen = 0U;
+        const size_t alignedStageUnit = (sdStageCap >= 512U) ? (sdStageCap & ~static_cast<size_t>(511U)) : sdStageCap;
         bool tcpClosedCleanly = false;
         if (httpGuard.ptr->streamEof) {
             sdCache.flushFile();
@@ -863,17 +873,46 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             tcpClosedCleanly = true;
         }
 
-        auto pumpTcpToSd = [&](size_t maxStepBytes, uint32_t sockWaitMs) -> bool {
+        auto flushStageToSd = [&]() -> bool {
+            if (stageLen == 0U) {
+                return true;
+            }
+            if (!sdCache.writeAt(sdWritePos, sdStageBuf, stageLen)) {
+                stageLen = 0U;
+                httpGuard.ptr->close();
+                tcpClosedCleanly = true;
+                return false;
+            }
+            sdWritePos += stageLen;
+            stageLen = 0U;
+            return true;
+        };
+
+        auto pumpTcpToSd = [&](size_t maxStepBytes, uint32_t sockWaitMs, bool flushPartial = false) -> bool {
             if (tcpClosedCleanly) {
                 return true;
             }
             size_t totalStep = 0U;
             bool waited = false;
             while (totalStep < maxStepBytes && !httpGuard.ptr->streamEof) {
-                const size_t want = std::min<size_t>(sdStageCap, maxStepBytes - totalStep);
+                // Align the first SD write to sector offset 512 (496 B after the 16 B header), then
+                // write strictly in 512-byte multi-sector blocks so SdFat uses fast CMD25 writes
+                // instead of unaligned partial-sector read-modify-writes.
+                const size_t sectorRem = 512U - (sdWritePos & 511U);
+                const size_t targetChunk = (sdStageCap >= 512U && sectorRem != 512U)
+                    ? sectorRem
+                    : alignedStageUnit;
+                const size_t space = (targetChunk > stageLen) ? (targetChunk - stageLen) : 0U;
+                if (space == 0U) {
+                    if (!flushStageToSd()) {
+                        return false;
+                    }
+                    continue;
+                }
+                const size_t want = std::min<size_t>(space, maxStepBytes - totalStep);
                 size_t got = 0U;
                 const bool ok = httpGuard.ptr->readSome(
-                    sdStageBuf,
+                    sdStageBuf + stageLen,
                     want,
                     got,
                     waited ? 0U : sockWaitMs,
@@ -882,13 +921,13 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 );
                 waited = true;
                 if (got > 0U) {
-                    if (!sdCache.writeAt(sdWritePos, sdStageBuf, got)) {
-                        httpGuard.ptr->close();
-                        tcpClosedCleanly = true;
-                        return false;
-                    }
-                    sdWritePos += got;
+                    stageLen += got;
                     totalStep += got;
+                    if (stageLen >= targetChunk) {
+                        if (!flushStageToSd()) {
+                            return false;
+                        }
+                    }
                 }
                 if (!ok) {
                     httpGuard.ptr->streamEof = true;
@@ -896,6 +935,11 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
                 if (got == 0U) {
                     break;
+                }
+            }
+            if ((httpGuard.ptr->streamEof || flushPartial) && stageLen > 0U) {
+                if (!flushStageToSd()) {
+                    return false;
                 }
             }
             if (httpGuard.ptr->streamEof && !tcpClosedCleanly) {
@@ -915,7 +959,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
                 if (!tcpClosedCleanly) {
                     const uint32_t remCard = opts.preStreamCardWaitMs - elapsed;
-                    if (!pumpTcpToSd(4096U, std::min<uint32_t>(20U, remCard))) {
+                    if (!pumpTcpToSd(8192U, std::min<uint32_t>(20U, remCard), false)) {
                         break;
                     }
                 } else {
@@ -928,13 +972,13 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             uint32_t finishLastRxMs = finishT0;
             while (!tcpClosedCleanly &&
                    checkStop() == net::StreamStopReason::Continue &&
-                   (millis() - finishT0) < 6000U) {
-                const size_t prevWrite = sdWritePos;
-                if (!pumpTcpToSd(4096U, 20U)) {
+                   (millis() - finishT0) < 8000U) {
+                const size_t prevTotal = sdWritePos + stageLen;
+                if (!pumpTcpToSd(8192U, 20U, false)) {
                     break;
                 }
                 const uint32_t nowMs = millis();
-                if (sdWritePos != prevWrite) {
+                if ((sdWritePos + stageLen) != prevTotal) {
                     finishLastRxMs = nowMs;
                 } else if ((nowMs - finishLastRxMs) >= 1500U) {
                     break;
@@ -946,11 +990,14 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             while (!tcpClosedCleanly &&
                    checkStop() == net::StreamStopReason::Continue &&
                    (millis() - syncDlT0) < 4000U) {
-                if (!pumpTcpToSd(1536U, 15U)) {
+                if (!pumpTcpToSd(4096U, 15U, false)) {
                     break;
                 }
                 vTaskDelay(1);
             }
+        }
+        if (sdWritePos <= 16U && stageLen > 0U) {
+            (void)flushStageToSd();
         }
 
         if (checkStop() != net::StreamStopReason::Continue || sdWritePos <= 16U) {
@@ -1017,7 +1064,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                    checkStop() == net::StreamStopReason::Continue &&
                    (millis() - firstFrameT0) < 1000U) {
                 if (!tcpClosedCleanly) {
-                    (void)pumpTcpToSd(2048U, 12U);
+                    (void)pumpTcpToSd(4096U, 12U, true);
                 }
                 (void)pumpSdToRing(4096U);
                 if (tcpClosedCleanly && sdReadPos >= sdWritePos) {
@@ -1053,6 +1100,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         }
 
         const uint32_t streamT0 = millis();
+        uint32_t lastTcpBurstMs = streamT0;
         uint32_t eofStallSinceMs = 0U;
         uint32_t lastProgressMs = streamT0;
         size_t lastSdWritePos = sdWritePos;
@@ -1071,9 +1119,18 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             if (!tcpClosedCleanly) {
                 const bool ringNeedsCore0 = m_spscConsumerNeedsTopUp.load(std::memory_order_acquire);
                 const size_t sdAhead = (sdWritePos > sdReadPos) ? (sdWritePos - sdReadPos) : 0U;
-                if (sdAhead < 32768U || (!ringNeedsCore0 && m_spscRing.producerFreeBytes() < 2048U)) {
-                    const uint32_t tcpWaitMs = ringNeedsCore0 ? 0U : 6U;
-                    (void)pumpTcpToSd(4096U, tcpWaitMs);
+                const uint32_t tcpNowMs = millis();
+                if (sdAhead < 24576U) {
+                    const bool urgentFlush = (sdAhead < 4096U);
+                    (void)pumpTcpToSd(8192U, ringNeedsCore0 ? 0U : 6U, urgentFlush);
+                    lastTcpBurstMs = tcpNowMs;
+                } else if (!ringNeedsCore0 &&
+                           m_spscRing.producerFreeBytes() < 1024U &&
+                           (tcpNowMs - lastTcpBurstMs) >= 250U) {
+                    // Batch sector-aligned TCP->SD bursts at <=4 Hz while SPSC ring is full
+                    // instead of seek-thrashing SdFat dirty sectors on every single frame.
+                    (void)pumpTcpToSd(12288U, 0U, false);
+                    lastTcpBurstMs = tcpNowMs;
                 }
             }
 
@@ -1106,7 +1163,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
                 vTaskDelay(pdMS_TO_TICKS(6));
             } else if (!shouldRefillSpscRing(256U) || (tcpClosedCleanly && sdReadPos >= sdWritePos)) {
-                vTaskDelay(pdMS_TO_TICKS(3));
+                vTaskDelay((m_spscRing.capacity() < SRAM_SPSC_DEFAULT_RING_BYTES) ? 1 : pdMS_TO_TICKS(3));
             }
         }
 
@@ -1116,17 +1173,20 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             !httpGuard.ptr->sockError &&
             checkStop() == net::StreamStopReason::Continue &&
             (!httpGuard.ptr->hasContentLength ||
-             (sdWritePos < httpGuard.ptr->contentLength &&
-              (httpGuard.ptr->contentLength - sdWritePos) <= 16384U))) {
+             (sdWritePos + stageLen < httpGuard.ptr->contentLength &&
+              (httpGuard.ptr->contentLength - (sdWritePos + stageLen)) <= 16384U))) {
             const uint32_t tailT0 = millis();
             while (!tcpClosedCleanly &&
                    !httpGuard.ptr->sockError &&
                    checkStop() == net::StreamStopReason::Continue &&
                    (millis() - tailT0) < 350U) {
-                if (!pumpTcpToSd(4096U, 20U)) {
+                if (!pumpTcpToSd(4096U, 20U, false)) {
                     break;
                 }
             }
+        }
+        if (stageLen > 0U && httpGuard.ptr->streamEof) {
+            (void)flushStageToSd();
         }
 
         const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);

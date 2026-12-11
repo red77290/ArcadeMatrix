@@ -359,6 +359,9 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
 
     String sysLower = clean;
     sysLower.toLowerCase();
+    String sysSpaced = sysLower;
+    replaceAllInString(sysSpaced, '_', ' ');
+    replaceAllInString(sysSpaced, '-', ' ');
     String sysNospace = removeCharFromString(sysLower, ' ');
     sysNospace = removeCharFromString(sysNospace, '_');
     sysNospace = removeCharFromString(sysNospace, '-');
@@ -370,7 +373,7 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
     replaceAllInString(cleanKebab, '_', '-');
 
     // 1. Exact full-system lookups in SD mappings + built-in Flash table FIRST
-    const String* lookupKeys[] = { &rawLower, &sysLower, &sysNospace, &sysUnderscore, &cleanKebab };
+    const String* lookupKeys[] = { &rawLower, &sysLower, &sysSpaced, &sysNospace, &sysUnderscore, &cleanKebab };
     for (const String* key : lookupKeys) {
         appendTargetsFromMappingsOrBuiltin(mappings, *key, nameVariants);
     }
@@ -379,6 +382,22 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
     const String* directForms[] = { &sysLower, &clean, &sysUnderscore, &sysNospace, &cleanKebab };
     for (const String* f : directForms) pushUniqueString(nameVariants, *f);
     for (const String* f : directForms) appendPrefixedVariant(nameVariants, "default-", *f);
+
+    // 3. Embedded arcade hardware keywords ("Capcom CPS1" -> cps1, "Sammy Atomiswave" -> atomiswave)
+    //    Promoted ahead of speculative prefix expansion so board logos score highest and match immediately.
+    static const char* const embeddedKeywords[] = {
+        "cps1", "cps2", "cps3", "atomiswave", "naomi2", "naomi", "neogeo", "model2", "model3", "hikaru", "triforce"
+    };
+    for (const char* kw : embeddedKeywords) {
+        if (sysNospace.indexOf(kw) != -1) {
+            String kwStr(kw);
+            appendTargetsFromMappingsOrBuiltin(mappings, kwStr, nameVariants);
+            pushUniqueString(nameVariants, kwStr);
+            appendPrefixedVariant(nameVariants, "default-", kwStr);
+            appendPrefixedVariant(nameVariants, "default-z", kwStr);
+        }
+    }
+
     const String* underForms[] = { &clean, &sysLower, &sysUnderscore };
     for (const String* f : underForms) appendPrefixedVariant(nameVariants, "default-_", *f);
 
@@ -488,19 +507,6 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
         appendPrefixedVariant(nameVariants, "default-arcade", bNospace, "classics");
         appendPrefixedVariant(nameVariants, "default-manufacture_", bUnderscore);
         appendPrefixedVariant(nameVariants, "default-manufacture_", bLower);
-    }
-
-    // 3. Embedded arcade hardware keywords ("Capcom CPS1" -> cps1, etc.)
-    static const char* const embeddedKeywords[] = {
-        "cps1", "cps2", "cps3", "atomiswave", "naomi2", "naomi", "neogeo", "model2", "model3", "hikaru", "triforce"
-    };
-    for (const char* kw : embeddedKeywords) {
-        if (sysNospace.indexOf(kw) != -1) {
-            String kwStr(kw);
-            appendTargetsFromMappingsOrBuiltin(mappings, kwStr, nameVariants);
-            appendPrefixedVariant(nameVariants, "default-z", kwStr);
-            appendPrefixedVariant(nameVariants, "default-", kwStr);
-        }
     }
 
     // 4. Hyphen / underscore / space sub-system manufacturer fallback
