@@ -508,7 +508,17 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     const bool hasEngineDepthOverride = (reqs.preferredColorDepth > 0);
     uint8_t currentDepth = m_matrixEngine ? m_matrixEngine->getActiveColorDepth() : 0;
 
-    if (!matrixCfg.dynamicColorDepth && !hasEngineDepthOverride && !forceMinimalWebUiSyncDepth) {
+    // Dynamic TLS requirement refinement BEFORE early return so manual color depth
+    // (`dynamicColorDepth == false`) still grants non-PSRAM TLS engines a DMA-released prefetch window.
+    if (reqs.needsTls && targetEngine) {
+        reqs.needsTls = targetEngine->needsTlsFetch();
+    }
+    if (targetEngine) {
+        targetEngine->refineDynamicRequirements(reqs);
+    }
+    const bool tlsNeedsCleanWindow = reqs.needsTls && !hasPsram;
+
+    if (!matrixCfg.dynamicColorDepth && !hasEngineDepthOverride && !forceMinimalWebUiSyncDepth && !tlsNeedsCleanWindow) {
         // Restore user-configured manual depth if a previous Showcase override elevated the panel
         if (matrixCfg.colorDepth > 0 && currentDepth > 0 && currentDepth != matrixCfg.colorDepth && m_matrixEngine) {
             if (m_surface) {
@@ -526,16 +536,6 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
             (void)res;
         }
         return;
-    }
-
-    // Dynamic TLS requirement refinement:
-    // If the engine descriptor declares needsTls, check if the target instance actually needs a TLS fetch
-    // or if its cache is still fresh (< TTL). If cache is fresh, no TLS burst is needed on this rotation!
-    if (reqs.needsTls && targetEngine) {
-        reqs.needsTls = targetEngine->needsTlsFetch();
-    }
-    if (targetEngine) {
-        targetEngine->refineDynamicRequirements(reqs);
     }
 
     size_t largestBlock = 0;
@@ -576,7 +576,6 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     // Stage 2 (teardown-then-measure): a depth change, a TLS engine needing its clean window, or a
     // Showcase `preferredColorDepth` upgrade blocked at Stage 1 by lower-depth DMA fragmentation
     // frees the DMA sandbox first and evaluates the exact coalesced emptied zone.
-    const bool tlsNeedsCleanWindow = reqs.needsTls && !hasPsram;
     const size_t currentDmaBytes = (currentDepth > 0)
         ? Hub75DmaLayout::calculateBytes(totalWidth, matrixCfg.height, currentDepth, isDbl, true)
         : 0U;

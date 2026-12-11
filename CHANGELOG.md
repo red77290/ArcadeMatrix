@@ -4,6 +4,21 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.21] - 2026-12-11
+
+### Fixed
+- **Full Non-PSRAM Rotation Eviction (`ClockEngine` + `GifEngine` + `WeatherEngine` + `DateEngine` + `AgendaEngine` + `MessageEngine` + `SysInfoEngine` + `MarqueeEngine`)**:
+  - Enabled `evictOnInactiveLowMemory() = true` across stateless and SD-cached engines on `esp32dev` (`!hasPsram`) so inactive engine shells (e.g., 4x `ClockEngine`, `GifEngine`, SD-backed `WeatherEngine` with 30 forecast `String`s) never remain pinned as fragmentation pillars between HUB75 DMA reconfigurations.
+  - Shared `GifEngine`'s 64-entry constrained anti-repeat ring statically (`s_sharedRecentHashes[64]`) so rotation eviction preserves non-repeating GIF playback while shrinking `sizeof(GifEngine)` by 256 B, and persisted `WeatherEngine`'s 60 s failure backoff across evictions.
+- **GNews Zero-Fragmentation TLS Isolation & Binary SD Cache (`GNewsService` + `GNewsEngine` + `DisplayRuntime`)**:
+  - Replaced the `16 KB` `DynamicJsonDocument` `/gnews_cache.json` SD cache with a zero-heap binary POD cache (`/gnews_cache.bin`), eliminating `24.9 KB` DRAM spikes during SD reload under active HUB75 DMA and freeing ~1.5 KB of `esp32dev` Flash.
+  - Decoupled JSON parsing (`SpiRamJsonDocument`, PSRAM on S3 / scoped `10 KB` on `esp32dev`) from snapshot storage: `_snapshot.articles` (`8.5 KB`) is released before opening TLS on `!hasPsram`, the JSON doc is destroyed on parse return, and the `WiFiClientSecure` TLS session (`~40 KB`) is completely closed **before** `ensureArticleStorage()` commits the new articles (`-20 KB` peak DRAM).
+  - Fixed silent `CHARGEMENT...` / `LOADING...` (`status = 5`) lock-in when `parseGNewsJson()` fails after HTTP 200 (now transitions cleanly to `status = 4` and restores prior cached articles from `/gnews_cache.bin` on transient refresh errors), added `GNewsEngine::consumePipelineReevalRequest()` to recover automatically after WebUI bulk-transfer deferrals, and fixed `DisplayRuntime::maybeReconfigurePipelineFor()` so non-PSRAM TLS engines still receive their DMA-released `prefetchData()` window even when `dynamic_color_depth = false`.
+- **Priority Single-Page WebUI Loading on `esp32dev` (`WebUiSyncEngine` + `WebServerAPI`)**:
+  - Every cold `200 OK` load of `/` or `/index.html` on non-PSRAM boards now unconditionally engages `WEBUI_SYNC` to completely evict the active rotation while serving the compressed single-page WebUI; cached `304 Not Modified` reloads and subsequent `/api/*` calls continue without interrupting playback (ESP32-S3 unchanged).
+- **Strict 8-Bit DRAM Admission Gate for Fighter Overlays (`OverlayManager` + `FighterEngine`)**:
+  - Replaced `esp_get_free_internal_heap_size()` (which included ~25–30 KB of 32-bit-only IRAM unusable by `malloc()` or FreeRTOS stacks) with strict `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT` free + largest-block checks (`>= 36 KB` free8, `>= 16 KB` largest8, `>= 16 KB` DMA, `>= 8 KB` largestDma on `esp32dev`), plus `NetworkBudget::isBulkTransferActive()` / active-stream guards and `batchBuf[256]` stack safety so Fighter overlays cleanly skip activation under tight or fragmented DRAM instead of crashing. Also avoided acquiring `sdMutex` on pure sprite tile cache hits.
+
 ## [4.3.20] - 2026-12-11
 
 ### Fixed

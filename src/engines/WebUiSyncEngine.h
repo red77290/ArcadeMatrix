@@ -45,21 +45,18 @@ public:
      * @brief Determines whether serving the WebUI document requires engaging or keeping WEBUI_SYNC.
      *
      * Cached conditional refreshes (`304 Not Modified`) send 0 payload bytes and never interrupt
-     * DMD playback. Cold `200 OK` transfers only stage `WEBUI_SYNC` on non-PSRAM boards when
-     * internal 8-bit DRAM is below the safe bulk-streaming watermark (or while a staging reload
-     * is already in progress).
+     * DMD playback. Every cold `200 OK` single-page WebUI load on non-PSRAM boards (`esp32dev`)
+     * unconditionally engages `WEBUI_SYNC` so the active rotation is completely evicted and the
+     * ~120 KB gzipped configuration SPA takes full priority without contention.
      */
     static constexpr bool needsColdSpaStaging(
         bool hasPsram,
         bool etagMatched,
-        bool syncAlreadyActive,
-        size_t free8,
-        size_t largest8
+        bool /*syncAlreadyActive*/,
+        size_t /*free8*/,
+        size_t /*largest8*/
     ) {
-        return (!hasPsram && !etagMatched) &&
-               (syncAlreadyActive ||
-                (free8 < kColdSpaBypassMinFree8) ||
-                (largest8 < kColdSpaBypassMinLargest8));
+        return (!hasPsram && !etagMatched);
     }
 
     /**

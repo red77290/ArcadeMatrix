@@ -582,9 +582,9 @@ void WebServerAPI::begin() {
              (unsigned)largest8);
 
 #if defined(ESP32)
-        // On classic ESP32 without PSRAM (esp32dev), cold 200 OK SPA transfers only engage
-        // DisplaySourceId::WEBUI_SYNC when internal 8-bit DRAM is below the safe bulk watermark
-        // (or while a staging reload is already completing), using short non-sticky windows.
+        // On classic ESP32 without PSRAM (esp32dev), every cold 200 OK single-page WebUI load
+        // unconditionally engages DisplaySourceId::WEBUI_SYNC to evict the active rotation while
+        // transferring the compressed SPA; subsequent 304 reloads and /api/* calls run normally.
         const bool hasPsram = hardwareHAL.capabilities().hasPsram;
         const bool syncActive = WebUiSyncEngine::isRequested() || WebUiSyncEngine::isReadyForServing();
         if (WebUiSyncEngine::needsColdSpaStaging(hasPsram, /*etagMatched=*/false, syncActive, free8, largest8)) {

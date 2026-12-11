@@ -6,6 +6,7 @@
 #include "../core/net/SecureHttpClient.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
+#include "../core/SpiRamJsonDocument.h"
 #include "../core/SDUtils.h"
 #include "../core/SdLockGuard.h"
 #include <esp_heap_caps.h>
@@ -217,157 +218,226 @@ static void stripTruncationMarker(String& s) {
     }
 }
 
+namespace {
+struct GNewsSdCacheHeader {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t count;
+    uint8_t status;
+    uint8_t keyUsageCount;
+    uint16_t reserved;
+    uint32_t activeKeyIdx;
+    uint32_t catRoundRobinIdx;
+    int32_t lastFetchDay;
+    uint32_t lastFetchEpoch;
+    uint32_t lastAttemptEpoch;
+    uint32_t consecutiveFailures;
+    uint32_t keyUsages[8];
+};
+
+static constexpr uint32_t GNEWS_SD_CACHE_MAGIC = 0x474E5731U; // "GNW1"
+static constexpr uint16_t GNEWS_SD_CACHE_VERSION = 1U;
+static constexpr const char* GNEWS_SD_CACHE_PATH = "/gnews_cache.bin";
+static constexpr const char* GNEWS_SD_CACHE_TMP_PATH = "/gnews_cache.bin.tmp";
+
+void sanitizeLoadedArticle(GNewsArticle& a) {
+    a.title[sizeof(a.title) - 1U] = '\0';
+    a.description[sizeof(a.description) - 1U] = '\0';
+    a.content[sizeof(a.content) - 1U] = '\0';
+    a.source[sizeof(a.source) - 1U] = '\0';
+    a.category[sizeof(a.category) - 1U] = '\0';
+    a.badgeColor = GNewsService::getCategoryColor(a.category);
+}
+} // namespace
+
 void GNewsService::saveToSd() {
     SdLockGuard guard(pdMS_TO_TICKS(2000));
     if (!guard) return;
     if (!sd.exists("/")) return;
 
-    const char* tmpPath = "/gnews_cache.json.tmp";
-    const char* finalPath = "/gnews_cache.json";
-    FsFile f = sd.open(tmpPath, FILE_OPEN_WRITE);
-    if (!f) return;
-
-    DynamicJsonDocument doc(16384);
-    bool savedWithArticles = false;
+    GNewsSdCacheHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic = GNEWS_SD_CACHE_MAGIC;
+    hdr.version = GNEWS_SD_CACHE_VERSION;
+    size_t articleCount = 0U;
     {
         std::lock_guard<std::mutex> lock(_mutex);
-        savedWithArticles = (_snapshot.count > 0 && _snapshot.articles != nullptr);
-        doc["last_fetch_time"] = _snapshot.lastFetchTime;
-        doc["last_fetch_epoch"] = _snapshot.lastFetchEpoch;
-        doc["last_fetch_day"] = _lastFetchDay;
-        doc["last_attempt_epoch"] = _lastAttemptEpoch;
-        doc["consecutive_failures"] = _consecutiveFailures;
-        doc["active_key_idx"] = _activeKeyIdx;
-        doc["last_cat_idx"] = _catRoundRobinIdx;
-        doc["cat_round_robin_idx"] = _catRoundRobinIdx;
-        doc["status"] = _snapshot.status;
-
-        JsonArray usagesArr = doc.createNestedArray("key_usages");
-        for (uint32_t u : _keyUsages) {
-            usagesArr.add(u);
-        }
-
-        JsonArray artArr = doc.createNestedArray("articles");
-        for (size_t i = 0; i < _snapshot.count && _snapshot.articles; i++) {
-            JsonObject obj = artArr.createNestedObject();
-            obj["title"] = _snapshot.articles[i].title;
-            obj["description"] = _snapshot.articles[i].description;
-            obj["content"] = _snapshot.articles[i].content;
-            obj["source"] = _snapshot.articles[i].source;
-            obj["category"] = _snapshot.articles[i].category;
-            obj["published_epoch"] = _snapshot.articles[i].publishedEpoch;
+        articleCount = (_snapshot.articles != nullptr)
+            ? std::min<size_t>(_snapshot.count, GNEWS_MAX_ARTICLES)
+            : 0U;
+        hdr.count = static_cast<uint16_t>(articleCount);
+        hdr.status = _snapshot.status;
+        hdr.activeKeyIdx = static_cast<uint32_t>(_activeKeyIdx);
+        hdr.catRoundRobinIdx = static_cast<uint32_t>(_catRoundRobinIdx);
+        hdr.lastFetchDay = static_cast<int32_t>(_lastFetchDay);
+        hdr.lastFetchEpoch = _snapshot.lastFetchEpoch;
+        hdr.lastAttemptEpoch = _lastAttemptEpoch;
+        hdr.consecutiveFailures = _consecutiveFailures;
+        const size_t usageCap = std::min<size_t>(_keyUsages.size(), 8U);
+        hdr.keyUsageCount = static_cast<uint8_t>(usageCap);
+        for (size_t i = 0; i < usageCap; ++i) {
+            hdr.keyUsages[i] = _keyUsages[i];
         }
     }
 
-    size_t written = serializeJson(doc, f);
+    FsFile f = sd.open(GNEWS_SD_CACHE_TMP_PATH, FILE_OPEN_WRITE);
+    if (!f) return;
+
+    bool writeOk = (f.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr)) == sizeof(hdr));
+    if (writeOk && articleCount > 0U) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        const size_t safeCount = (_snapshot.articles != nullptr)
+            ? std::min<size_t>(articleCount, _snapshot.count)
+            : 0U;
+        for (size_t i = 0; writeOk && i < safeCount; ++i) {
+            writeOk = (f.write(reinterpret_cast<const uint8_t*>(&_snapshot.articles[i]), sizeof(GNewsArticle)) == sizeof(GNewsArticle));
+        }
+        if (safeCount < articleCount) {
+            writeOk = false;
+        }
+    }
     f.flush();
     f.close();
+
     bool renamedOk = false;
-    if (written > 0) {
-        if (sd.exists(finalPath)) {
-            sd.remove(finalPath);
+    if (writeOk) {
+        if (sd.exists(GNEWS_SD_CACHE_PATH)) {
+            sd.remove(GNEWS_SD_CACHE_PATH);
         }
-        renamedOk = sd.rename(tmpPath, finalPath);
+        renamedOk = sd.rename(GNEWS_SD_CACHE_TMP_PATH, GNEWS_SD_CACHE_PATH);
         if (!renamedOk) {
-            sd.remove(tmpPath);
+            sd.remove(GNEWS_SD_CACHE_TMP_PATH);
+        } else if (sd.exists("/gnews_cache.json")) {
+            sd.remove("/gnews_cache.json");
         }
     } else {
-        sd.remove(tmpPath);
+        sd.remove(GNEWS_SD_CACHE_TMP_PATH);
     }
     guard.unlock();
     if (renamedOk) {
         std::lock_guard<std::mutex> lock(_mutex);
-        _hasPersistedArticles = savedWithArticles;
+        _hasPersistedArticles = (articleCount > 0U);
     }
-    LOGI("GNewsService", "Persisted %d articles to SD /gnews_cache.json (epoch: %u)", (int)_snapshot.count, _snapshot.lastFetchEpoch);
+    LOGI("GNewsService", "Persisted %u articles to SD %s (epoch: %u)",
+         (unsigned)articleCount, GNEWS_SD_CACHE_PATH, (unsigned)hdr.lastFetchEpoch);
+}
+
+bool GNewsService::loadArticlesOnlyFromSd() {
+    SdLockGuard guard(pdMS_TO_TICKS(2000));
+    if (!guard || !sd.exists(GNEWS_SD_CACHE_PATH)) return false;
+
+    FsFile f = sd.open(GNEWS_SD_CACHE_PATH, FILE_OPEN_READ);
+    if (!f) return false;
+
+    GNewsSdCacheHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    const int hdrRd = static_cast<int>(f.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr)));
+    if (hdrRd != static_cast<int>(sizeof(hdr)) ||
+        hdr.magic != GNEWS_SD_CACHE_MAGIC ||
+        hdr.version != GNEWS_SD_CACHE_VERSION ||
+        hdr.count == 0U ||
+        hdr.count > GNEWS_MAX_ARTICLES) {
+        f.close();
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(_mutex);
+    SeqWriteGuard seqGuard(_seq);
+    if (!ensureArticleStorage()) {
+        f.close();
+        return false;
+    }
+    size_t loaded = 0U;
+    for (uint16_t i = 0U; i < hdr.count && loaded < GNEWS_MAX_ARTICLES; ++i) {
+        GNewsArticle& slot = _snapshot.articles[loaded];
+        memset(&slot, 0, sizeof(slot));
+        if (static_cast<int>(f.read(reinterpret_cast<uint8_t*>(&slot), sizeof(slot))) != static_cast<int>(sizeof(slot))) {
+            break;
+        }
+        sanitizeLoadedArticle(slot);
+        if (slot.title[0] == '\0') continue;
+        ++loaded;
+    }
+    f.close();
+
+    _snapshot.count = loaded;
+    _snapshot.hasData = (loaded > 0U);
+    _snapshot.fetchSuccess = (loaded > 0U);
+    _hasPersistedArticles = (loaded > 0U);
+    return loaded > 0U;
 }
 
 void GNewsService::loadFromSd() {
-    _loadedFromSd = true;
     SdLockGuard guard(pdMS_TO_TICKS(2000));
     if (!guard) return;
-    if (!sd.exists("/gnews_cache.json")) return;
+    _loadedFromSd = true;
+    if (!sd.exists(GNEWS_SD_CACHE_PATH)) return;
 
-    FsFile f = sd.open("/gnews_cache.json", FILE_OPEN_READ);
+    FsFile f = sd.open(GNEWS_SD_CACHE_PATH, FILE_OPEN_READ);
     if (!f) return;
 
-    DynamicJsonDocument doc(16384);
-    DeserializationError error = deserializeJson(doc, f);
-    f.close();
-    guard.unlock();
-    if (error) {
-        LOGW("GNewsService", "Failed to parse SD cache: %s", error.c_str());
+    GNewsSdCacheHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    const int hdrRd = static_cast<int>(f.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr)));
+    if (hdrRd != static_cast<int>(sizeof(hdr)) ||
+        hdr.magic != GNEWS_SD_CACHE_MAGIC ||
+        hdr.version != GNEWS_SD_CACHE_VERSION ||
+        hdr.count > GNEWS_MAX_ARTICLES) {
+        f.close();
+        LOGW("GNewsService", "Ignoring invalid binary SD cache %s", GNEWS_SD_CACHE_PATH);
         return;
     }
 
     std::lock_guard<std::mutex> lock(_mutex);
     SeqWriteGuard seqGuard(_seq);
     _snapshot.lastFetchTime = millis();
-    _snapshot.lastFetchEpoch = doc["last_fetch_epoch"] | doc["last_fetch_time"] | 0;
-    _lastFetchDay = doc["last_fetch_day"] | -1;
-    if (_lastFetchDay == -1 && _snapshot.lastFetchEpoch > 1600000000) {
-        _lastFetchDay = (int)(_snapshot.lastFetchEpoch / 86400);
+    _snapshot.lastFetchEpoch = hdr.lastFetchEpoch;
+    _lastFetchDay = hdr.lastFetchDay;
+    if (_lastFetchDay == -1 && _snapshot.lastFetchEpoch > 1600000000U) {
+        _lastFetchDay = static_cast<int>(_snapshot.lastFetchEpoch / 86400U);
     }
-    _lastAttemptEpoch = doc["last_attempt_epoch"] | 0;
-    _consecutiveFailures = doc["consecutive_failures"] | 0;
-    _activeKeyIdx = doc["active_key_idx"] | 0;
-    _catRoundRobinIdx = doc["last_cat_idx"] | doc["cat_round_robin_idx"] | 0;
-    _snapshot.status = doc["status"] | 0;
+    _lastAttemptEpoch = hdr.lastAttemptEpoch;
+    _consecutiveFailures = hdr.consecutiveFailures;
+    _activeKeyIdx = hdr.activeKeyIdx;
+    _catRoundRobinIdx = hdr.catRoundRobinIdx;
+    _snapshot.status = hdr.status;
 
-    JsonArray usagesArr = doc["key_usages"].as<JsonArray>();
     _keyUsages.clear();
-    for (uint32_t u : usagesArr) {
-        _keyUsages.push_back(u);
+    const size_t usageCnt = std::min<size_t>(hdr.keyUsageCount, 8U);
+    for (size_t i = 0; i < usageCnt; ++i) {
+        _keyUsages.push_back(hdr.keyUsages[i]);
     }
 
-    JsonArray artArr = doc["articles"].as<JsonArray>();
     _snapshot.count = 0;
     _snapshot.hasData = false;
     _snapshot.fetchSuccess = false;
     _hasPersistedArticles = false;
-    if (!artArr.isNull() && artArr.size() > 0 && !ensureArticleStorage()) {
-        return;
-    }
-    bool anyHasContent = false;
-    for (JsonObject obj : artArr) {
-        if (_snapshot.count >= GNEWS_MAX_ARTICLES) break;
-        const char* title = obj["title"] | "";
-        const char* desc = obj["description"] | "";
-        const char* content = obj["content"] | "";
-        const char* source = obj["source"] | "News";
-        const char* category = obj["category"] | "News";
-        uint32_t pubEpoch = obj["published_epoch"] | 0;
 
-        if (strlen(title) == 0) continue;
-
-        GNewsArticle& a = _snapshot.articles[_snapshot.count++];
-        strncpy(a.title, title, sizeof(a.title) - 1);
-        a.title[sizeof(a.title) - 1] = '\0';
-        strncpy(a.description, desc, sizeof(a.description) - 1);
-        a.description[sizeof(a.description) - 1] = '\0';
-        strncpy(a.content, content, sizeof(a.content) - 1);
-        a.content[sizeof(a.content) - 1] = '\0';
-        if (strlen(a.content) > 0) {
-            anyHasContent = true;
+    if (hdr.count > 0U) {
+        if (!ensureArticleStorage()) {
+            f.close();
+            return;
         }
-        strncpy(a.source, source, sizeof(a.source) - 1);
-        a.source[sizeof(a.source) - 1] = '\0';
-        strncpy(a.category, category, sizeof(a.category) - 1);
-        a.category[sizeof(a.category) - 1] = '\0';
-        a.publishedEpoch = pubEpoch;
-        a.badgeColor = getCategoryColor(category);
+        for (uint16_t i = 0U; i < hdr.count && _snapshot.count < GNEWS_MAX_ARTICLES; ++i) {
+            GNewsArticle& slot = _snapshot.articles[_snapshot.count];
+            memset(&slot, 0, sizeof(slot));
+            if (static_cast<int>(f.read(reinterpret_cast<uint8_t*>(&slot), sizeof(slot))) != static_cast<int>(sizeof(slot))) {
+                break;
+            }
+            sanitizeLoadedArticle(slot);
+            if (slot.title[0] == '\0') continue;
+            ++_snapshot.count;
+        }
+        f.close();
+    } else {
+        f.close();
     }
 
-    if (_snapshot.count > 0) {
+    if (_snapshot.count > 0U) {
         _snapshot.hasData = true;
         _snapshot.fetchSuccess = true;
         _hasPersistedArticles = true;
-        if (!anyHasContent) {
-            // Legacy cache without content field: expire fetch timestamp so next fetch populates content
-            _snapshot.lastFetchEpoch = 0;
-            _snapshot.lastFetchTime = 0;
-        }
-        LOGI("GNewsService", "Restored %d articles from SD /gnews_cache.json", (int)_snapshot.count);
+        LOGI("GNewsService", "Restored %u articles from SD %s", (unsigned)_snapshot.count, GNEWS_SD_CACHE_PATH);
     } else if (_snapshot.status != 3) {
         // Never trap a freshly rebooted board on stale pre-reboot NETWORK_ERROR backoff when
         // there are zero cached articles (daily quota / 429 lockout status==3 is still preserved).
@@ -487,9 +557,10 @@ bool GNewsService::needsFetchNow(const String& apiKey, int cacheTtlMin, int requ
     return isGNewsIntervalElapsed(now, epochTime, ntpValid, _snapshot.lastFetchTime, _snapshot.lastFetchEpoch, intervalSec);
 }
 
-bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory) {
-    const size_t primaryCap = psramFound() ? 16384U : 12288U;
-    DynamicJsonDocument doc(primaryCap);
+bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory, std::vector<GNewsArticle>& outArticles) {
+    outArticles.clear();
+    const size_t primaryCap = psramFound() ? 16384U : 10240U;
+    SpiRamJsonDocument doc(primaryCap);
     if (doc.capacity() == 0U) {
         LOGE("GNewsService", "JSON doc alloc failed (%u B)", (unsigned)primaryCap);
         return false;
@@ -514,18 +585,18 @@ bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory) {
     const char* defCat = (defaultCategory && strlen(defaultCategory) > 0) ? defaultCategory : "News";
     uint16_t catColor = getCategoryColor(defCat);
 
-    std::vector<GNewsArticle> incoming;
-    incoming.reserve(GNEWS_MAX_ARTICLES);
+    const size_t targetCap = std::min<size_t>(articles.size(), GNEWS_MAX_ARTICLES);
+    outArticles.reserve(targetCap);
     for (JsonObject obj : articles) {
-        if (incoming.size() >= GNEWS_MAX_ARTICLES) break;
+        if (outArticles.size() >= GNEWS_MAX_ARTICLES) break;
         const char* rawTitle = obj["title"] | "";
         if (!rawTitle || rawTitle[0] == '\0') continue;
 
         String cleanTitle = cleanNewsText(rawTitle);
         if (cleanTitle.length() == 0) continue;
 
-        incoming.emplace_back();
-        GNewsArticle& art = incoming.back();
+        outArticles.emplace_back();
+        GNewsArticle& art = outArticles.back();
         memset(&art, 0, sizeof(art));
         copyField(art.title, sizeof(art.title), cleanTitle.c_str());
 
@@ -545,47 +616,8 @@ bool GNewsService::parseGNewsJson(Stream& stream, const char* defaultCategory) {
         art.badgeColor = catColor;
     }
 
-    if (incoming.empty()) return false;
-
-    // Release 12-16 KB JSON document before locking snapshot & allocating article storage
-    doc.clear();
-
-    std::lock_guard<std::mutex> lock(_mutex);
-    SeqWriteGuard seqGuard(_seq);
-
-    // Append non-duplicate existing snapshot articles in-place (zero extra 8.5 KB merged vector)
-    for (size_t i = 0; i < _snapshot.count && _snapshot.articles && incoming.size() < GNEWS_MAX_ARTICLES; i++) {
-        bool dup = false;
-        for (const auto& inc : incoming) {
-            if (strcmp(inc.title, _snapshot.articles[i].title) == 0) {
-                dup = true;
-                break;
-            }
-        }
-        if (!dup) {
-            incoming.push_back(_snapshot.articles[i]);
-        }
-    }
-
-    if (!ensureArticleStorage()) {
-        _snapshot.count = 0;
-        _snapshot.hasData = false;
-        return false;
-    }
-
-    _snapshot.count = min((size_t)GNEWS_MAX_ARTICLES, incoming.size());
-    for (size_t i = 0; i < _snapshot.count; i++) {
-        _snapshot.articles[i] = incoming[i];
-    }
-
-    _snapshot.hasData = (_snapshot.count > 0);
-    _snapshot.fetchSuccess = true;
-    _snapshot.lastFetchTime = millis();
-    time_t curEp = 0;
-    time(&curEp);
-    _snapshot.lastFetchEpoch = (curEp > 1600000000) ? (uint32_t)curEp : 0;
-    _snapshot.status = 0;
-    return true;
+    // `doc` is destroyed immediately on return, freeing 10-16 KB before TLS teardown & snapshot commit.
+    return !outArticles.empty();
 }
 
 void GNewsService::fetchNews(const String& apiKey, const String& category, const String& keywords,
@@ -687,6 +719,16 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
         saveToSd();
     }
 
+    // On non-PSRAM boards (esp32dev), release the 8.5 KB article array BEFORE opening mbedTLS
+    // so TLS + filtered JSON parsing never compete with the snapshot buffer. Persisted articles
+    // on /gnews_cache.bin are restored if the live refresh fails.
+    const bool hadPersistedBeforeTls = _hasPersistedArticles;
+    bool releasedBeforeTls = false;
+    if (!psramFound()) {
+        releaseArticleStorage();
+        releasedBeforeTls = true;
+    }
+
     String reqLang = lang;
     if (reqLang.length() == 0 || reqLang == "auto" || reqLang == "system") {
         reqLang = String(I18n::getLangCode(I18n::getLang()));
@@ -712,12 +754,15 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
         numKeys = _apiKeys.size();
         startKeyIdx = numKeys > 0 ? (_activeKeyIdx % numKeys) : 0;
     }
+
     bool querySucceeded = false;
+    size_t succeededKeyIdx = startKeyIdx;
+    std::vector<GNewsArticle> fetchedArticles;
 
     {
         net::SecureHttpOptions options;
-        options.requestTimeoutMs = 4500;
-        options.handshakeTimeoutSec = 4;
+        options.requestTimeoutMs = 6500;
+        options.handshakeTimeoutSec = 6;
         options.keepAlive = false;
         options.useHttp10 = true; // Disable Transfer-Encoding: chunked for direct filtered Stream parsing
         options.ownerId = net::OWNER_GNEWS;
@@ -757,21 +802,15 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
             int httpCode = response.statusCode();
 
             if (response.ok()) {
-                if (parseGNewsJson(response.stream(), targetCat.c_str())) {
-                    {
-                        std::lock_guard<std::mutex> lock(_mutex);
-                        SeqWriteGuard seqGuard(_seq);
-                        _activeKeyIdx = curKeyIdx;
-                        _snapshot.status = 0; // OK
-                        _snapshot.lastFetchTime = millis();
-                        _snapshot.lastFetchEpoch = (epochTime > 1600000000) ? (uint32_t)epochTime : 0;
-                        _consecutiveFailures = 0;
-                    }
+                if (parseGNewsJson(response.stream(), targetCat.c_str(), fetchedArticles)) {
+                    succeededKeyIdx = curKeyIdx;
                     querySucceeded = true;
                     break;
                 } else {
                     std::lock_guard<std::mutex> lock(_mutex);
+                    SeqWriteGuard seqGuard(_seq);
                     _consecutiveFailures++;
+                    _snapshot.status = 4; // NETWORK_ERROR (never trap UI on LOADING after failed parse)
                     // HTTP 200 already returned a payload: do not burn secondary API keys on local parse failure.
                     break;
                 }
@@ -796,13 +835,64 @@ void GNewsService::fetchNews(const String& apiKey, const String& category, const
                 }
             }
         }
-    }
+    } // <- TLS session & mbedTLS (~40 KB DRAM) completely torn down BEFORE snapshot allocation or SD write!
     esp_task_wdt_reset();
 
-    if (!querySucceeded) {
+    if (querySucceeded && !fetchedArticles.empty()) {
         std::lock_guard<std::mutex> lock(_mutex);
-        if (_consecutiveFailures == 0) _consecutiveFailures = 1;
+        SeqWriteGuard seqGuard(_seq);
+
+        // Preserve non-duplicate existing articles on PSRAM boards up to GNEWS_MAX_ARTICLES
+        for (size_t i = 0; i < _snapshot.count && _snapshot.articles && fetchedArticles.size() < GNEWS_MAX_ARTICLES; ++i) {
+            bool dup = false;
+            for (const auto& inc : fetchedArticles) {
+                if (strcmp(inc.title, _snapshot.articles[i].title) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                fetchedArticles.push_back(_snapshot.articles[i]);
+            }
+        }
+
+        if (ensureArticleStorage()) {
+            _snapshot.count = min((size_t)GNEWS_MAX_ARTICLES, fetchedArticles.size());
+            for (size_t i = 0; i < _snapshot.count; ++i) {
+                _snapshot.articles[i] = fetchedArticles[i];
+            }
+            _snapshot.hasData = (_snapshot.count > 0);
+            _snapshot.fetchSuccess = true;
+            _snapshot.lastFetchTime = millis();
+            time_t curEp = 0;
+            time(&curEp);
+            _snapshot.lastFetchEpoch = (curEp > 1600000000) ? (uint32_t)curEp : 0;
+            _activeKeyIdx = succeededKeyIdx;
+            _snapshot.status = 0; // OK
+            _consecutiveFailures = 0;
+        } else {
+            _snapshot.count = 0;
+            _snapshot.hasData = false;
+            _snapshot.status = 4; // NETWORK_ERROR
+            _consecutiveFailures++;
+            querySucceeded = false;
+        }
     }
-    // Persist updated articles or quota/failure state after TLS session teardown (~35 KB DRAM freed)
+    std::vector<GNewsArticle>().swap(fetchedArticles);
+
+    if (!querySucceeded) {
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            SeqWriteGuard seqGuard(_seq);
+            if (_consecutiveFailures == 0) _consecutiveFailures = 1;
+            if (_snapshot.status == 5) _snapshot.status = 4; // Never leave LOADING after failed fetch
+        }
+        if (releasedBeforeTls && hadPersistedBeforeTls) {
+            // Restore previously cached articles from /gnews_cache.bin so a transient network failure
+            // keeps showing cached headlines and never wipes the SD cache.
+            (void)loadArticlesOnlyFromSd();
+        }
+    }
+    // Persist updated articles or quota/failure state after TLS teardown (0 B JSON doc)
     saveToSd();
 }

@@ -96,7 +96,8 @@ private:
     bool _loadedFromSd = false;
     bool _hasPersistedArticles = false;
 
-    bool parseGNewsJson(Stream& stream, const char* defaultCategory);
+    bool parseGNewsJson(Stream& stream, const char* defaultCategory, std::vector<GNewsArticle>& outArticles);
+    bool loadArticlesOnlyFromSd();
     bool tryReadLockFreeImpl(size_t index, GNewsArticle* outArticle, size_t& outCount,
                              bool& outHasData, uint8_t& outStatus, uint32_t& outSeq) const;
 

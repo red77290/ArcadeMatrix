@@ -135,6 +135,8 @@ private:
         }
 #if defined(ESP32) && !defined(UNIT_TEST)
         if (NetworkBudget::isOtaUpdateActive() ||
+            NetworkBudget::isBulkTransferActive() ||
+            NetworkBudget::getDmdNetActivity() != NetworkBudget::DmdNetActivity::Idle ||
             WebUiSyncEngine::isRequested() ||
             WebUiSyncEngine::isReadyForServing() ||
             Core0LifecycleDispatcher::instance().hasPending() ||
@@ -159,23 +161,27 @@ private:
             return false;
         }
 
-        const size_t freeInternal = esp_get_free_internal_heap_size();
-        const size_t largestInternal = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        // Measure strictly 8-bit allocatable DRAM (`MALLOC_CAP_8BIT`); raw internal heap size
+        // includes ~25-30 KB of 32-bit-only IRAM unusable by `malloc()`, task stacks, or sprite tiles.
+        const size_t freeInternal8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t largestInternal8 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         bool fits = false;
         if (_context->hasPsram()) {
             const size_t freePsram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-            fits = (freeInternal >= 28672U) && (largestInternal >= 12288U) && (freePsram >= (1024U * 1024U));
+            fits = (freeInternal8 >= 28672U) && (largestInternal8 >= 14336U) && (freePsram >= (1024U * 1024U));
         } else {
             const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-            fits = (freeInternal >= 36864U) && (largestInternal >= 10240U) && (freeDma >= 16384U);
+            const size_t largestDma = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+            fits = (freeInternal8 >= 36864U) && (largestInternal8 >= 16384U) &&
+                   (freeDma >= 16384U) && (largestDma >= 8192U);
         }
 
         if (!fits) {
             _nextAdmissionProbeMs = (now + 1000U == 0U) ? 1U : (now + 1000U);
             if (!_loggedAdmissionSkip) {
                 _loggedAdmissionSkip = true;
-                LOGW("OverlayManager", "Skipping FighterEngine overlay: insufficient memory headroom (freeInt=%u, maxBlk=%u)",
-                     (unsigned)freeInternal, (unsigned)largestInternal);
+                LOGW("OverlayManager", "Skipping FighterEngine overlay: insufficient 8-bit DRAM headroom (free8=%u, maxBlk8=%u)",
+                     (unsigned)freeInternal8, (unsigned)largestInternal8);
             }
             return false;
         }

@@ -68,6 +68,7 @@ public:
     void update(EngineContext* context) override;
     void render(EngineContext* context) override;
     void deactivate() override;
+    bool evictOnInactiveLowMemory() const override { return true; }
     void onConfigChanged(const EngineConfig* config) override;
     
     // Updates the current date string (e.g. "Mer 08 Jul")

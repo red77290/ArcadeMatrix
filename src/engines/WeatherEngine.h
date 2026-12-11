@@ -34,6 +34,7 @@ public:
     /// the light grey of the cloud icon. The runtime's per-frame clear is declined for the same reason.
     bool needsClear() const override { return false; }
     bool hasNewFrame() const override { return m_presented; }
+    bool evictOnInactiveLowMemory() const override;
 
     void addProvider(IWeatherProvider* provider);
     

@@ -714,22 +714,26 @@ void FighterEngine::triggerBackgroundPreload() {
     if (m_taskShouldExit || (retryDelayEnd != 0U && static_cast<int32_t>(retryDelayEnd - millis()) > 0)) return;
     if (isNextReady.load(std::memory_order_acquire) || isPreloading) return;
     if (m_rosterLoaded.load(std::memory_order_acquire) && numAvailableFighters < 2) return;
-    startLoaderTaskIfNeeded();
-    if (!loaderTaskHandle) return; // Worker failed to start; nothing to notify.
 
-    const uint32_t minFreeHeap = m_hasPsram ? (30U * 1024U) : 26624U;
-    static uint32_t lastSkipLogMs = 0;
-    const uint32_t freeHeap = ESP.getFreeHeap();
-    if (freeHeap < minFreeHeap) {
+    const uint32_t minFree8 = m_hasPsram ? (28U * 1024U) : 28672U;
+    const uint32_t minLargest8 = m_hasPsram ? 14336U : 12288U;
+    const uint32_t free8 = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const uint32_t largest8 = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (free8 < minFree8 || largest8 < minLargest8) {
+        static uint32_t lastSkipLogMs = 0;
         const uint32_t now = millis();
         if (now - lastSkipLogMs > 30000U) {
             lastSkipLogMs = now;
-            LOGW("FighterEngine", "Skipping background preload: free heap %u < %u bytes required.",
-                 (unsigned)freeHeap, (unsigned)minFreeHeap);
-            m_lastNote = "Skipping background preload: free heap";
+            LOGW("FighterEngine", "Skipping background preload: 8-bit DRAM tight (free8=%u, maxBlk8=%u).",
+                 (unsigned)free8, (unsigned)largest8);
+            m_lastNote = "Skipping background preload: 8-bit DRAM tight";
         }
+        retryDelayEnd = now + 5000U;
         return;
     }
+
+    startLoaderTaskIfNeeded();
+    if (!loaderTaskHandle) return; // Worker failed to start; nothing to notify.
 
     isPreloading = true;
     xTaskNotifyGive(loaderTaskHandle);
@@ -917,7 +921,7 @@ bool FighterEngine::streamPlayerToPlane(const StreamPlayerCmd& cmd, FsFile& cach
         return false;
     }
 
-    uint8_t batchBuf[512];
+    uint8_t batchBuf[256];
     const bool multiRowBatch = (rowBytes <= sizeof(batchBuf));
     const int rowsPerBatch = multiRowBatch ? max(1, (int)(sizeof(batchBuf) / rowBytes)) : 1;
     for (int y = visY0; y < visY1; ) {
@@ -991,12 +995,13 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
     const size_t planeBytes = (size_t)needPixels * sizeof(uint16_t);
 
     if (!m_streamPlanes[0] || !m_streamPlanes[1]) {
-        const size_t freeHeap = ESP.getFreeHeap();
+        const size_t free8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t largest8 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-        if (freeHeap < (planeBytes * 2U + 16384U) || freeDma < 10240U) {
-            LOGW("FighterEngine", "Abort fight: low heap (%u B free, need %u B + 16KB reserve)",
-                 (unsigned)freeHeap, (unsigned)(planeBytes * 2U));
-            abortActiveFightFromCore0("Abort fight: low internal heap for stream tiles");
+        if (free8 < (planeBytes * 2U + 16384U) || largest8 < (planeBytes + 4096U) || freeDma < 10240U) {
+            LOGW("FighterEngine", "Abort fight: low/fragmented 8-bit DRAM (free8=%u, maxBlk8=%u, need=%u)",
+                 (unsigned)free8, (unsigned)largest8, (unsigned)(planeBytes * 2U));
+            abortActiveFightFromCore0("Abort fight: low/fragmented 8-bit DRAM for stream tiles");
             return;
         }
         if (!m_streamPlanes[0]) m_streamPlanes[0] = static_cast<uint16_t*>(malloc(planeBytes));
@@ -1082,39 +1087,43 @@ void FighterEngine::composeStreamFrameOnCore0(uint32_t& lastSeq, uint32_t& lastE
         }
     }
 
-    SdLockGuard sdGuard(needSd ? pdMS_TO_TICKS(60) : 0);
-    if (needSd && !sdGuard) return;
-
-    if (!useDualTiles) {
-        for (size_t i = 0; i < (size_t)screenPixels; ++i) dstPlane[i] = kStreamTransparent;
-    }
-    for (int slot = 0; slot < 2; ++slot) {
-        const uint16_t offPx = useDualTiles ? offsets[slot] : 0U;
-        const size_t px = (size_t)boxes[slot].w * (size_t)boxes[slot].h;
-        if (useDualTiles) {
-            uint16_t* tileDst = dstPlane + offPx;
-            if (slotCanCopy[slot]) {
-                if (px > 0U) {
-                    memcpy(tileDst, m_streamPlanes[prevFrontIdx] + offPx, px * sizeof(uint16_t));
-                }
-            } else {
-                for (size_t i = 0; i < px; ++i) tileDst[i] = kStreamTransparent;
-                if (px > 0U &&
-                    !streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], tileDst,
-                                         boxes[slot].w, boxes[slot].dstX, boxes[slot].dstY,
-                                         boxes[slot].w, boxes[slot].h, visY0s[slot], visY1s[slot], scale)) {
-                    nextKeys[slot].valid = false;
-                }
-            }
-            m_streamBoxes[backIdx][slot] = boxes[slot];
-            m_streamSlotKeys[slot] = nextKeys[slot];
-        } else if (px > 0U) {
-            streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], dstPlane,
-                                cmd.screenW, 0, 0, cmd.screenW, cmd.screenH, visY0s[slot], visY1s[slot], scale);
+    auto composeSlots = [&]() {
+        if (!useDualTiles) {
+            for (size_t i = 0; i < (size_t)screenPixels; ++i) dstPlane[i] = kStreamTransparent;
         }
-    }
+        for (int slot = 0; slot < 2; ++slot) {
+            const uint16_t offPx = useDualTiles ? offsets[slot] : 0U;
+            const size_t px = (size_t)boxes[slot].w * (size_t)boxes[slot].h;
+            if (useDualTiles) {
+                uint16_t* tileDst = dstPlane + offPx;
+                if (slotCanCopy[slot]) {
+                    if (px > 0U) {
+                        memcpy(tileDst, m_streamPlanes[prevFrontIdx] + offPx, px * sizeof(uint16_t));
+                    }
+                } else {
+                    for (size_t i = 0; i < px; ++i) tileDst[i] = kStreamTransparent;
+                    if (px > 0U &&
+                        !streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], tileDst,
+                                             boxes[slot].w, boxes[slot].dstX, boxes[slot].dstY,
+                                             boxes[slot].w, boxes[slot].h, visY0s[slot], visY1s[slot], scale)) {
+                        nextKeys[slot].valid = false;
+                    }
+                }
+                m_streamBoxes[backIdx][slot] = boxes[slot];
+                m_streamSlotKeys[slot] = nextKeys[slot];
+            } else if (px > 0U) {
+                streamPlayerToPlane(*cmds[slot], *files[slot], paths[slot], dstPlane,
+                                    cmd.screenW, 0, 0, cmd.screenW, cmd.screenH, visY0s[slot], visY1s[slot], scale);
+            }
+        }
+    };
+
     if (needSd) {
-        sdGuard.unlock();
+        SdLockGuard sdGuard(pdMS_TO_TICKS(60));
+        if (!sdGuard) return;
+        composeSlots();
+    } else {
+        composeSlots();
     }
 
     if (!useDualTiles) {
@@ -1250,19 +1259,27 @@ void FighterEngine::runBackgroundPreload() {
     freeFighter(nextP1);
     freeFighter(nextP2);
 
-    const uint32_t minFreeHeap = m_hasPsram ? (30U * 1024U) : 26624U;
+    const uint32_t minFree8 = m_hasPsram ? (28U * 1024U) : 24576U;
+    const uint32_t minLargest8 = m_hasPsram ? 12288U : 10240U;
     const uint32_t minFreeDma = m_hasPsram ? (16U * 1024U) : 12288U;
     static constexpr uint32_t PRELOAD_MIN_FREE_PSRAM = 1024U * 1024U; // 1 MB safety reserve
 
-    if (ESP.getFreeHeap() < minFreeHeap ||
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < minFreeDma ||
-        (m_hasPsram && ESP.getFreePsram() < PRELOAD_MIN_FREE_PSRAM) ||
+    auto hasPreloadHeadroom = [&]() -> bool {
+        const size_t free8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t largest8 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        return (free8 >= minFree8) && (largest8 >= minLargest8) && (freeDma >= minFreeDma) &&
+               (!m_hasPsram || ESP.getFreePsram() >= PRELOAD_MIN_FREE_PSRAM);
+    };
+
+    if (!hasPreloadHeadroom() ||
         numAvailableFighters < 2 || (m_hasPsram && !m_roster)) {
-        LOGW("FighterEngine", "Aborting background preload: insufficient memory or empty roster (heap: %u, dma: %u, psram: %u)",
-             (unsigned)ESP.getFreeHeap(),
+        LOGW("FighterEngine", "Aborting background preload: insufficient 8-bit DRAM or empty roster (free8: %u, maxBlk8: %u, dma: %u, psram: %u)",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
              (unsigned)(m_hasPsram ? ESP.getFreePsram() : 0));
-        m_lastNote = "Aborting background preload: insufficient memory or empty roster (heap";
+        m_lastNote = "Aborting background preload: insufficient 8-bit DRAM or empty roster";
         isPreloading = false;
         retryDelayEnd = millis() + 10000U;
         return;
@@ -1274,14 +1291,12 @@ void FighterEngine::runBackgroundPreload() {
 
     auto loadAnimBySuffix = [&](FgtAnimation& anim, const char* charName, const char* fileSuffix) -> bool {
         if (m_taskShouldExit) return false;
-        if (ESP.getFreeHeap() < minFreeHeap ||
-            heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < minFreeDma ||
-            (m_hasPsram && ESP.getFreePsram() < PRELOAD_MIN_FREE_PSRAM)) {
-            LOGW("FighterEngine", "Preload cut short: memory below floor (heap: %u, dma: %u, psram: %u)",
-                 (unsigned)ESP.getFreeHeap(),
-                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
-                 (unsigned)(m_hasPsram ? ESP.getFreePsram() : 0));
-            m_lastNote = "Preload cut short: memory below floor (heap";
+        if (!hasPreloadHeadroom()) {
+            LOGW("FighterEngine", "Preload cut short: 8-bit DRAM below floor (free8: %u, maxBlk8: %u, dma: %u)",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+            m_lastNote = "Preload cut short: 8-bit DRAM below floor";
             return false;
         }
         char animPath[96];

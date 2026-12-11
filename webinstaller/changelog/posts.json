@@ -1,7 +1,57 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.20",
+  "latest_version": "v4.3.21",
   "posts": [
+    {
+      "version": "v4.3.21",
+      "date": "2026-12-11",
+      "channel": "stable",
+      "tags": ["FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.21",
+      "title": {
+        "en": "Full ESP32 Rotation Eviction, GNews TLS/Binary Cache Fix, Priority WebUI & Safe Overlay Gate",
+        "fr": "Éviction Complète en Rotation ESP32, Correctif GNews TLS/Cache Binaire, WebUI Prioritaire & Garde Overlay",
+        "es": "Evicción Total en Rotación ESP32, Corrección GNews TLS/Caché Binaria, WebUI Prioritaria y Guardia Overlay"
+      },
+      "summary": {
+        "en": "Evicts stateless and SD-cached engines between rotations on classic ESP32 to prevent heap fragmentation, eliminates GNews stuck 'LOADING...' via full TLS/JSON teardown + binary /gnews_cache.bin, gives cold single-page WebUI loads full display eviction priority on esp32dev, and hardens Fighter overlay admission with strict 8-bit DRAM checks.",
+        "fr": "Évince les moteurs sans état et à cache SD entre chaque rotation sur ESP32 classique pour supprimer la fragmentation du tas, corrige GNews bloqué sur 'CHARGEMENT...' (fermeture complète TLS/JSON + cache binaire /gnews_cache.bin), donne la priorité totale d'éviction au chargement initial du single-page WebUI sur esp32dev, et blinde l'admission des overlays Fighter en DRAM 8-bit stricte.",
+        "es": "Evicta los motores sin estado y con caché SD entre rotaciones en ESP32 clásico para eliminar la fragmentación del heap, corrige GNews atascado en 'CARGANDO...' (cierre completo TLS/JSON + caché binaria /gnews_cache.bin), da prioridad total de evicción a la carga inicial de la WebUI en esp32dev y blinda la admisión de overlays Fighter con comprobación estricta de DRAM de 8 bits."
+      },
+      "before_after": {
+        "before": {
+          "en": "Clock, GIF, and Weather shells stayed pinned in activeEngines[] across esp32dev rotations; GNews held WiFiClientSecure + DynamicJsonDocument(12 KB) + snapshot simultaneously (~70 KB peak) and stayed stuck on 'LOADING...' on parse OOM; cold WebUI loads could share RAM with active engines; OverlayManager counted 32-bit IRAM when admitting Fighter overlays.",
+          "fr": "Clock, GIF et Weather restaient figés dans activeEngines[] sur esp32dev ; GNews gardait WiFiClientSecure + DynamicJsonDocument(12 Ko) + snapshot en même temps (~70 Ko) et restait bloqué sur 'CHARGEMENT...' en cas d'échec ; le chargement WebUI pouvait cohabiter avec la rotation ; OverlayManager comptait l'IRAM 32-bit à l'admission Fighter.",
+          "es": "Clock, GIF y Weather quedaban residentes en activeEngines[] en esp32dev; GNews mantenía WiFiClientSecure + DynamicJsonDocument(12 KB) + snapshot a la vez (~70 KB) y quedaba atascado en 'CARGANDO...'; la carga WebUI podía competir con la rotación; OverlayManager contaba la IRAM de 32 bits al admitir Fighter."
+        },
+        "after": {
+          "en": "Stateless/SD-cached engines evict cleanly on esp32dev; GNews tears down JSON + TLS before committing articles into zero-JSON /gnews_cache.bin; cold WebUI 200 OK unconditionally evicts rotation; OverlayManager checks real 8-bit free/largest DRAM & DMA before spawning Fighter overlays (zero OOM reboots).",
+          "fr": "Les moteurs sans état / à cache SD sont évincés proprement sur esp32dev ; GNews ferme JSON + TLS avant de stocker dans /gnews_cache.bin sans JSON ; tout chargement initial WebUI 200 OK évince la rotation ; OverlayManager vérifie la vraie DRAM 8-bit libre/contiguë et le DMA avant d'activer Fighter (zéro reboot OOM).",
+          "es": "Los motores sin estado o con caché SD se evictan limpiamente en esp32dev; GNews cierra JSON + TLS antes de guardar en /gnews_cache.bin sin JSON; toda carga inicial WebUI 200 OK evicta la rotación; OverlayManager verifica la DRAM real de 8 bits libre/contigua y DMA antes de activar Fighter (cero reinicios OOM)."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX (True Low-Memory Rotation Eviction on `esp32dev`) — Enables `evictOnInactiveLowMemory()` on `Clock`, `Gif` (preserving the 64-entry anti-repeat ring statically), SD-backed `Weather`, `Date`, `Agenda`, `Message`, `SysInfo`, and `Marquee` so zero dead engine shells fragment internal DRAM across rotations.",
+          "FIX (GNews Stuck `LOADING...` & Binary `/gnews_cache.bin`) — Replaces the `16 KB` JSON SD cache with zero-heap binary POD `/gnews_cache.bin`, frees `_snapshot.articles` before TLS on `!hasPsram`, tears down `SpiRamJsonDocument` & `WiFiClientSecure` before allocating storage (`-20 KB` peak DRAM), clears `status=4` on parse failure while preserving prior cached articles, and keeps manual-depth TLS prefetch working in `DisplayRuntime`.",
+          "FIX (Priority Single-Page WebUI Load on `esp32dev`) — Every cold `200 OK` load of `/` unconditionally engages `WEBUI_SYNC` to evict the running rotation cleanly while keeping `304` refreshes and routine `/api/*` calls non-intrusive (ESP32-S3 unchanged).",
+          "FIX (Crash-Proof 8-Bit DRAM Gate for Fighter Overlays) — Replaces `esp_get_free_internal_heap_size()` (which counted unusable 32-bit IRAM) with strict `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT` free/largest DRAM & DMA thresholds plus bulk-transfer/stream guards in `OverlayManager` & `FighterEngine` so overlays safely skip activation when DRAM is tight."
+        ],
+        "fr": [
+          "FIX (Vraie Éviction en Rotation sur `esp32dev`) — Active `evictOnInactiveLowMemory()` sur `Clock`, `Gif` (en conservant l'historique anti-répétition 64 entrées en statique), `Weather` sur SD, `Date`, `Agenda`, `Message`, `SysInfo` et `Marquee` : zéro coquille morte ne fragmente plus la DRAM interne entre deux rotations.",
+          "FIX (GNews Bloqué sur `CHARGEMENT...` & Cache Binaire `/gnews_cache.bin`) — Remplace le cache JSON `16 Ko` par un cache binaire POD `/gnews_cache.bin` (`0 o` JSON), libère `_snapshot.articles` avant le TLS sur `!hasPsram`, détruit `SpiRamJsonDocument` et `WiFiClientSecure` avant d'allouer le snapshot (`-20 Ko` de pic DRAM), bascule proprement en `ERREUR RESEAU` si le parsing échoue tout en préservant les articles déjà en cache, et garantit le prefetch TLS même en profondeur manuelle.",
+          "FIX (WebUI Single-Page Prioritaire sur `esp32dev`) — Tout chargement initial `200 OK` de `/` engage inconditionnellement `WEBUI_SYNC` pour évincer la rotation en cours le temps de charger la page, puis les `304` et appels `/api/*` laissent l'affichage tranquille (ESP32-S3 inchangé).",
+          "FIX (Garde Mémoire DRAM 8-Bit Stricte pour les Overlays Fighter) — Remplace `esp_get_free_internal_heap_size()` (qui incluait l'IRAM 32-bit inutilisable) par des seuils stricts `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT` (libre + bloc contigu + DMA) et une garde flux/WebUI dans `OverlayManager` et `FighterEngine` : l'overlay s'abstient proprement si la mémoire est juste, sans jamais provoquer de reboot."
+        ],
+        "es": [
+          "FIX (Evicción Real en Rotación en `esp32dev`) — Activa `evictOnInactiveLowMemory()` en `Clock`, `Gif` (conservando el historial anti-repetición de 64 entradas en estático), `Weather` en SD, `Date`, `Agenda`, `Message`, `SysInfo` y `Marquee` para evitar pilares de fragmentación entre rotaciones.",
+          "FIX (GNews Atascado en `CARGANDO...` y Caché Binaria `/gnews_cache.bin`) — Sustituye la caché JSON de `16 KB` por `/gnews_cache.bin` binario (`0 B` JSON), libera `_snapshot.articles` antes de TLS en `!hasPsram`, cierra `SpiRamJsonDocument` y `WiFiClientSecure` antes de reservar el snapshot (`-20 KB` pico DRAM), pasa a `ERROR DE RED` si falla el parseo conservando los artículos previos y asegura prefetch TLS incluso con profundidad manual.",
+          "FIX (Carga WebUI Prioritaria en `esp32dev`) — Toda carga inicial `200 OK` de `/` activa incondicionalmente `WEBUI_SYNC` para evictar la rotación durante la carga de la página única, dejando los `304` y llamadas `/api/*` sin cortes (ESP32-S3 sin cambios).",
+          "FIX (Guardia Estricta de DRAM 8 Bits para Overlays Fighter) — Sustituye `esp_get_free_internal_heap_size()` (que incluía IRAM de 32 bits no usable) por umbrales estrictos `MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT` (libre + bloque contiguo + DMA) y guardias de red en `OverlayManager` y `FighterEngine` para evitar reinicios si la RAM está justa."
+        ]
+      }
+    },
     {
       "version": "v4.3.20",
       "date": "2026-12-11",

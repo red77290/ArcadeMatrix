@@ -78,6 +78,7 @@ public:
     bool isRealtime() const override { return m_isRealtimeNow; }
     bool hasNewFrame() const override { return m_renderedNewFrame; }
     bool needsClear() const override { return false; }
+    bool evictOnInactiveLowMemory() const override { return true; }
 
     // deterministic unit-test hooks (zero heap)
     void setTestNowEpoch(uint32_t epoch) { m_testNowEpoch = epoch; }

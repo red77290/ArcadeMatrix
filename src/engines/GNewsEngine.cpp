@@ -5,6 +5,7 @@
 #include "../core/I18n.h"
 #include "../core/net/SecureHttpClient.h"
 #include "../core/NetworkBudget.h"
+#include "WebUiSyncEngine.h"
 #include "../hal/BuildCapabilities.h"
 #if defined(ESP32) && !defined(PIO_UNIT_TESTING)
 #include <WiFi.h>
@@ -691,6 +692,8 @@ void GNewsEngine::activate() {
     formattedSource[0] = '\0';
     m_hasActiveArticle = false;
     m_needsArticleReload = false;
+    m_needsPipelineReeval = false;
+    m_retriedBulkDefer = false;
     scrollState = ScrollState::PauseStart;
     stateStartTime = now;
     lastScrollTick = micros();
@@ -727,6 +730,9 @@ void GNewsEngine::onConfigChanged(const EngineConfig* config) {
     }
     if (config_force_refresh || fetchParamsChanged) {
         m_fetchRequested.store(true, std::memory_order_release);
+        if (!m_hasPsram) {
+            m_needsPipelineReeval = true;
+        }
     }
 }
 
@@ -734,7 +740,7 @@ void GNewsEngine::deactivate() {
     stopFetchTask();
     // On non-PSRAM boards (esp32dev), return the 8.5 KB GNewsArticle buffer to internal DRAM
     // immediately after leaving GNews so Showcase/GIF/WiFi retain full contiguous headroom.
-    // Articles remain persisted on SD (/gnews_cache.json) and reload in ~15 ms on next activate().
+    // Articles remain persisted on SD (/gnews_cache.bin) and reload in ~2 ms on next activate().
     if (!m_hasPsram) {
         gnewsService.releaseArticleStorage();
     }
@@ -798,6 +804,18 @@ void GNewsEngine::update(EngineContext* context) {
             m_hasActiveArticle = false;
             m_activeTotalCount = 0;
             m_needsInitialPick = true;
+#if defined(ESP32) && !defined(PIO_UNIT_TESTING)
+            if (!m_hasPsram &&
+                !m_retriedBulkDefer &&
+                (now - m_activateTimeMs) >= 500U &&
+                WiFi.status() == WL_CONNECTED &&
+                !NetworkBudget::isBulkTransferActive() &&
+                !WebUiSyncEngine::isRequested() &&
+                needsTlsFetch()) {
+                m_retriedBulkDefer = true;
+                m_needsPipelineReeval = true;
+            }
+#endif
             return;
         }
         if (metaSeq != m_lastSeenSeq && m_hasActiveArticle) {

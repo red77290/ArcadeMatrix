@@ -18,6 +18,7 @@ public:
     void render(EngineContext* context) override;
     void activate() override;
     void deactivate() override;
+    bool evictOnInactiveLowMemory() const override { return true; }
     void onConfigChanged(const EngineConfig* engineConfig) override;
 
     static uint16_t getMetricColor(IDrawingSurface* matrix, float val, float warnThresh, float critThresh);

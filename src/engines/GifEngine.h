@@ -53,6 +53,7 @@ public:
     bool isRealtime() const override { return true; }
     bool selfPaced() const override { return true; }
     bool allowsOverlay() const override { return false; }
+    bool evictOnInactiveLowMemory() const override { return true; }
     void setRotationBudget(uint32_t budget) override { m_rotationBudget = budget; }
     bool hasNewFrame() const override { return m_lastFrameDrew; }
     bool needsClear() const override { return false; }
@@ -170,8 +171,7 @@ private:
     // A folder is chosen in proportion to its size; within it, a file that has come up recently is
     // passed over, so a long evening walks the library instead of circling a handful of files.
     static constexpr uint16_t RECENT_MAX = 4096;   ///< Files remembered in EXPANDED tier (PSRAM ring, 16 KB)
-    static constexpr uint16_t STATIC_RECENT_CAP = 64; ///< Fixed preallocated member buffer for CONSTRAINED tier (zero malloc)
-    uint32_t m_staticHashes[STATIC_RECENT_CAP] = {0};
+    static constexpr uint16_t STATIC_RECENT_CAP = 64; ///< Fixed shared anti-repeat ring for CONSTRAINED tier (survives eviction)
     uint32_t* recentHashes = nullptr;
     uint16_t recentCap = 0, recentCount = 0, recentHead = 0;
     static uint32_t pathHash(const char* s);

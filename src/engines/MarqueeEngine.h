@@ -35,6 +35,7 @@ public:
     bool allowRotation() const override { return true; }
     bool isRealtime() const override { return true; }
     bool selfPaced() const override { return false; }
+    bool evictOnInactiveLowMemory() const override { return true; }
     bool isFinished() const override;
     bool needsClear() const override {
         uint8_t rem = m_clearFramesRemaining.load(std::memory_order_relaxed);

@@ -74,21 +74,36 @@ EngineError WeatherEngine::initialize(EngineContext* context, const EngineConfig
     return EngineError::OK;
 }
 
+namespace {
+WeatherEngine::FetchState g_fetchState{ false, 0, 0, "not started" };
+uint32_t g_lastAttemptMs = 0;
+}
+
 bool WeatherEngine::needsTlsFetch() const {
     // OpenWeatherMap forecast uses plain HTTP (zero mbedTLS, zero DMA teardown).
     return false;
+}
+
+bool WeatherEngine::evictOnInactiveLowMemory() const {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    return BoardProfile::current().isStorageAvailable() && (sdMutex != nullptr);
+#else
+    return true;
+#endif
 }
 
 bool WeatherEngine::needsRefresh() const {
     if (config_api_key.isEmpty() || config_city.isEmpty()) {
         return false;
     }
+    const uint32_t now = millis();
     const uint32_t last = lastFetchTime.load(std::memory_order_relaxed);
-    if (m_validData.load(std::memory_order_acquire) && last != 0 && (millis() - last < 900000UL)) {
+    if (m_validData.load(std::memory_order_acquire) && last != 0 && (now - last < 900000UL)) {
         return false; // Cache fresh (< 15 min)
     }
-    if (last != 0 && (millis() - last < 60000UL)) {
-        return false; // 60s failure backoff
+    if ((last != 0 && (now - last < 60000UL)) ||
+        (g_lastAttemptMs != 0 && (now - g_lastAttemptMs < 60000UL))) {
+        return false; // 60s failure backoff (persists across low-memory evictions)
     }
     return true;
 }
@@ -417,11 +432,6 @@ void WeatherEngine::setCharacter(int characterId) {
         default:
             textColor = matrix->color565(255, 255, 255); shadowColor = matrix->color565(0, 0, 0); break;
     }
-}
-
-namespace {
-WeatherEngine::FetchState g_fetchState{ false, 0, 0, "not started" };
-uint32_t g_lastAttemptMs = 0;
 }
 
 WeatherEngine::FetchState WeatherEngine::fetchState() {

@@ -16,6 +16,9 @@
 #include "../core/Globals.h"
 
 GifEngine* GifEngine::instance = nullptr;
+static uint32_t s_sharedRecentHashes[64] = {0};
+static uint16_t s_sharedRecentCount = 0;
+static uint16_t s_sharedRecentHead = 0;
 
 GifEngine::GifEngine()
     : gif(nullptr),
@@ -41,7 +44,7 @@ GifEngine::~GifEngine() {
     freePreloadBuffer();   // stopPreloadTask() keeps the preload across slot switches; the dtor must free it
     freeShadows();
     stop();
-    if (recentHashes && recentHashes != m_staticHashes) {
+    if (recentHashes && recentHashes != s_sharedRecentHashes) {
         free(recentHashes);
     }
     recentHashes = nullptr;
@@ -242,20 +245,22 @@ EngineError GifEngine::initialize(EngineContext* context, const EngineConfig* co
             recentHashes = (uint32_t*)ps_malloc(recentCap * sizeof(uint32_t));
             if (recentHashes) {
                 memset(recentHashes, 0, recentCap * sizeof(uint32_t));
+                recentCount = 0;
+                recentHead = 0;
             } else {
                 recentCap = STATIC_RECENT_CAP;
-                recentHashes = m_staticHashes;
-                memset(m_staticHashes, 0, sizeof(m_staticHashes));
+                recentHashes = s_sharedRecentHashes;
+                recentCount = s_sharedRecentCount;
+                recentHead = s_sharedRecentHead;
             }
         }
     } else {
-        // CONSTRAINED tier: fixed preallocated member buffer in .bss/DRAM, zero malloc
+        // CONSTRAINED tier: shared static ring in .bss (survives low-memory rotation eviction)
         recentCap = STATIC_RECENT_CAP;
-        recentHashes = m_staticHashes;
-        memset(m_staticHashes, 0, sizeof(m_staticHashes));
+        recentHashes = s_sharedRecentHashes;
+        recentCount = s_sharedRecentCount;
+        recentHead = s_sharedRecentHead;
     }
-    recentCount = 0;
-    recentHead = 0;
 
     if (!begin(context->getSurface())) return EngineError::InitializationFailed;
     if (config) onConfigChanged(config);
@@ -1450,21 +1455,28 @@ void GifEngine::rememberPlayed(uint32_t h) {
             recentHashes = (uint32_t*)ps_malloc(recentCap * sizeof(uint32_t));
             if (recentHashes) {
                 memset(recentHashes, 0, recentCap * sizeof(uint32_t));
+                recentCount = 0;
+                recentHead = 0;
             } else {
                 recentCap = STATIC_RECENT_CAP;
-                recentHashes = m_staticHashes;
-                memset(m_staticHashes, 0, sizeof(m_staticHashes));
+                recentHashes = s_sharedRecentHashes;
+                recentCount = s_sharedRecentCount;
+                recentHead = s_sharedRecentHead;
             }
         } else {
             recentCap = STATIC_RECENT_CAP;
-            recentHashes = m_staticHashes;
-            memset(m_staticHashes, 0, sizeof(m_staticHashes));
+            recentHashes = s_sharedRecentHashes;
+            recentCount = s_sharedRecentCount;
+            recentHead = s_sharedRecentHead;
         }
-        recentCount = 0; recentHead = 0;
     }
     recentHashes[recentHead] = h;
     recentHead = (uint16_t)((recentHead + 1) % recentCap);
     if (recentCount < recentCap) recentCount++;
+    if (recentHashes == s_sharedRecentHashes) {
+        s_sharedRecentCount = recentCount;
+        s_sharedRecentHead = recentHead;
+    }
 }
 
 int GifEngine::pickPlaylistIndex() {

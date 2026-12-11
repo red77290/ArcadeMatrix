@@ -33,6 +33,11 @@ public:
     bool isRealtime() const override { return true; }
     bool needsClear() const override { return false; }
     bool evictOnInactiveLowMemory() const override { return true; }
+    bool consumePipelineReevalRequest() override {
+        const bool v = m_needsPipelineReeval;
+        m_needsPipelineReeval = false;
+        return v;
+    }
 
     void onDisplayGeometryChanged(const DisplayGeometry& geometry) override {
         _geometry = geometry;
@@ -135,6 +140,8 @@ private:
     std::atomic<bool> m_fetchRequested{false};
     std::atomic<bool> m_purgeRequested{false};
     bool m_hasPsram = false;
+    bool m_needsPipelineReeval = false;
+    bool m_retriedBulkDefer = false;
 
     void startFetchTask();
     void stopFetchTask();

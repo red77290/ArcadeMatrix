@@ -3308,8 +3308,8 @@ void test_softened_webui_sync_conditional_304_bypass_and_monotonic_tail_window(v
     TEST_ASSERT_FALSE(WebUiSyncEngine::needsColdSpaStaging(false, true, false, 22284U, 19444U));
     TEST_ASSERT_FALSE(WebUiSyncEngine::needsColdSpaStaging(false, true, true, 12000U, 6000U));
 
-    // 3. Cold 200 OK with generous internal SRAM (e.g. panel blanked / night mode) skips WEBUI_SYNC
-    TEST_ASSERT_FALSE(WebUiSyncEngine::needsColdSpaStaging(false, false, false, 36000U, 20480U));
+    // 3. Cold 200 OK on non-PSRAM ALWAYS engages WEBUI_SYNC to evict rotation and prioritize single-page SPA load
+    TEST_ASSERT_TRUE(WebUiSyncEngine::needsColdSpaStaging(false, false, false, 36000U, 20480U));
 
     // 4. Cold 200 OK during active 8-bit HUB75 engine (`free8 ~ 22-28 KB`) engages short staging
     TEST_ASSERT_TRUE(WebUiSyncEngine::needsColdSpaStaging(false, false, false, 26000U, 19444U));
@@ -6588,7 +6588,7 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
     TEST_ASSERT_TRUE(dispCpp.find("m_surface->markExternalDraw();") != std::string::npos);
     TEST_ASSERT_TRUE(clockH.find("bool consumeExternalDraw()") != std::string::npos);
     TEST_ASSERT_TRUE(megamanCpp.find("if (consumeExternalDraw() && m_dirty < 2)") != std::string::npos);
-    TEST_ASSERT_TRUE(fighterCpp.find("uint8_t batchBuf[512];") != std::string::npos);
+    TEST_ASSERT_TRUE(fighterCpp.find("uint8_t batchBuf[256];") != std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("slotCanCopy[slot] = true;") != std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("SdLockGuard guard(pdMS_TO_TICKS(150));") != std::string::npos);
     TEST_ASSERT_TRUE(fighterCpp.find("vTaskDelay(pdMS_TO_TICKS(15));") != std::string::npos);
@@ -6596,6 +6596,61 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
     TEST_ASSERT_TRUE(sdSpaceCpp.find("NetworkBudget::getDmdNetActivity() != NetworkBudget::DmdNetActivity::Idle") != std::string::npos);
     TEST_ASSERT_TRUE(rotCpp.find("(millis() - waitStart) < 1200U") != std::string::npos);
     TEST_ASSERT_TRUE(lifeCpp.find("5120,") != std::string::npos);
+}
+
+void test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_priority(void) {
+    // 1. Stateless & SD-cached engines must evict on non-PSRAM rotation switches to prevent permanent heap pillars
+    const std::string clockH = readRepoFileForNativeTest("src/engines/ClockEngine.h");
+    const std::string gifH = readRepoFileForNativeTest("src/engines/GifEngine.h");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    const std::string wxH = readRepoFileForNativeTest("src/engines/WeatherEngine.h");
+    const std::string wxCpp = readRepoFileForNativeTest("src/engines/WeatherEngine.cpp");
+    const std::string dateH = readRepoFileForNativeTest("src/engines/DateEngine.h");
+    const std::string agendaH = readRepoFileForNativeTest("src/engines/AgendaEngine.h");
+    const std::string msgH = readRepoFileForNativeTest("src/engines/MessageEngine.h");
+    const std::string sysH = readRepoFileForNativeTest("src/engines/SysInfoEngine.h");
+    const std::string marqH = readRepoFileForNativeTest("src/engines/MarqueeEngine.h");
+    TEST_ASSERT_TRUE(clockH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(gifH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("static uint32_t s_sharedRecentHashes[64]") != std::string::npos);
+    TEST_ASSERT_TRUE(wxH.find("bool evictOnInactiveLowMemory() const override;") != std::string::npos);
+    TEST_ASSERT_TRUE(wxCpp.find("bool WeatherEngine::evictOnInactiveLowMemory() const") != std::string::npos);
+    TEST_ASSERT_TRUE(dateH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(agendaH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(msgH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(sysH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+    TEST_ASSERT_TRUE(marqH.find("bool evictOnInactiveLowMemory() const override { return true; }") != std::string::npos);
+
+    // 2. GNews: zero-JSON binary SD cache, scoped SpiRamJsonDocument, TLS teardown before ensureArticleStorage(),
+    //    no silent LOADING (status=5) trap on parse failure, and pipeline reeval hook
+    const std::string gnewsSvcCpp = readRepoFileForNativeTest("src/services/GNewsService.cpp");
+    const std::string gnewsEngH = readRepoFileForNativeTest("src/engines/GNewsEngine.h");
+    const std::string gnewsEngCpp = readRepoFileForNativeTest("src/engines/GNewsEngine.cpp");
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("/gnews_cache.bin") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("DynamicJsonDocument") == std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("SpiRamJsonDocument doc(primaryCap);") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("doc.clear();") == std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("_snapshot.status = 4; // NETWORK_ERROR (never trap UI on LOADING") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsSvcCpp.find("loadArticlesOnlyFromSd()") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngH.find("bool consumePipelineReevalRequest() override") != std::string::npos);
+    TEST_ASSERT_TRUE(gnewsEngCpp.find("m_needsPipelineReeval = true;") != std::string::npos);
+
+    // 3. DisplayRuntime: manual color depth must still run TLS prefetch window on non-PSRAM
+    const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    TEST_ASSERT_TRUE(
+        dispCpp.find("if (!matrixCfg.dynamicColorDepth && !hasEngineDepthOverride && !forceMinimalWebUiSyncDepth && !tlsNeedsCleanWindow)") != std::string::npos
+    );
+
+    // 4. OverlayManager & FighterEngine: strict 8-bit internal DRAM + largest-block + bulk/activity guards
+    const std::string ovH = readRepoFileForNativeTest("src/core/OverlayManager.h");
+    const std::string fgtCpp = readRepoFileForNativeTest("src/engines/FighterEngine.cpp");
+    TEST_ASSERT_TRUE(ovH.find("esp_get_free_internal_heap_size()") == std::string::npos);
+    TEST_ASSERT_TRUE(ovH.find("heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)") != std::string::npos);
+    TEST_ASSERT_TRUE(ovH.find("largestInternal8 >= 16384U") != std::string::npos);
+    TEST_ASSERT_TRUE(ovH.find("largestDma >= 8192U") != std::string::npos);
+    TEST_ASSERT_TRUE(ovH.find("NetworkBudget::isBulkTransferActive()") != std::string::npos);
+    TEST_ASSERT_TRUE(fgtCpp.find("largest8 < (planeBytes + 4096U)") != std::string::npos);
+    TEST_ASSERT_TRUE(fgtCpp.find("if (needSd) {\n        SdLockGuard sdGuard(pdMS_TO_TICKS(60));") != std::string::npos);
 }
 
 // =========================================================================
@@ -6725,6 +6780,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_gnews_tls_prefetch_and_filtered_http10_stream_contract);
     RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
     RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
+    RUN_TEST(test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_priority);
 
     return UNITY_END();
 }
