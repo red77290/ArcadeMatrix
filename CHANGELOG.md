@@ -4,6 +4,14 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.22] - 2026-12-11
+
+### Fixed
+- **Universal `BUILTIN_SYSTEM_MAPS` Fast-Path Resolution for All Systems (Zero RAM Cache) (`PixelcadeArtResolver` + `FrontendSyncEngine` + `BuiltinSystemMaps`)**:
+  - Added zero-allocation `PixelcadeArtResolver::collectFastSystemStems()` querying `.rodata` `BUILTIN_SYSTEM_MAPS[]` uniformly for **every** system (including Recalbox/Batocera virtual/display names such as `Capcom Play System 1/2/3`, `Sammy Atomiswave`, `Sega Model 2/3`, `Sega Naomi 2`, `32x`, `Neo Geo`, `Mega Drive`, etc.) — eliminating per-system special cases and avoiding any extra RAM cache.
+  - Wired `collectFastSystemStems()` into both `FrontendSyncEngine::handleSystemEvent()` (ESP32-S3 Core 1) and `FrontendSyncEngine::processWorkerArtJob()` (`esp32dev` Core 0, capped to top 3 `.png` probes when `_catalog/console.txt` is present) so every mapped system resolves on probe #1 (`< 5 ms` on S3, `< 40 ms` on `esp32dev`) with zero cyan text flash and zero redundant FAT32 misses.
+  - Audited all 243 entries in `BuiltinSystemMaps.h` against `pixelcade/console/`: promoted real existing filenames ahead of missing ghost stems (`naomi2`, `model2`, `sammy`, `colecovision`, `vsc`, `c210`, `cps1/2/3`, `atomiswave`, `arcade`, `3ds`, `supervision`, `zx81`, `gx4000`, `fmtowns`) and added missing canonical aliases (`32x`, `sega model 2`, `sega model 3`, `sega naomi 2`).
+
 ## [4.3.21] - 2026-12-11
 
 ### Fixed

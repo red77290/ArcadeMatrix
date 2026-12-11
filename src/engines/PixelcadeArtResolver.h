@@ -59,6 +59,12 @@ public:
     static String formatDisplayTitle(const String& rawName);
 
     static std::vector<PixelcadeSystemVariant> getSystemNameVariants(const String& systemId);
+    static size_t collectFastSystemStems(
+        const char* rawSystem,
+        const char* canonicalLocalStem,
+        char (*outStems)[64],
+        size_t maxStems
+    );
 #if AM_CAP_PSRAM_FEATURES
     static std::vector<PixelcadeSystemVariant> getSystemNameVariantsMapped(
         const std::map<String, std::vector<String>>& mappings,

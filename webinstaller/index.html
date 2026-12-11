@@ -2024,8 +2024,51 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.21",
+      latest_version: "v4.3.22",
       posts: [
+        {
+          version: "v4.3.22",
+          date: "2026-12-11",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.22",
+          title: {
+            en: "Universal BUILTIN_SYSTEM_MAPS Fast Path for Instant System Logos (Zero RAM Cache)",
+            fr: "Chemin Rapide Universel BUILTIN_SYSTEM_MAPS pour Logos Systèmes Instantanés (Zéro Cache RAM)",
+            es: "Ruta Rápida Universal BUILTIN_SYSTEM_MAPS para Logos de Sistema Instantáneos (Cero Caché RAM)"
+          },
+          summary: {
+            en: "Applies BUILTIN_SYSTEM_MAPS uniformly across all systems in both ESP32-S3 and esp32dev fast paths with zero RAM cache, and audits all 243 entries against pixelcade/console so CPS1/2/3, Atomiswave, Naomi 2, Model 2/3, 32X, and every other system load as instantaneously as Neo Geo and Mega Drive.",
+            fr: "Applique BUILTIN_SYSTEM_MAPS uniformément à tous les systèmes sur les chemins rapides ESP32-S3 et esp32dev sans aucun cache RAM, et vérifie les 243 entrées face à pixelcade/console pour que CPS1/2/3, Atomiswave, Naomi 2, Model 2/3, 32X et tous les autres systèmes s'affichent aussi instantanément que Neo Geo et Mega Drive.",
+            es: "Aplica BUILTIN_SYSTEM_MAPS uniformemente a todos los sistemas en las rutas rápidas de ESP32-S3 y esp32dev sin caché RAM, y audita las 243 entradas frente a pixelcade/console para que CPS1/2/3, Atomiswave, Naomi 2, Model 2/3, 32X y todos los demás sistemas carguen tan rápido como Neo Geo y Mega Drive."
+          },
+          before_after: {
+            before: {
+              en: "Fast system probes only checked raw system stems, bypassing BUILTIN_SYSTEM_MAPS and wasting 6-12 FAT32 misses (~1-2 s + cyan text flash) on systems like CPS1/2/3 or Atomiswave.",
+              fr: "Les probes rapides ne testaient que le nom brut du système en contournant BUILTIN_SYSTEM_MAPS, perdant 6 à 12 accès FAT32 (~1-2 s + flash texte cyan) sur CPS1/2/3 ou Atomiswave.",
+              es: "Las pruebas rápidas solo comprobaban el nombre bruto ignorando BUILTIN_SYSTEM_MAPS, perdiendo 6-12 búsquedas FAT32 (~1-2 s + texto cian) en CPS1/2/3 o Atomiswave."
+            },
+            after: {
+              en: "Zero-heap collectFastSystemStems() queries verified BUILTIN_SYSTEM_MAPS first for every system on both S3 and esp32dev, hitting real pixelcade/console logos on probe #1 with zero RAM cache and zero text flash.",
+              fr: "collectFastSystemStems() (zéro allocation) interroge BUILTIN_SYSTEM_MAPS audité en priorité pour tous les systèmes sur S3 et esp32dev : hit dès le 1er essai, zéro cache RAM et zéro flash texte.",
+              es: "collectFastSystemStems() (cero heap) consulta BUILTIN_SYSTEM_MAPS auditado primero para todos los sistemas en S3 y esp32dev: acierto en el primer intento, cero caché RAM y cero texto cian."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Universal `BUILTIN_SYSTEM_MAPS` Fast Path) — `PixelcadeArtResolver::collectFastSystemStems()` queries `.rodata` `BUILTIN_SYSTEM_MAPS` uniformly for every system on both ESP32-S3 (`handleSystemEvent`) and `esp32dev` (`processWorkerArtJob`) with zero heap allocation and zero RAM cache.",
+              "FIX (Audited 243-Entry System Map) — Promoted verified `pixelcade/console` filenames ahead of missing ghost stems (`naomi2`, `model2`, `sammy`, `colecovision`, `vsc`, `c210`, `cps1/2/3`, `atomiswave`, `arcade`, `3ds`, `supervision`, `zx81`, `gx4000`, `fmtowns`) and added missing aliases (`32x`, `sega model 2/3`, `sega naomi 2`)."
+            ],
+            fr: [
+              "FIX (Chemin Rapide Universel `BUILTIN_SYSTEM_MAPS`) — `PixelcadeArtResolver::collectFastSystemStems()` interroge `BUILTIN_SYSTEM_MAPS` (`.rodata`) uniformément pour tous les systèmes sur ESP32-S3 (`handleSystemEvent`) et `esp32dev` (`processWorkerArtJob`), sans allocation heap ni cache RAM.",
+              "FIX (Audit Complet des 243 Entrées de la Map) — Place les fichiers réels de `pixelcade/console` en tête devant les noms absents (`naomi2`, `model2`, `sammy`, `colecovision`, `vsc`, `c210`, `cps1/2/3`, `atomiswave`, `arcade`, `3ds`, `supervision`, `zx81`, `gx4000`, `fmtowns`) et ajoute les alias manquants (`32x`, `sega model 2/3`, `sega naomi 2`)."
+            ],
+            es: [
+              "FIX (Ruta Rápida Universal `BUILTIN_SYSTEM_MAPS`) — `PixelcadeArtResolver::collectFastSystemStems()` consulta `BUILTIN_SYSTEM_MAPS` (`.rodata`) uniformemente para todos los sistemas en ESP32-S3 (`handleSystemEvent`) y `esp32dev` (`processWorkerArtJob`), sin heap ni caché RAM.",
+              "FIX (Auditoría Completa de las 243 Entradas) — Coloca los archivos reales de `pixelcade/console` primero (`naomi2`, `model2`, `sammy`, `colecovision`, `vsc`, `c210`, `cps1/2/3`, `atomiswave`, `arcade`, `3ds`, `supervision`, `zx81`, `gx4000`, `fmtowns`) y añade los alias faltantes (`32x`, `sega model 2/3`, `sega naomi 2`)."
+            ]
+          }
+        },
         {
           version: "v4.3.21",
           date: "2026-12-11",

@@ -4157,30 +4157,36 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
     char foundArtPath[192] = "";
 #if AM_CAP_PSRAM_FEATURES
     if (syncHasPsram()) {
+        // Universal `BUILTIN_SYSTEM_MAPS` fast path (zero RAM cache, zero heap allocation):
+        // resolves every mapped system identically on probe #1 before falling back to Core 0.
+        char fastStems[6][64] = {};
+        const size_t fastCount = engines::PixelcadeArtResolver::collectFastSystemStems(
+            systemId.c_str(),
+            canonicalStem,
+            fastStems,
+            6U
+        );
         SdLockGuard guard(pdMS_TO_TICKS(250));
-        if (guard && sysStem[0] != '\0') {
-            char defaultStem[104] = "";
-            snprintf(defaultStem, sizeof(defaultStem), "default-%s", sysStem);
-            const char* canonPtr = canonicalStem[0] != '\0' ? canonicalStem : nullptr;
-            const char* fastStems[3] = {
-                sysStem,
-                defaultStem,
-                canonPtr
-            };
-            const char* fastExts[2] = { ".png", ".gif" };
+        if (guard && fastCount > 0U) {
+            const size_t pngLimit = (fastCount < 4U) ? fastCount : 4U;
+            const size_t gifLimit = (fastCount < 2U) ? fastCount : 2U;
             const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
             for (const char* cDir : consoleDirs) {
                 if (foundArtPath[0] != '\0' || !sd.exists(cDir)) continue;
-                for (const char* ext : fastExts) {
-                    if (foundArtPath[0] != '\0') break;
-                    for (const char* st : fastStems) {
-                        if (!st || st[0] == '\0') continue;
-                        char probe[192];
-                        snprintf(probe, sizeof(probe), "%s/%s%s", cDir, st, ext);
-                        if (sd.exists(probe)) {
-                            copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
-                            break;
-                        }
+                for (size_t si = 0U; si < pngLimit && foundArtPath[0] == '\0'; ++si) {
+                    char probe[192];
+                    snprintf(probe, sizeof(probe), "%s/%s.png", cDir, fastStems[si]);
+                    if (sd.exists(probe)) {
+                        copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
+                        break;
+                    }
+                }
+                for (size_t si = 0U; si < gifLimit && foundArtPath[0] == '\0'; ++si) {
+                    char probe[192];
+                    snprintf(probe, sizeof(probe), "%s/%s.gif", cDir, fastStems[si]);
+                    if (sd.exists(probe)) {
+                        copySafeCStr(foundArtPath, sizeof(foundArtPath), probe);
+                        break;
                     }
                 }
             }
@@ -4238,8 +4244,7 @@ void FrontendSyncEngine::processWorkerArtJob(
     struct WorkerArtScratch {
         char cleanGameStripped[144] = "";
         char savedPath[192] = "";
-        char sysStem[96] = "";
-        char defaultStem[104] = "";
+        char fastSysStems[6][64] = {};
         char catalogPath[96] = "";
         char matchedFilename[160] = "";
         char fallbackFilename[160] = "";
@@ -4336,22 +4341,15 @@ void FrontendSyncEngine::processWorkerArtJob(
             }
         }
 
-        const char* localSrc = (strncmp(job.localStem, "sys_", 4) == 0 && job.localStem[4] != '\0')
-            ? (job.localStem + 4)
-            : job.localStem;
-        copySafeCStr(scratch->sysStem, sizeof(scratch->sysStem), localSrc);
-        if (scratch->sysStem[0] != '\0') {
-            snprintf(scratch->defaultStem, sizeof(scratch->defaultStem), "default-%s", scratch->sysStem);
-        }
-        const char* fastSysStems[3] = {
-            scratch->sysStem[0] != '\0' ? scratch->sysStem : nullptr,
-            scratch->defaultStem[0] != '\0' ? scratch->defaultStem : nullptr,
-            job.localStem[0] != '\0' ? job.localStem : nullptr
-        };
-        const char* fastExts[2] = { ".png", ".gif" };
+        const size_t fastCount = engines::PixelcadeArtResolver::collectFastSystemStems(
+            job.query,
+            job.localStem,
+            scratch->fastSysStems,
+            6U
+        );
 
-        // On PSRAM boards `handleSystemEvent()` already probed all 3 `fastSysStems` on Core 1.
-        // Only run direct SD probing here on non-PSRAM boards or when no local catalog is available.
+        // On PSRAM boards `handleSystemEvent()` already probed the top `BUILTIN_SYSTEM_MAPS` stems on Core 1.
+        // Run direct SD probing here on non-PSRAM boards or when no local catalog is available.
         if (!hasPsram || !hasLocalConsoleCatalog) {
             const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
             for (const char* cDir : consoleDirs) {
@@ -4365,14 +4363,22 @@ void FrontendSyncEngine::processWorkerArtJob(
                 }
                 if (!dirExists) continue;
 
-                if (!hasPsram) {
-                    for (const char* ext : fastExts) {
-                        if (downloaded || isCancelled()) break;
-                        for (size_t si = 0U; si < 3U && !downloaded; ++si) {
-                            const char* st = fastSysStems[si];
-                            if (!st || st[0] == '\0') continue;
+                if (!hasPsram && fastCount > 0U) {
+                    const size_t pngLimit = hasLocalConsoleCatalog
+                        ? ((fastCount < 3U) ? fastCount : 3U)
+                        : fastCount;
+                    for (size_t si = 0U; si < pngLimit && !downloaded; ++si) {
+                        if (isCancelled()) return;
+                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, scratch->fastSysStems[si]);
+                        if (probeOrPreopenOnWorker(scratch->probe)) {
+                            downloaded = true;
+                            break;
+                        }
+                    }
+                    if (!downloaded && !hasLocalConsoleCatalog) {
+                        for (size_t si = 0U; si < fastCount && !downloaded; ++si) {
                             if (isCancelled()) return;
-                            snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s%s", cDir, st, ext);
+                            snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, scratch->fastSysStems[si]);
                             if (probeOrPreopenOnWorker(scratch->probe)) {
                                 downloaded = true;
                                 break;

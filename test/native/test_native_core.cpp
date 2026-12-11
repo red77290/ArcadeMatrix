@@ -6653,6 +6653,64 @@ void test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_pri
     TEST_ASSERT_TRUE(fgtCpp.find("if (needSd) {\n        SdLockGuard sdGuard(pdMS_TO_TICKS(60));") != std::string::npos);
 }
 
+void test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache() {
+    auto expectFirstStem = [](const char* rawSys, const char* canonicalLocal, const char* expectedFirst) {
+        char stems[6][64] = {};
+        const size_t n = engines::PixelcadeArtResolver::collectFastSystemStems(
+            rawSys,
+            canonicalLocal,
+            stems,
+            6U
+        );
+        TEST_ASSERT_TRUE(n >= 1U);
+        TEST_ASSERT_EQUAL_STRING(expectedFirst, stems[0]);
+    };
+
+    // Universal BUILTIN_SYSTEM_MAPS lookup on fast path (no per-system special cases)
+    expectFirstStem("cps1", "sys_cps1", "cps1");
+    expectFirstStem("Capcom Play System 1", "sys_capcom_play_system_1", "cps1");
+    expectFirstStem("Arcade System Capcom Play System II", "sys_capcom_play_system_ii", "cps2");
+    expectFirstStem("Capcom - CPS3", "sys_capcom_-_cps3", "cps3");
+    expectFirstStem("atomiswave", "sys_atomiswave", "atomiswave");
+    expectFirstStem("Sammy Atomiswave", "sys_sammy_atomiswave", "atomiswave");
+    expectFirstStem("neogeo", "sys_neogeo", "default-neogeo");
+    expectFirstStem("megadrive", "sys_megadrive", "default-megadrive");
+    expectFirstStem("naomi2", "sys_naomi2", "naomi2");
+    expectFirstStem("sega_naomi_2", "sys_sega_naomi_2", "naomi2");
+    expectFirstStem("model2", "sys_model2", "default-sega_model_2");
+    expectFirstStem("Sega Model 2", "sys_sega_model_2", "default-sega_model_2");
+    expectFirstStem("Sega Model 3", "sys_sega_model_3", "default-sega_model_3");
+    expectFirstStem("32x", "sys_32x", "default-sega32x");
+    expectFirstStem("sammy", "sys_sammy", "default-zsammy");
+    expectFirstStem("colecovision", "sys_colecovision", "colecovision");
+    expectFirstStem("vsc", "sys_vsc", "default-zvsc");
+    expectFirstStem("c210", "sys_c210", "default-zc210");
+
+    // Legacy `default-zcps1` / `default-sammy_atomiswave` must sit within top 3 mapped stems
+    {
+        char stems[6][64] = {};
+        const size_t n = engines::PixelcadeArtResolver::collectFastSystemStems("Capcom Play System 1", "sys_cps1", stems, 6U);
+        TEST_ASSERT_TRUE(n >= 3U);
+        TEST_ASSERT_EQUAL_STRING("default-zcps1", stems[2]);
+    }
+    {
+        char stems[6][64] = {};
+        const size_t n = engines::PixelcadeArtResolver::collectFastSystemStems("Sammy Atomiswave", "sys_atomiswave", stems, 6U);
+        TEST_ASSERT_TRUE(n >= 3U);
+        TEST_ASSERT_EQUAL_STRING("default-sammy_atomiswave", stems[2]);
+    }
+
+    // Unmapped custom system still falls back cleanly to raw/default/canonical local stem
+    expectFirstStem("my_custom_arcade", "sys_my_custom_arcade", "my_custom_arcade");
+
+    // FrontendSyncEngine uses collectFastSystemStems() in BOTH handleSystemEvent() (S3) and processWorkerArtJob() (esp32dev)
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const size_t firstUse = syncCpp.find("engines::PixelcadeArtResolver::collectFastSystemStems(");
+    TEST_ASSERT_TRUE(firstUse != std::string::npos);
+    const size_t secondUse = syncCpp.find("engines::PixelcadeArtResolver::collectFastSystemStems(", firstUse + 1U);
+    TEST_ASSERT_TRUE(secondUse != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6781,6 +6839,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_zero_pinned_dram_on_inactive_engines_and_services);
     RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
     RUN_TEST(test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_priority);
+    RUN_TEST(test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache);
 
     return UNITY_END();
 }

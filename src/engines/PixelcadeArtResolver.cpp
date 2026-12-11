@@ -339,6 +339,169 @@ std::vector<PixelcadeSystemVariant> PixelcadeArtResolver::getSystemNameVariants(
     return buildSystemNameVariantsImpl(nullptr, rawSystem);
 }
 
+namespace {
+
+void pushUniqueFastStem(char (*outStems)[64], size_t& count, size_t maxStems, const char* src, size_t len) {
+    if (!outStems || !src || count >= maxStems) return;
+    while (len > 0U && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) {
+        ++src;
+        --len;
+    }
+    while (len > 0U && (src[len - 1U] == ' ' || src[len - 1U] == '\t' || src[len - 1U] == '\r' || src[len - 1U] == '\n')) {
+        --len;
+    }
+    if (len == 0U || len >= 64U) return;
+    for (size_t i = 0U; i < count; ++i) {
+        if (strEqIgnoreCaseLen(src, len, outStems[i])) {
+            return;
+        }
+    }
+    memcpy(outStems[count], src, len);
+    outStems[count][len] = '\0';
+    ++count;
+}
+
+bool appendBuiltinFastTargetsForKey(const char* key, char (*outStems)[64], size_t& count, size_t maxStems) {
+    if (!key || key[0] == '\0' || count >= maxStems) return false;
+    for (size_t i = 0U; BUILTIN_SYSTEM_MAPS[i].key != nullptr; ++i) {
+        if (strEqIgnoreCase(key, BUILTIN_SYSTEM_MAPS[i].key)) {
+            const char* cur = BUILTIN_SYSTEM_MAPS[i].targets;
+            while (cur && *cur != '\0' && count < maxStems) {
+                const char* comma = strchr(cur, ',');
+                const size_t tLen = comma ? static_cast<size_t>(comma - cur) : strlen(cur);
+                pushUniqueFastStem(outStems, count, maxStems, cur, tLen);
+                cur = comma ? (comma + 1) : (cur + tLen);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool lookupBuiltinFastNormalized(const char* raw, char (*outStems)[64], size_t& count, size_t maxStems) {
+    if (!raw || raw[0] == '\0' || count >= maxStems) return false;
+    while (*raw == ' ' || *raw == '\t' || *raw == '\r' || *raw == '\n') ++raw;
+    size_t len = strlen(raw);
+    while (len > 0U && (raw[len - 1U] == ' ' || raw[len - 1U] == '\t' || raw[len - 1U] == '\r' || raw[len - 1U] == '\n')) {
+        --len;
+    }
+    if (len == 0U) return false;
+
+    char rawLower[96];
+    const size_t rLen = (len < sizeof(rawLower) - 1U) ? len : (sizeof(rawLower) - 1U);
+    for (size_t i = 0U; i < rLen; ++i) {
+        rawLower[i] = asciiLower(raw[i]);
+    }
+    rawLower[rLen] = '\0';
+
+    char normSpace[96];
+    for (size_t i = 0U; i < rLen; ++i) {
+        const char c = rawLower[i];
+        normSpace[i] = (c == '_' || c == '-') ? ' ' : c;
+    }
+    normSpace[rLen] = '\0';
+
+    static const char* const kPrefixes[] = {
+        "arcade manufacturer ",
+        "arcade system ",
+        "arcade genre ",
+        "arcade collection ",
+        "manufacturer ",
+        "system ",
+        "genre ",
+        "collection "
+    };
+    const char* cleanPtr = rawLower;
+    for (const char* p : kPrefixes) {
+        const size_t pLen = strlen(p);
+        if (rLen > pLen && memcmp(normSpace, p, pLen) == 0) {
+            cleanPtr = rawLower + pLen;
+            while (*cleanPtr == ' ' || *cleanPtr == '_' || *cleanPtr == '-') ++cleanPtr;
+            break;
+        }
+    }
+
+    char cleanSpaced[96];
+    char cleanNospace[96];
+    char cleanUnderscore[96];
+    char cleanKebab[96];
+    size_t spW = 0U, nsW = 0U, unW = 0U, kbW = 0U;
+    bool prevSp = true;
+    for (const char* p = cleanPtr; *p != '\0'; ++p) {
+        const char c = *p;
+        if (c == ' ' || c == '_' || c == '-') {
+            if (!prevSp && spW + 1U < sizeof(cleanSpaced)) {
+                cleanSpaced[spW++] = ' ';
+                prevSp = true;
+            }
+            if (unW + 1U < sizeof(cleanUnderscore)) cleanUnderscore[unW++] = '_';
+            if (kbW + 1U < sizeof(cleanKebab)) cleanKebab[kbW++] = '-';
+        } else {
+            if (spW + 1U < sizeof(cleanSpaced)) cleanSpaced[spW++] = c;
+            if (nsW + 1U < sizeof(cleanNospace)) cleanNospace[nsW++] = c;
+            if (unW + 1U < sizeof(cleanUnderscore)) cleanUnderscore[unW++] = c;
+            if (kbW + 1U < sizeof(cleanKebab)) cleanKebab[kbW++] = c;
+            prevSp = false;
+        }
+    }
+    while (spW > 0U && cleanSpaced[spW - 1U] == ' ') --spW;
+    cleanSpaced[spW] = '\0';
+    cleanNospace[nsW] = '\0';
+    cleanUnderscore[unW] = '\0';
+    cleanKebab[kbW] = '\0';
+
+    bool matched = false;
+    const char* keys[6] = { rawLower, cleanPtr, cleanSpaced, cleanNospace, cleanUnderscore, cleanKebab };
+    for (const char* k : keys) {
+        if (appendBuiltinFastTargetsForKey(k, outStems, count, maxStems)) {
+            matched = true;
+        }
+    }
+    return matched;
+}
+
+} // namespace
+
+size_t PixelcadeArtResolver::collectFastSystemStems(
+    const char* rawSystem,
+    const char* canonicalLocalStem,
+    char (*outStems)[64],
+    size_t maxStems
+) {
+    if (!outStems || maxStems == 0U) return 0U;
+    size_t count = 0U;
+
+    if (rawSystem && rawSystem[0] != '\0') {
+        const bool matched = lookupBuiltinFastNormalized(rawSystem, outStems, count, maxStems);
+        if (!matched) {
+            // Generic composite separator ("Manufacturer - System" -> "System"), zero special cases.
+            const char* dashSep = strstr(rawSystem, " - ");
+            if (dashSep && dashSep[3] != '\0') {
+                (void)lookupBuiltinFastNormalized(dashSep + 3, outStems, count, maxStems);
+            }
+        }
+    }
+
+    // Append sanitized raw/default/canonical local stems after BUILTIN_SYSTEM_MAPS targets
+    // so unmapped or custom systems still resolve directly without extra FAT32 walks.
+    const char* localSrc = canonicalLocalStem;
+    if (localSrc && strncmp(localSrc, "sys_", 4) == 0 && localSrc[4] != '\0') {
+        localSrc += 4;
+    }
+    if (localSrc && localSrc[0] != '\0') {
+        pushUniqueFastStem(outStems, count, maxStems, localSrc, strlen(localSrc));
+        char defBuf[72];
+        const int n = snprintf(defBuf, sizeof(defBuf), "default-%s", localSrc);
+        if (n > 0 && static_cast<size_t>(n) < sizeof(defBuf)) {
+            pushUniqueFastStem(outStems, count, maxStems, defBuf, static_cast<size_t>(n));
+        }
+    }
+    if (canonicalLocalStem && canonicalLocalStem[0] != '\0') {
+        pushUniqueFastStem(outStems, count, maxStems, canonicalLocalStem, strlen(canonicalLocalStem));
+    }
+    return count;
+}
+
 #if AM_CAP_PSRAM_FEATURES
 std::vector<PixelcadeSystemVariant> PixelcadeArtResolver::getSystemNameVariantsMapped(
     const std::map<String, std::vector<String>>& mappings,
