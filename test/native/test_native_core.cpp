@@ -5416,12 +5416,31 @@ void test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handof
     checkSearch("homebrew_missing_rom.png", false);
     checkSearch("zzzz_after_last.png", false);
 
-    // 2. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync & CAS worker handoff
+    // 2. Dynamic `_folders.txt` manifest lookup unblocks newly populated systems (`msx`, `pico8`) in O(log N)
+    const std::string foldersManifest = "3do\nconsole\ngenesis\nmame\nmsx\npico8\nsnes\n";
+    auto checkFolderManifest = [&](const char* folderName, bool expected) {
+        MemCatalogCtx fctx{
+            reinterpret_cast<const uint8_t*>(foldersManifest.data()),
+            static_cast<uint32_t>(foldersManifest.size()),
+            0U
+        };
+        const bool got = PixelcadeArtResolver::binarySearchExactCatalogLine(
+            fctx.size, &MemCatalogCtx::readAt, &fctx, folderName
+        );
+        TEST_ASSERT_EQUAL_MESSAGE(expected, got, folderName);
+    };
+    checkFolderManifest("msx", true);
+    checkFolderManifest("pico8", true);
+    checkFolderManifest("console", true);
+    checkFolderManifest("zxspectrum", false);
+
+    // 3. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync, CAS worker handoff & dynamic `_folders.txt`
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("NON_PSRAM_WORKER_IDLE_MS = 15000U") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_workerExited.compare_exchange_strong") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("binarySearchCatalogForGameJob") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("ensureFolderCatalogCachedOnWorker(\"_folders\"") != std::string::npos);
 }
 
 void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {

@@ -4103,8 +4103,10 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         return;
     }
 
-    const bool primaryEmpty = isKnownEmptyPixelcadeFolder(primaryFolder.c_str());
-    const bool secondaryEmpty = secondaryFolder.isEmpty() || isKnownEmptyPixelcadeFolder(secondaryFolder.c_str());
+    const bool primaryEmpty = primaryFolder.isEmpty() ||
+        isMissingCatalogHashCached(hashArtKey("_catalog", primaryFolder.c_str()));
+    const bool secondaryEmpty = secondaryFolder.isEmpty() ||
+        isMissingCatalogHashCached(hashArtKey("_catalog", secondaryFolder.c_str()));
     const char* effectivePrimary = !primaryEmpty ? primaryFolder.c_str() : secondaryFolder.c_str();
     const char* effectiveSecondary = (!primaryEmpty && !secondaryEmpty) ? secondaryFolder.c_str() : "";
     const char* artStem = localStemBuf[0] != '\0' ? localStemBuf : game.c_str();
@@ -4772,10 +4774,6 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
         outDefinitive404 = true;
         return false;
     }
-    if (isKnownEmptyPixelcadeFolder(folder)) {
-        outDefinitive404 = true;
-        return false;
-    }
 
     const uint32_t catHash = hashArtKey("_catalog", folder);
     if (isMissingCatalogHashCached(catHash)) {
@@ -4788,6 +4786,8 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     char altRootPath[96];
     snprintf(altRootPath, sizeof(altRootPath), "/_catalog/%s.txt", folder);
 
+    // 1. Always check local SD catalog FIRST so offline packs for newly populated systems
+    //    (msx, zxspectrum, thomson, pico8, x68000...) resolve immediately on both esp32dev & S3.
     bool sdChecked = false;
     {
         SdLockGuard guard(pdMS_TO_TICKS(500));
@@ -4819,11 +4819,62 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     (void)reqId;
     (void)session;
     outDefinitive404 = sdChecked;
+    if (sdChecked) {
+        recordMissingCatalogHash(catHash);
+    }
     return false;
 #else
     if (!syncHasPsram() || WiFi.status() != WL_CONNECTED) {
         outDefinitive404 = sdChecked;
         return false;
+    }
+
+    // 2. Dynamic `_catalog/_folders.txt` gate (0 B persistent RAM, O(log N) on-disk binary search):
+    //    automatically discovers newly populated Pixelcade folders with zero 404 requests.
+    if (strcmp(folder, "_folders") != 0) {
+        bool foldersDef404 = false;
+        char foldersPath[96] = "";
+        if (ensureFolderCatalogCachedOnWorker("_folders", reqId, session, foldersDef404, foldersPath, sizeof(foldersPath)) &&
+            foldersPath[0] != '\0') {
+            bool listedInManifest = false;
+            bool manifestReadable = false;
+            {
+                SdLockGuard guard(pdMS_TO_TICKS(500));
+                if (guard) {
+                    FsFile mf = sd.open(foldersPath, FILE_OPEN_READ);
+                    if (mf) {
+                        const size_t rawSz = mf.size();
+                        const uint32_t mfSize = (rawSz > 0x3FFFFFFFU) ? 0U : static_cast<uint32_t>(rawSz);
+                        if (mfSize >= 2U) {
+                            manifestReadable = true;
+                            struct FolderManifestBridge {
+                                FsFile* file;
+                                static size_t readAt(void* rawCtx, uint32_t offset, uint8_t* dst, size_t len) {
+                                    FolderManifestBridge* b = static_cast<FolderManifestBridge*>(rawCtx);
+                                    if (!b || !b->file || !*(b->file) || len == 0U) return 0U;
+                                    if (!b->file->seek(offset)) return 0U;
+                                    const int n = b->file->read(dst, len);
+                                    return (n > 0) ? static_cast<size_t>(n) : 0U;
+                                }
+                            } mBridge{&mf};
+                            listedInManifest = engines::PixelcadeArtResolver::binarySearchExactCatalogLine(
+                                mfSize, &FolderManifestBridge::readAt, &mBridge, folder
+                            );
+                        }
+                        mf.close();
+                    }
+                }
+            }
+            if (manifestReadable && !listedInManifest) {
+                outDefinitive404 = true;
+                recordMissingCatalogHash(catHash);
+                return false;
+            }
+        } else if (isKnownEmptyPixelcadeFolder(folder)) {
+            outDefinitive404 = true;
+            recordMissingCatalogHash(catHash);
+            return false;
+        }
     }
 
     struct ArtNetBusyGuard {
