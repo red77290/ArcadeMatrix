@@ -3847,9 +3847,9 @@ void probeLocalMarqueeArtOnSd(
     const bool preferCompactSecondaryOnSd =
         !secondaryFolder.isEmpty() && primaryFolder.equalsIgnoreCase("mame");
     const char* candFolders[4] = {
+        cleanSystem.c_str(),
         preferCompactSecondaryOnSd ? secondaryFolder.c_str() : primaryFolder.c_str(),
         preferCompactSecondaryOnSd ? primaryFolder.c_str() : secondaryFolder.c_str(),
-        cleanSystem.c_str(),
         nullptr
     };
     const char* candStems[3] = {
@@ -4468,6 +4468,13 @@ void FrontendSyncEngine::processWorkerArtJob(
         preferSecondaryFirst ? job.secondaryFolder : job.primaryFolder,
         hasSecondary ? (preferSecondaryFirst ? job.primaryFolder : job.secondaryFolder) : nullptr
     };
+
+    if (!hasPsram && !job.isSystem && !job.skipArtLookup && !downloaded && job.cleanSystem[0] != '\0') {
+        // Probe exact Recalbox / Batocera folder on SD first (0-fallback custom Showcase marquee packs)
+        if (probeDirectGameFolderOnSd(job.cleanSystem)) {
+            downloaded = true;
+        }
+    }
 
     const size_t maxArtFolders = job.skipArtLookup ? 0U : 2U;
     for (size_t fi = 0U; fi < maxArtFolders && !downloaded; ++fi) {
