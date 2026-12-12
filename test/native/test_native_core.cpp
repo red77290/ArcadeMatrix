@@ -13,6 +13,7 @@
 #include "core/drawing/DmdMediaMeta.h"
 #include "core/drawing/LitePngDecoder.h"
 #include "core/drawing/MarqueeFitGeometry.h"
+#include "core/drawing/ArcadeFallbackBannerStyle.h"
 #include "core/net/DmdzStreamClient.h"
 #include "core/net/RawMqttSocket.h"
 #include "core/net/ShowcaseDiscovery.h"
@@ -5416,12 +5417,31 @@ void test_pixelcade_binary_search_sorted_catalog_and_esp32dev_sync_worker_handof
     checkSearch("homebrew_missing_rom.png", false);
     checkSearch("zzzz_after_last.png", false);
 
-    // 2. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync & CAS worker handoff
+    // 2. Dynamic `_folders.txt` manifest lookup unblocks newly populated systems (`msx`, `pico8`) in O(log N)
+    const std::string foldersManifest = "3do\nconsole\ngenesis\nmame\nmsx\npico8\nsnes\n";
+    auto checkFolderManifest = [&](const char* folderName, bool expected) {
+        MemCatalogCtx fctx{
+            reinterpret_cast<const uint8_t*>(foldersManifest.data()),
+            static_cast<uint32_t>(foldersManifest.size()),
+            0U
+        };
+        const bool got = PixelcadeArtResolver::binarySearchExactCatalogLine(
+            fctx.size, &MemCatalogCtx::readAt, &fctx, folderName
+        );
+        TEST_ASSERT_EQUAL_MESSAGE(expected, got, folderName);
+    };
+    checkFolderManifest("msx", true);
+    checkFolderManifest("pico8", true);
+    checkFolderManifest("console", true);
+    checkFolderManifest("zxspectrum", false);
+
+    // 3. Structural guards on FrontendSyncEngine.cpp for esp32dev zero-stall sync, CAS worker handoff & dynamic `_folders.txt`
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(syncCpp.find("if (immediate || !hasPsram)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("NON_PSRAM_WORKER_IDLE_MS = 15000U") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_workerExited.compare_exchange_strong") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("binarySearchCatalogForGameJob") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("ensureFolderCatalogCachedOnWorker(\"_folders\"") != std::string::npos);
 }
 
 void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {
@@ -6711,6 +6731,59 @@ void test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache() {
     TEST_ASSERT_TRUE(secondUse != std::string::npos);
 }
 
+void test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract(void) {
+    using namespace core::drawing;
+
+    // 1. Multi-resolution full-panel metrics (YOKO & TATE)
+    const ArcadeBannerMetrics m256 = computeArcadeBannerMetrics(256, 64);
+    TEST_ASSERT_TRUE(m256.use12ptFont);
+    TEST_ASSERT_EQUAL_UINT8(2, m256.scale);
+    TEST_ASSERT_EQUAL_UINT8(4, m256.extrudeDepth);
+    TEST_ASSERT_EQUAL_UINT8(2, m256.railThickness);
+
+    const ArcadeBannerMetrics m128 = computeArcadeBannerMetrics(128, 32);
+    TEST_ASSERT_TRUE(m128.use12ptFont);
+    TEST_ASSERT_EQUAL_UINT8(1, m128.scale);
+    TEST_ASSERT_EQUAL_UINT8(2, m128.extrudeDepth);
+    TEST_ASSERT_EQUAL_UINT8(1, m128.railThickness);
+
+    const ArcadeBannerMetrics mTate64 = computeArcadeBannerMetrics(64, 128);
+    TEST_ASSERT_TRUE(mTate64.use12ptFont);
+    TEST_ASSERT_EQUAL_UINT8(1, mTate64.scale);
+    TEST_ASSERT_EQUAL_UINT8(2, mTate64.extrudeDepth);
+
+    const ArcadeBannerMetrics mTate32 = computeArcadeBannerMetrics(32, 128);
+    TEST_ASSERT_FALSE(mTate32.use12ptFont);
+    TEST_ASSERT_EQUAL_UINT8(1, mTate32.scale);
+    TEST_ASSERT_EQUAL_UINT8(1, mTate32.extrudeDepth);
+
+    // 2. Bi-color arcade face split: top gleam -> gold upper half -> fiery orange-red lower half
+    TEST_ASSERT_EQUAL_UINT16(ArcadeBannerPalette565::topGleam(), pickArcadeFaceColor565(0, 21));
+    TEST_ASSERT_EQUAL_UINT16(ArcadeBannerPalette565::topGold(), pickArcadeFaceColor565(6, 21));
+    TEST_ASSERT_EQUAL_UINT16(ArcadeBannerPalette565::bottomFire(), pickArcadeFaceColor565(12, 21));
+    TEST_ASSERT_TRUE(ArcadeBannerPalette565::topGold() != ArcadeBannerPalette565::bottomFire());
+    TEST_ASSERT_TRUE(ArcadeBannerPalette565::extrudeMid() != ArcadeBannerPalette565::extrudeFar());
+
+    // 3. UTF-8 Latin accent folding & uppercase normalization (zero heap alloc)
+    char buf[64] = {};
+    const size_t n = normalizeArcadeBannerTitle("  Pok\xC3\xA9mon \xE2\x80\x94 \xC3\x89" "dition Sp\xC3\xA9" "ciale  ", buf, sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0U);
+    TEST_ASSERT_EQUAL_STRING("POKEMON - EDITION SPECIALE", buf);
+
+    // 4. Engine contracts: FrontendSyncEngine delegates to displayArcadeMarquee & MessageEngine resets flag on displayMessage
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    const std::string msgCpp = readRepoFileForNativeTest("src/engines/MessageEngine.cpp");
+    const size_t fnStart = syncCpp.find("void FrontendSyncEngine::showCyanTitleBanner(");
+    const size_t fnEnd = syncCpp.find("void FrontendSyncEngine::prepareOrDeferCyanTitleBanner(");
+    TEST_ASSERT_TRUE(fnStart != std::string::npos && fnEnd != std::string::npos && fnEnd > fnStart);
+    const std::string bannerFn = syncCpp.substr(fnStart, fnEnd - fnStart);
+    TEST_ASSERT_TRUE(bannerFn.find("message->displayArcadeMarquee(clean, 0);") != std::string::npos);
+    TEST_ASSERT_TRUE(bannerFn.find("0x07FF") == std::string::npos);
+    TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::displayArcadeMarquee(") != std::string::npos);
+    TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::renderArcade3dMarquee(") != std::string::npos);
+    TEST_ASSERT_TRUE(msgCpp.find("m_arcade3dStyle = false;") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6840,6 +6913,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening);
     RUN_TEST(test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_priority);
     RUN_TEST(test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache);
+    RUN_TEST(test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract);
 
     return UNITY_END();
 }

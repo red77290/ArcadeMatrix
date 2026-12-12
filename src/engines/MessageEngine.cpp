@@ -1,6 +1,14 @@
 #include "MessageEngine.h"
+#include "../core/drawing/ArcadeFallbackBannerStyle.h"
 #include "../core/drawing/MarqueeFitGeometry.h"
 #include "fonts/ArcadeFonts.h"
+
+#ifndef pgm_read_byte
+#define pgm_read_byte(addr) (*(reinterpret_cast<const uint8_t*>(addr)))
+#endif
+#ifndef pgm_read_word
+#define pgm_read_word(addr) (*(reinterpret_cast<const uint16_t*>(addr)))
+#endif
 
 MessageEngine::MessageEngine() : active(false), customFont(nullptr) {}
 
@@ -33,6 +41,7 @@ void MessageEngine::deactivate() {
     pendingFlag = false;
     portEXIT_CRITICAL(&pendingMux);
     active = false;
+    m_arcade3dStyle = false;
     if (m_customAmfPath.length() > 0) {
         fontLoader.unload();
         customFont = nullptr;
@@ -106,6 +115,79 @@ void MessageEngine::onConfigChanged(const EngineConfig* config) {
 }
 
 void MessageEngine::measureCurrentMessage(int matrixW, int matrixH) {
+    if (m_arcade3dStyle) {
+        const core::drawing::ArcadeBannerMetrics m =
+            core::drawing::computeArcadeBannerMetrics(matrixW, matrixH);
+        m_arcadeFont = m.use12ptFont ? &PressStart2P12pt7b : &PressStart2P9pt7b;
+        m_arcadeScale = m.scale;
+        m_arcadeDepth = m.extrudeDepth;
+        m_arcadeRailThickness = m.railThickness;
+        currentMsg.speed = m.scrollSpeedMs;
+        m_renderFont = nullptr;
+
+        int penX = 0;
+        int minX = 32767;
+        int maxX = -32768;
+        int minY = 32767;
+        int maxY = -32768;
+        bool hasGlyphPixels = false;
+
+        const uint16_t first = pgm_read_word(&m_arcadeFont->first);
+        const uint16_t last = pgm_read_word(&m_arcadeFont->last);
+        const GFXglyph* glyphs = m_arcadeFont->glyph;
+        const char* s = currentMsg.text.c_str();
+
+        for (size_t i = 0U; s[i] != '\0'; ++i) {
+            uint8_t c = static_cast<uint8_t>(s[i]);
+            if (c < first || c > last) {
+                c = (first <= ' ' && ' ' <= last) ? static_cast<uint8_t>(' ') : static_cast<uint8_t>(first);
+            }
+            const GFXglyph* g = &glyphs[c - first];
+            const uint8_t gw = pgm_read_byte(&g->width);
+            const uint8_t gh = pgm_read_byte(&g->height);
+            const uint8_t xAdv = pgm_read_byte(&g->xAdvance);
+            const int8_t xo = static_cast<int8_t>(pgm_read_byte(&g->xOffset));
+            const int8_t yo = static_cast<int8_t>(pgm_read_byte(&g->yOffset));
+            if (c != ' ' && gw > 0U && gh > 0U) {
+                const int gx0 = penX + static_cast<int>(xo) * static_cast<int>(m_arcadeScale);
+                const int gx1 = gx0 + static_cast<int>(gw) * static_cast<int>(m_arcadeScale);
+                const int gy0 = static_cast<int>(yo) * static_cast<int>(m_arcadeScale);
+                const int gy1 = gy0 + static_cast<int>(gh) * static_cast<int>(m_arcadeScale);
+                if (gx0 < minX) minX = gx0;
+                if (gx1 > maxX) maxX = gx1;
+                if (gy0 < minY) minY = gy0;
+                if (gy1 > maxY) maxY = gy1;
+                hasGlyphPixels = true;
+            }
+            penX += static_cast<int>(xAdv) * static_cast<int>(m_arcadeScale);
+        }
+
+        if (hasGlyphPixels) {
+            m_boundsX1 = minX;
+            m_boundsY1 = minY;
+            textWidth = (maxX - minX) + static_cast<int>(m_arcadeDepth);
+            textHeight = (maxY - minY) + static_cast<int>(m_arcadeDepth);
+        } else {
+            m_boundsX1 = 0;
+            m_boundsY1 = 0;
+            textWidth = 0;
+            textHeight = 0;
+        }
+
+        const int margin = (matrixW >= 64) ? 4 : 2;
+        m_effectiveDir = (textWidth > (matrixW - margin)) ? ScrollDir::RTL : ScrollDir::STATIC;
+
+        int centeredX = 0;
+        int centeredY = 0;
+        core::drawing::computeTextVisualCenter(
+            matrixW, matrixH, m_boundsX1, m_boundsY1, textWidth, textHeight, currentMsg.offsetY,
+            centeredX, centeredY
+        );
+        cursorX = (m_effectiveDir == ScrollDir::RTL) ? static_cast<float>(matrixW - m_boundsX1) : static_cast<float>(centeredX);
+        cursorY = static_cast<float>(centeredY);
+        return;
+    }
+
     const int sz = (currentMsg.size > 0) ? (int)currentMsg.size : 1;
     m_renderFont = customFont;
 
@@ -170,6 +252,7 @@ void MessageEngine::measureCurrentMessage(int matrixW, int matrixH) {
 }
 
 void MessageEngine::displayMessage(const MessageConfig& config) {
+    m_arcade3dStyle = false;
     currentMsg = config;
     if (currentMsg.size == 0) currentMsg.size = 1;
     active = true;
@@ -181,6 +264,30 @@ void MessageEngine::displayMessage(const MessageConfig& config) {
     m_lastSurfaceW = matrixW;
     m_lastSurfaceH = matrixH;
     m_configuredDir = parseScrollDir(currentMsg.direction);
+    measureCurrentMessage(matrixW, matrixH);
+}
+
+void MessageEngine::displayArcadeMarquee(const String& text, unsigned long timeoutSeconds) {
+    char cleanBuf[128];
+    const size_t len = core::drawing::normalizeArcadeBannerTitle(text.c_str(), cleanBuf, sizeof(cleanBuf));
+    currentMsg.text = (len > 0U) ? String(cleanBuf) : String("UNKNOWN");
+    currentMsg.color = core::drawing::ArcadeBannerPalette565::topGold();
+    currentMsg.size = 1;
+    currentMsg.direction = "none";
+    currentMsg.speed = 24;
+    currentMsg.timeoutSeconds = timeoutSeconds;
+    currentMsg.offsetY = 0;
+
+    m_arcade3dStyle = true;
+    active = true;
+    startTime = millis();
+    lastUpdate = millis();
+
+    int matrixW = matrixDisplay ? matrixDisplay->width() : 128;
+    int matrixH = matrixDisplay ? matrixDisplay->height() : 32;
+    m_lastSurfaceW = matrixW;
+    m_lastSurfaceH = matrixH;
+    m_configuredDir = ScrollDir::STATIC;
     measureCurrentMessage(matrixW, matrixH);
 }
 
@@ -262,10 +369,157 @@ void MessageEngine::update(EngineContext* context) {
     }
 }
 
+void MessageEngine::drawArcadeGfxTextPass(
+    IDrawingSurface* matrix,
+    const GFXfont* font,
+    int scale,
+    int baseX,
+    int baseY,
+    int faceTopY,
+    int faceH,
+    int offsetX,
+    int offsetY,
+    bool bicolorFace,
+    uint16_t solidColor
+) {
+    if (!matrix || !font || scale <= 0) return;
+    const int surfW = matrix->width();
+    const int surfH = matrix->height();
+    const uint16_t first = pgm_read_word(&font->first);
+    const uint16_t last = pgm_read_word(&font->last);
+    const GFXglyph* glyphs = font->glyph;
+    const uint8_t* bitmap = font->bitmap;
+    const char* s = currentMsg.text.c_str();
+
+    int penX = baseX + offsetX;
+    const int penY = baseY + offsetY;
+
+    for (size_t i = 0U; s[i] != '\0'; ++i) {
+        uint8_t c = static_cast<uint8_t>(s[i]);
+        if (c < first || c > last) {
+            c = (first <= ' ' && ' ' <= last) ? static_cast<uint8_t>(' ') : static_cast<uint8_t>(first);
+        }
+        const GFXglyph* g = &glyphs[c - first];
+        const uint8_t xAdv = pgm_read_byte(&g->xAdvance);
+        const int advPx = static_cast<int>(xAdv) * scale;
+
+        if (c != ' ') {
+            const uint8_t gw = pgm_read_byte(&g->width);
+            const uint8_t gh = pgm_read_byte(&g->height);
+            const int8_t xo = static_cast<int8_t>(pgm_read_byte(&g->xOffset));
+            const int8_t yo = static_cast<int8_t>(pgm_read_byte(&g->yOffset));
+            const int gx0 = penX + static_cast<int>(xo) * scale;
+            const int gx1 = gx0 + static_cast<int>(gw) * scale;
+
+            // Fast horizontal cull: skip glyphs completely off-screen
+            if (gw > 0U && gh > 0U && gx1 > 0 && gx0 < surfW) {
+                uint16_t bo = pgm_read_word(&g->bitmapOffset);
+                uint8_t bit = 0U;
+                uint8_t bits = 0U;
+                const int gy0 = penY + static_cast<int>(yo) * scale;
+
+                for (uint8_t yy = 0U; yy < gh; ++yy) {
+                    const int pyBase = gy0 + static_cast<int>(yy) * scale;
+                    for (uint8_t xx = 0U; xx < gw; ++xx) {
+                        if ((bit++ & 7U) == 0U) {
+                            bits = pgm_read_byte(&bitmap[bo++]);
+                        }
+                        if (bits & 0x80U) {
+                            const int px0 = gx0 + static_cast<int>(xx) * scale;
+                            int cx0 = px0;
+                            int cx1 = px0 + scale;
+                            if (cx0 < 0) cx0 = 0;
+                            if (cx1 > surfW) cx1 = surfW;
+                            if (cx1 > cx0) {
+                                for (int sy = 0; sy < scale; ++sy) {
+                                    const int py = pyBase + sy;
+                                    if (py >= 0 && py < surfH) {
+                                        const uint16_t col = bicolorFace
+                                            ? core::drawing::pickArcadeFaceColor565(py - faceTopY, faceH)
+                                            : solidColor;
+                                        if (cx1 - cx0 == 1) {
+                                            matrix->drawPixel(static_cast<int16_t>(cx0), static_cast<int16_t>(py), col);
+                                        } else {
+                                            matrix->drawFastHLine(
+                                                static_cast<int16_t>(cx0),
+                                                static_cast<int16_t>(py),
+                                                static_cast<int16_t>(cx1 - cx0),
+                                                col
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        bits <<= 1;
+                    }
+                }
+            }
+        }
+        penX += advPx;
+        if (penX >= surfW) break;
+    }
+}
+
+void MessageEngine::renderArcade3dMarquee(IDrawingSurface* matrix) {
+    matrix->clear(0);
+    if (!m_arcadeFont || currentMsg.text.length() == 0) return;
+
+    const int surfW = matrix->width();
+    const int surfH = matrix->height();
+    const int baseX = static_cast<int>(roundf(cursorX));
+    const int baseY = static_cast<int>(roundf(cursorY));
+    const int depth = static_cast<int>(m_arcadeDepth);
+    const int faceTopY = baseY + m_boundsY1;
+    const int faceH = (textHeight > depth) ? (textHeight - depth) : textHeight;
+
+    // Top & bottom arcade marquee framing rails
+    if (m_arcadeRailThickness > 0U && surfW > 0 && surfH >= 24) {
+        const uint16_t railCol = core::drawing::ArcadeBannerPalette565::railAccent();
+        const int railH = static_cast<int>(m_arcadeRailThickness);
+        int topRailY = 0;
+        int botRailY = surfH - railH;
+        if (surfH > 64) {
+            topRailY = faceTopY - 6 - railH;
+            if (topRailY < 0) topRailY = 0;
+            botRailY = faceTopY + textHeight + 5;
+            if (botRailY + railH > surfH) botRailY = surfH - railH;
+        }
+        for (int r = 0; r < railH; ++r) {
+            matrix->drawFastHLine(0, static_cast<int16_t>(topRailY + r), static_cast<int16_t>(surfW), railCol);
+            matrix->drawFastHLine(0, static_cast<int16_t>(botRailY + r), static_cast<int16_t>(surfW), railCol);
+        }
+    }
+
+    // Pass 1: Stepped 3D crimson/ruby diagonal extrusion behind the letters
+    for (int d = depth; d >= 1; --d) {
+        const uint16_t extrudeCol = (d == depth && depth >= 2)
+            ? core::drawing::ArcadeBannerPalette565::extrudeFar()
+            : core::drawing::ArcadeBannerPalette565::extrudeMid();
+        drawArcadeGfxTextPass(
+            matrix, m_arcadeFont, static_cast<int>(m_arcadeScale),
+            baseX, baseY, faceTopY, faceH,
+            d, d, false, extrudeCol
+        );
+    }
+
+    // Pass 2: Crisp bi-color metallic gold-top / fiery orange-red-bottom face
+    drawArcadeGfxTextPass(
+        matrix, m_arcadeFont, static_cast<int>(m_arcadeScale),
+        baseX, baseY, faceTopY, faceH,
+        0, 0, true, core::drawing::ArcadeBannerPalette565::topGold()
+    );
+}
+
 void MessageEngine::render(EngineContext* context) {
     if (!active) return;
     auto* matrix = context ? context->getSurface() : nullptr;
     if (!matrix) return;
+
+    if (m_arcade3dStyle) {
+        renderArcade3dMarquee(matrix);
+        return;
+    }
 
     matrix->fillScreen(0);
     matrix->setFont(m_renderFont);
