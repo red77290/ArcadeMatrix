@@ -4,6 +4,22 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.24] - 2026-12-12
+
+### Fixed
+- **Reliable Post-Update Cloudflare OTA Telemetry Check-In (`data/index.html`)**:
+  - Moved silent startup OTA check-in into `loadVersion()` so it runs on WebUI open regardless of the active tab (previously only ran inside `initOta()` when opening the `System` tab), reusing the already-fetched `/api/version` payload with zero extra ESP32 requests.
+  - Added `am_last_ota_check_ver` alongside `am_last_ota_check_ts` in `localStorage` and only persists both on a successful Cloudflare Worker response: any firmware upgrade (Auto-OTA, manual `.bin` upload, or USB Web Installer) now immediately bypasses the 12-hour cooldown on the first WebUI open and reports the new version.
+
+### Added
+- **Clickable Update Notification & Persistent Sidebar Update Badge (`data/index.html`)**:
+  - Extended `showToast()` with clickable action support and added a persistent `#sidebar-ota-badge` (`⬆ vX.Y.Z`) in parity with `ArcadeMatrix_RPI`.
+  - When a newer release is detected at startup, displays a localized (EN/FR/ES) clickable notification toast and sidebar badge that redirect directly to **System → Updates** with the release details and **Download & Install** button pre-populated.
+
+### Improved
+- **Lossless `WebUI.h` PROGMEM Compaction (`scripts/build_webui.py`)**:
+  - Strips redundant leaf text inside verified `[data-i18n]` HTML tags (populated synchronously at `DOMContentLoaded` via `setLanguage()`), minifies inline `style="..."` attributes, and derives `ENGINE_META_MAP` from `COMPILED_ENGINE_CATALOG` — saving **~3.6 KB** of `esp32dev` Dual-OTA Flash (`WebUI.h`: `136,053 B → 132,437 B`).
+
 ## [4.3.23] - 2026-12-12
 
 ### Added

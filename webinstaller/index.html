@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.23",
+      latest_version: "v4.3.24",
       posts: [
+        {
+          version: "v4.3.24",
+          date: "2026-12-12",
+          tags: ["FIX", "NEW"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.24",
+          title: {
+            en: "Clickable Update Notifications, Instant Post-Upgrade Telemetry & +3.6 KB Flash Headroom",
+            fr: "Notification Cliquable de Mise à Jour, Télémétrie Post-MAJ Fiabilisée & +3,6 Ko de Flash Libérés",
+            es: "Notificación Clicable de Actualización, Telemetría Post-Actualización Fiable y +3,6 KB de Flash"
+          },
+          summary: {
+            en: "Runs the automatic OTA check from any WebUI tab on startup, immediately reports firmware upgrades to Cloudflare stats without waiting for the 12-hour cooldown, adds a clickable update toast + sidebar badge redirecting straight to System -> Updates, and frees 3.6 KB of esp32dev Flash via lossless WebUI.h compaction.",
+            fr: "Lance la vérification OTA automatique dès l'ouverture de la WebUI sur n'importe quel onglet, remonte immédiatement la nouvelle version aux stats Cloudflare sans attendre 12 h, ajoute une notification cliquable et un badge latéral redirigeant vers Système -> Mises à jour, et libère 3,6 Ko de Flash esp32dev via compression WebUI.h sans perte.",
+            es: "Ejecuta la comprobación OTA automática al abrir la WebUI desde cualquier pestaña, registra al instante las actualizaciones en las estadísticas de Cloudflare sin esperar 12 h, añade una notificación clicable y una insignia lateral hacia Sistema -> Actualizaciones y libera 3,6 KB de Flash en esp32dev."
+          },
+          before_after: {
+            before: {
+              en: "Silent OTA checks only ran when opening the System tab, stayed blocked for 12 hours after a pre-update check even when the firmware version changed, and showed a non-clickable English-only toast.",
+              fr: "La vérification OTA silencieuse ne se lançait que dans l'onglet Système, restait bloquée 12 h après un clic avant MAJ même après changement de version, et affichait un toast non cliquable en anglais.",
+              es: "La comprobación OTA silenciosa solo corría al abrir la pestaña Sistema, quedaba bloqueada 12 h tras comprobar antes de actualizar aunque cambiara la versión y mostraba un aviso no clicable."
+            },
+            after: {
+              en: "Any version change bypasses the 12h timer on the first WebUI load across all tabs, and new releases show a localized EN/FR/ES clickable toast + persistent sidebar badge jumping straight to System -> Updates with Download & Install ready.",
+              fr: "Tout changement de version contourne le verrou de 12 h dès l'ouverture de la WebUI (tous onglets confondus), et chaque nouvelle release affiche un toast cliquable EN/FR/ES + badge latéral ouvrant directement Système -> Mises à jour avec le bouton Installer prêt.",
+              es: "Cualquier cambio de versión omite el temporizador de 12 h al abrir la WebUI en cualquier pestaña, y las nuevas versiones muestran un aviso clicable EN/FR/ES + insignia lateral hacia Sistema -> Actualizaciones con el botón Instalar listo."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Post-Update Cloudflare Check-In) — Tracks `am_last_ota_check_ver` alongside `am_last_ota_check_ts` (saved only on Worker HTTP 200) and triggers from `loadVersion()` on any tab so Auto-OTA, manual upload, and USB Web Installer upgrades report immediately.",
+              "NEW (Clickable Update Notification & Sidebar Badge) — Localized EN/FR/ES clickable toast + `#sidebar-ota-badge` redirecting straight to `System -> Updates` with the release card pre-loaded.",
+              "PERF (Lossless `WebUI.h` Compaction) — Frees `3.6 KB` of Dual-OTA Flash on `esp32dev` (`WebUI.h`: `136,053 B -> 132,437 B`) with synchronous `DOMContentLoaded` i18n initialization."
+            ],
+            fr: [
+              "FIX (Télémétrie Post-MAJ Cloudflare) — Mémorise `am_last_ota_check_ver` avec `am_last_ota_check_ts` (uniquement sur HTTP 200 du Worker) et déclenche le check depuis `loadVersion()` sur tous les onglets (Auto-OTA, upload manuel, Web Installer USB).",
+              "NEW (Notification Cliquable & Badge Latéral) — Toast cliquable EN/FR/ES + badge `#sidebar-ota-badge` redirigeant directement vers `Système -> Mises à jour` avec la fiche de release pré-chargée.",
+              "PERF (Compression `WebUI.h` Sans Perte) — Libère `3,6 Ko` de Flash Dual-OTA sur `esp32dev` (`WebUI.h` : `136 053 o -> 132 437 o`) avec initialisation i18n synchrone au chargement."
+            ],
+            es: [
+              "FIX (Telemetría Post-Actualización Cloudflare) — Guarda `am_last_ota_check_ver` junto a `am_last_ota_check_ts` (solo tras HTTP 200 del Worker) desde `loadVersion()` en cualquier pestaña (Auto-OTA, subida manual y Web Installer USB).",
+              "NEW (Notificación Clicable e Insignia Lateral) — Aviso clicable EN/FR/ES + insignia `#sidebar-ota-badge` que abre directamente `Sistema -> Actualizaciones` con la versión lista para instalar.",
+              "PERF (Compactación `WebUI.h` Sin Pérdida) — Libera `3,6 KB` de Flash Dual-OTA en `esp32dev` (`WebUI.h`: `136.053 B -> 132.437 B`) con inicialización i18n síncrona."
+            ]
+          }
+        },
         {
           version: "v4.3.23",
           date: "2026-12-12",

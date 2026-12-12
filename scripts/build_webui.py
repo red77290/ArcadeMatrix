@@ -301,12 +301,38 @@ def _pack_i18n_translations_lossless(content):
     except FileNotFoundError:
         pass
 
-    return content[:decl_start] + packed_stmt + content[end_pos:]
+    return content[:decl_start] + packed_stmt + content[end_pos:], set(en_map.keys())
 
 def minify_webui(content):
-    content = _pack_i18n_translations_lossless(content)
+    packed_res = _pack_i18n_translations_lossless(content)
+    if isinstance(packed_res, tuple):
+        content, verified_i18n_keys = packed_res
+    else:
+        content, verified_i18n_keys = packed_res, set()
     # Strip HTML comments (preserves potential conditional comments)
     content = re.sub(r'<!--(?!\s*#(?:[if|endif|else|elif]))[\s\S]*?-->', '', content)
+    # Strip redundant leaf text inside HTML tags whose data-i18n key is verified in EN/FR/ES
+    # (`setLanguage()` populates all `[data-i18n]` synchronously on DOMContentLoaded).
+    if verified_i18n_keys:
+        script_idx = content.find('<script')
+        if script_idx > 0:
+            html_head_body = content[:script_idx]
+            def _strip_leaf_i18n(m):
+                open_tag, key, text, close_tag = m.group(1), m.group(2), m.group(3), m.group(4)
+                if key in verified_i18n_keys and '<' not in text and '>' not in text and not open_tag.lower().startswith('<title'):
+                    return f'{open_tag}{close_tag}'
+                return m.group(0)
+            html_head_body = re.sub(
+                r'(<[a-zA-Z0-9]+\b[^>]*\bdata-i18n="([A-Za-z0-9_]+)"[^>]*>)([^<]+)(</[a-zA-Z0-9]+>)',
+                _strip_leaf_i18n,
+                html_head_body,
+            )
+            html_head_body = re.sub(
+                r'style="([^"]+)"',
+                lambda m: 'style="' + re.sub(r'\s*([:;])\s*', r'\1', re.sub(r'\s+', ' ', m.group(1).strip())).rstrip(';') + '"',
+                html_head_body,
+            )
+            content = html_head_body + content[script_idx:]
     # Minify CSS inside style tags
     def replace_style(match):
         attrs = match.group(1)
@@ -331,20 +357,18 @@ def minify_webui(content):
 # Compile-Time Dynamic Engine Catalog & Theme Extraction
 script_dir = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.path.abspath("scripts")
 sys.path.insert(0, script_dir)
-from extract_engine_catalog import extract_engine_catalog, extract_themes, extract_engine_meta_map
+from extract_engine_catalog import extract_engine_catalog, extract_themes
 
 engine_catalog = extract_engine_catalog(os.path.join(repo_dir, "src", "engines"))
 themes = extract_themes(os.path.join(repo_dir, "src", "api", "WebServerAPI.cpp"))
-engine_meta_map = extract_engine_meta_map(engine_catalog)
 
 catalog_json = json.dumps(engine_catalog, separators=(',', ':'))
 themes_json = json.dumps(themes, separators=(',', ':'))
-meta_map_json = json.dumps(engine_meta_map, separators=(',', ':'))
 
 injections = (
     f"window.COMPILED_ENGINE_CATALOG = {catalog_json};\n"
     f"window.COMPILED_THEMES = {themes_json};\n"
-    f"window.ENGINE_META_MAP = {meta_map_json};"
+    "window.ENGINE_META_MAP = Object.fromEntries(window.COMPILED_ENGINE_CATALOG.map(e => [e.metadata.id, { name: e.metadata.name, category: e.metadata.category, version: e.metadata.version }]));"
 )
 
 if "/* [[COMPILED_ENGINE_CATALOG]] */" in html_text:

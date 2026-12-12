@@ -1341,6 +1341,7 @@ select.input option {
       <div class="logo">
         <h2>🎮 ArcadeMatrix</h2>
         <span id="version-tag" class="version-badge">--</span>
+        <span id="sidebar-ota-badge" class="badge badge-accent" style="display: none; cursor: pointer; margin-left: 0.35rem; font-size: 0.7rem;" onclick="openOtaUpdateScreen()" data-i18n="ota_update_available">Update Available</span>
       </div>
       <ul class="nav-links">
         <li class="nav-item active" data-page="dashboard">
@@ -3998,6 +3999,7 @@ const translations = {
     recalbox_os_auto: "Auto-Detect (Remote Scan)",
     ota_1click_badge: "1-Click OTA",
     ota_update_available: "Update Available",
+    ota_update_toast: "🎉 Update v{ver} available — click to update",
     ota_downloading_github: "Downloading from GitHub...",
     ota_offline_badge: "Offline / Custom",
   },
@@ -5155,6 +5157,7 @@ const translations = {
     recalbox_os_auto: "Détection Auto (Scan Distant)",
     ota_1click_badge: "OTA en 1 Clic",
     ota_update_available: "Mise à jour disponible",
+    ota_update_toast: "🎉 Mise à jour v{ver} disponible — cliquer pour mettre à jour",
     ota_downloading_github: "Téléchargement depuis GitHub...",
     ota_offline_badge: "Hors ligne / Personnalisé",
   },
@@ -6312,6 +6315,7 @@ const translations = {
     recalbox_os_auto: "Detección Auto (Escaneo Remoto)",
     ota_1click_badge: "OTA en 1 Clic",
     ota_update_available: "Actualización disponible",
+    ota_update_toast: "🎉 Actualización v{ver} disponible — haz clic para actualizar",
     ota_downloading_github: "Descargando desde GitHub...",
     ota_offline_badge: "Sin conexión / Personalizado",
   }
@@ -6492,19 +6496,27 @@ function setLanguage(lang) {
 pubFn();
 
 function pubFn() {
-  window.showToast = function(message, type = 'info') {
+  window.showToast = function(message, type = 'info', opts = null) {
     const container = document.getElementById('toast-container');
     if (!container) return;
 
     const toast = document.createElement('div');
     toast.className = `toast toast-${type}`;
     toast.textContent = message;
+    if (opts && typeof opts.onClick === 'function') {
+      toast.style.cursor = 'pointer';
+      toast.style.borderColor = 'var(--accent)';
+      toast.addEventListener('click', () => {
+        toast.remove();
+        opts.onClick();
+      });
+    }
 
     container.appendChild(toast);
 
     setTimeout(() => {
       toast.remove();
-    }, 3500);
+    }, (opts && opts.duration) || 3500);
   };
 }
 
@@ -9542,6 +9554,11 @@ window.switchSystemTab = function(tabId) {
   }
 };
 
+window.openOtaUpdateScreen = function() {
+  switchPage('system');
+  window.switchSystemTab('ota');
+};
+
 window.switchMqttSubTab = function(subTabId) {
   const subBar = document.querySelector('#sys-tab-mqtt .mqtt-subtabs');
   document.querySelectorAll('#sys-tab-mqtt .mqtt-subtabs .tab-btn').forEach(btn => {
@@ -9652,9 +9669,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 2. initNavigation + initQuickMqttControls + loadVersion populate the active tab.
   // 3. Preload the Display ("Affichage") catalog, instances, rotation, MQTT sync state, and Showcase server endpoint
   //    during the initial WEBUI_SYNC pause window so later tab switches require zero heavy ESP32 I/O.
+  const _initLang = localStorage.getItem('lang') || (['en', 'fr', 'es'].includes((navigator.language || '').split('-')[0]) ? navigator.language.split('-')[0] : 'en');
+  setLanguage(_initLang);
   await initHardwareCapabilities();
   initQuickMqttControls();
   initNavigation();
+  initOta();
   loadVersion();
   (async () => {
     try {
@@ -9794,6 +9814,7 @@ async function loadVersion() {
     if (otaArch) otaArch.textContent = (data.arch || 'esp32').toUpperCase();
     if (otaPart && data.partition) otaPart.textContent = data.partition;
     if (otaCommit && data.git_commit) otaCommit.textContent = `(${data.git_commit})`;
+    if (typeof window.runSilentOtaCheck === 'function') window.runSilentOtaCheck(data);
   } catch (e) {
     console.error('Failed to load version:', e);
   }
@@ -10146,18 +10167,31 @@ function initOta() {
     }
   }
 
+  const sidebarOtaBadge = document.getElementById('sidebar-ota-badge');
+
   async function fetchOtaReleases(sysInfo) {
     const info = sysInfo || await API.get('/api/version').catch(() => ({ version: '4.3.5', arch: 'esp32', board_env: '' }));
+    const curVer = String(info.version || '').trim().replace(/^[vV]/, '');
     const params = new URLSearchParams({ p: 'esp32' });
-    if (info.ota_auto_check !== false) {
+    const sendMetrics = info.ota_auto_check !== false;
+    if (sendMetrics) {
       params.set('id', resolveInstallUuid(info.install_id));
-      params.set('v', info.version || '');
+      params.set('v', curVer);
       params.set('hw', info.board_env || info.arch || 'esp32dev');
       params.set('res', info.res || '128x32');
     }
     try {
       const r = await fetch(`${OTA_WORKER_URL}?${params.toString()}`, { signal: AbortSignal.timeout(4500) });
-      if (r.ok) return await r.json();
+      if (r.ok) {
+        const parsed = await r.json();
+        if (sendMetrics && curVer && curVer !== '--') {
+          try {
+            localStorage.setItem('am_last_ota_check_ts', String(Date.now()));
+            localStorage.setItem('am_last_ota_check_ver', curVer);
+          } catch (_) {}
+        }
+        return parsed;
+      }
     } catch (_) {}
     const r = await fetch(GITHUB_RELEASES_URL);
     if (!r.ok) throw new Error(`GitHub API error ${r.status}`);
@@ -10175,123 +10209,123 @@ function initOta() {
     });
   }
 
-  // Silent background OTA check (at most 1x per 12h when enabled)
-  setTimeout(async () => {
-    try {
-      const sysInfo = await API.get('/api/version').catch(() => null);
-      if (!sysInfo) return;
-      if (otaAutoChk && sysInfo.ota_auto_check !== undefined) {
-        otaAutoChk.checked = !!sysInfo.ota_auto_check;
-      }
-      if (sysInfo.ota_auto_check === false) return;
-      const lastCheck = parseInt(localStorage.getItem('am_last_ota_check_ts') || '0', 10) || 0;
-      if (Date.now() - lastCheck < 12 * 3600 * 1000) return;
-      localStorage.setItem('am_last_ota_check_ts', String(Date.now()));
-      const releases = await fetchOtaReleases(sysInfo);
-      if (Array.isArray(releases) && releases.length > 0) {
-        const latestVer = String(releases[0].tag_name || '').replace(/^[vV]/, '');
-        if (isSemVerLower(sysInfo.version || '3.0.0', latestVer)) {
-          window.showToast(`🎉 Firmware update v${latestVer} is available in the OTA tab!`, 'info');
+  function applyOtaReleases(sysInfo, releases, isSilent) {
+    if (!Array.isArray(releases) || !releases.length) {
+      if (!isSilent) throw new Error('No releases found on GitHub');
+      return;
+    }
+    const currentVer = String(sysInfo.version || '3.0.0').trim().replace(/^[vV]/, '');
+    const isS3 = (sysInfo.arch || '').toLowerCase().includes('s3');
+    const boardEnv = (sysInfo.board_env || '').toLowerCase();
+    const latestRel = releases[0];
+    const latestVer = String(latestRel.tag_name || '').replace(/^[vV]/, '');
+    targetVersionName = latestVer;
+
+    let matchingAsset = null;
+    const binAssets = (latestRel.assets || []).filter(a => (a.name || '').toLowerCase().endsWith('.bin'));
+    if (boardEnv) {
+      matchingAsset = binAssets.find(a => a.name.toLowerCase().includes(boardEnv)) || null;
+    }
+    if (!matchingAsset) {
+      for (const asset of binAssets) {
+        const nameLower = asset.name.toLowerCase();
+        if (isS3 && (nameLower.includes('waveshare') || (nameLower.includes('s3') && !nameLower.includes('n16r8')))) {
+          matchingAsset = asset;
+          break;
+        } else if (!isS3 && (nameLower.includes('esp32dev') || nameLower.includes('esp32.bin') || (!nameLower.includes('s3') && !nameLower.includes('waveshare')))) {
+          matchingAsset = asset;
+          break;
         }
       }
+    }
+    if (!matchingAsset && binAssets.length === 1) matchingAsset = binAssets[0];
+
+    const boardLabel = boardEnv === 'esp32s3_n16r8' ? 'ESP32-S3 N16R8' : (isS3 ? 'Waveshare ESP32-S3' : 'ESP32');
+    onlineCard.style.display = 'block';
+    onlineTargetVer.textContent = `v${latestVer}`;
+    onlineSize.textContent = matchingAsset
+      ? `${(matchingAsset.size / (1024 * 1024)).toFixed(2)} MB (${boardLabel})`
+      : boardLabel;
+    if (latestRel.body) {
+      onlineNotes.textContent = latestRel.body;
+      onlineNotes.style.display = 'block';
+    } else {
+      onlineNotes.style.display = 'none';
+    }
+
+    const btnDirect = document.getElementById('btn-ota-direct-download');
+    const updateAvailable = isSemVerLower(currentVer, latestVer);
+    if (btnDirect) {
+      if (matchingAsset) btnDirect.href = matchingAsset.browser_download_url;
+      btnDirect.style.display = matchingAsset ? 'inline-block' : 'none';
+    }
+
+    if (updateAvailable && matchingAsset) {
+      latestDownloadUrl = matchingAsset.browser_download_url;
+      onlineCard._matchingAsset = matchingAsset;
+      onlineBadge.className = 'badge badge-accent';
+      onlineBadge.textContent = 'New Update Available';
+      btnAutoInstall.style.display = 'inline-block';
+      btnAutoInstall.textContent = `⬇️ Download & Install v${latestVer}`;
+      if (sidebarOtaBadge) {
+        sidebarOtaBadge.style.display = 'inline-block';
+        sidebarOtaBadge.textContent = `⬆ v${latestVer}`;
+      }
+      if (isSilent) {
+        const msg = t('ota_update_toast', '🎉 Update v{ver} available — click to update').replace('{ver}', latestVer);
+        window.showToast(msg, 'info', { duration: 9000, onClick: window.openOtaUpdateScreen });
+      } else {
+        window.showToast(`🎉 New update v${latestVer} available!`, 'success');
+      }
+    } else {
+      latestDownloadUrl = null;
+      onlineCard._matchingAsset = null;
+      onlineBadge.className = 'badge';
+      onlineBadge.textContent = (updateAvailable && !matchingAsset) ? 'No Binary for Arch' : 'Up to Date';
+      btnAutoInstall.style.display = 'none';
+      if (sidebarOtaBadge) sidebarOtaBadge.style.display = 'none';
+      if (!isSilent) {
+        window.showToast(
+          (updateAvailable && !matchingAsset)
+            ? `⚠️ v${latestVer} is available, but no matching binary found for ${isS3 ? 'ESP32-S3' : 'ESP32'}.`
+            : `✅ You are already on the latest version (v${currentVer}).`,
+          (updateAvailable && !matchingAsset) ? 'warning' : 'info'
+        );
+      }
+    }
+  }
+
+  let _silentOtaRanVer = '';
+  window.runSilentOtaCheck = async (sysInfo, force = false) => {
+    try {
+      const info = sysInfo || await API.get('/api/version').catch(() => null);
+      if (!info) return;
+      if (otaAutoChk && info.ota_auto_check !== undefined) {
+        otaAutoChk.checked = !!info.ota_auto_check;
+      }
+      if (!force && info.ota_auto_check === false) return;
+      const curVer = String(info.version || '').trim().replace(/^[vV]/, '');
+      if (!curVer || curVer === '--') return;
+      if (!force && _silentOtaRanVer === curVer) return;
+      const lastTs = parseInt(localStorage.getItem('am_last_ota_check_ts') || '0', 10) || 0;
+      const lastVer = String(localStorage.getItem('am_last_ota_check_ver') || '').trim().replace(/^[vV]/, '');
+      const versionChanged = curVer !== lastVer;
+      if (!force && !versionChanged && (Date.now() - lastTs < 12 * 3600 * 1000)) return;
+      _silentOtaRanVer = curVer;
+      const releases = await fetchOtaReleases(info);
+      applyOtaReleases(info, releases, true);
     } catch (_) {}
-  }, 4500);
+  };
 
   if (btnCheck) {
     btnCheck.addEventListener('click', async () => {
       btnCheck.disabled = true;
       btnCheck.textContent = '⏳ Checking GitHub...';
       window.showToast('Checking GitHub for latest release...', 'info');
-
       try {
         const sysInfo = await API.get('/api/version').catch(() => ({ version: '3.0.0', arch: 'esp32', board_env: '' }));
-        const currentVer = sysInfo.version || '3.0.0';
-        const isS3 = (sysInfo.arch || '').toLowerCase().includes('s3');
-        const boardEnv = (sysInfo.board_env || '').toLowerCase();
-
         const releases = await fetchOtaReleases(sysInfo);
-        localStorage.setItem('am_last_ota_check_ts', String(Date.now()));
-        if (!releases || !releases.length) throw new Error('No releases found on GitHub');
-
-        const latestRel = releases[0];
-        const latestVer = (latestRel.tag_name || '').replace(/^[vV]/, '');
-        targetVersionName = latestVer;
-
-        // Find matching asset for ESP32 board (strictly prefer exact board_env match first)
-        let matchingAsset = null;
-        const binAssets = (latestRel.assets || []).filter(a => (a.name || '').toLowerCase().endsWith('.bin'));
-        if (boardEnv) {
-          matchingAsset = binAssets.find(a => a.name.toLowerCase().includes(boardEnv)) || null;
-        }
-        if (!matchingAsset) {
-          for (const asset of binAssets) {
-            const nameLower = asset.name.toLowerCase();
-            if (isS3 && (nameLower.includes('waveshare') || (nameLower.includes('s3') && !nameLower.includes('n16r8')))) {
-              matchingAsset = asset;
-              break;
-            } else if (!isS3 && (nameLower.includes('esp32dev') || nameLower.includes('esp32.bin') || (!nameLower.includes('s3') && !nameLower.includes('waveshare')))) {
-              matchingAsset = asset;
-              break;
-            }
-          }
-        }
-        if (!matchingAsset && binAssets.length === 1) {
-          matchingAsset = binAssets[0];
-        }
-
-        const boardLabel = boardEnv === 'esp32s3_n16r8' ? 'ESP32-S3 N16R8' : (isS3 ? 'Waveshare ESP32-S3' : 'ESP32');
-        onlineCard.style.display = 'block';
-        onlineTargetVer.textContent = `v${latestVer}`;
-        if (matchingAsset) {
-          onlineSize.textContent = `${(matchingAsset.size / (1024 * 1024)).toFixed(2)} MB (${boardLabel})`;
-        } else {
-          onlineSize.textContent = boardLabel;
-        }
-
-        if (latestRel.body) {
-          onlineNotes.textContent = latestRel.body;
-          onlineNotes.style.display = 'block';
-        } else {
-          onlineNotes.style.display = 'none';
-        }
-
-        const btnDirect = document.getElementById('btn-ota-direct-download');
-        const updateAvailable = isSemVerLower(currentVer, latestVer);
-
-        if (btnDirect && matchingAsset) {
-          btnDirect.href = matchingAsset.browser_download_url;
-          btnDirect.style.display = 'inline-block';
-        } else if (btnDirect) {
-          btnDirect.style.display = 'none';
-        }
-
-        if (updateAvailable && matchingAsset) {
-          latestDownloadUrl = matchingAsset.browser_download_url;
-          onlineCard._matchingAsset = matchingAsset;
-          onlineBadge.className = 'badge badge-accent';
-          onlineBadge.textContent = 'New Update Available';
-          btnAutoInstall.style.display = 'inline-block';
-          btnAutoInstall.textContent = `⬇️ Download & Install v${latestVer}`;
-          window.showToast(`🎉 New update v${latestVer} available!`, 'success');
-        } else if (!matchingAsset) {
-          latestDownloadUrl = null;
-          onlineCard._matchingAsset = null;
-          onlineBadge.className = 'badge';
-          onlineBadge.textContent = updateAvailable ? 'No Binary for Arch' : 'Up to Date';
-          btnAutoInstall.style.display = 'none';
-          if (updateAvailable) {
-            window.showToast(`⚠️ v${latestVer} is available, but no matching binary found for ${isS3 ? 'ESP32-S3' : 'ESP32'}.`, 'warning');
-          } else {
-            window.showToast(`✅ You are already on the latest version (v${currentVer}).`, 'info');
-          }
-        } else {
-          latestDownloadUrl = null;
-          onlineCard._matchingAsset = null;
-          onlineBadge.className = 'badge';
-          onlineBadge.textContent = 'Up to Date';
-          btnAutoInstall.style.display = 'none';
-          window.showToast(`✅ You are already on the latest version (v${currentVer}).`, 'info');
-        }
+        applyOtaReleases(sysInfo, releases, false);
       } catch (err) {
         window.showToast(`❌ Failed to check updates: ${err.message || err}`, 'error');
       } finally {
@@ -10407,7 +10441,7 @@ function initOta() {
           window.showToast(`⚠️ Device reconnected, but version is still v${versionData.version}.`, 'warning');
         } else {
           window.showToast(`✅ Firmware successfully updated to v${versionData.version}!`, 'success');
-          if (versionData.ota_auto_check !== false) fetchOtaReleases(versionData).catch(() => {});
+          if (versionData.ota_auto_check !== false) window.runSilentOtaCheck(versionData, true);
         }
         loadVersion();
         if (onlineCard) onlineCard.style.display = 'none';
@@ -10452,7 +10486,7 @@ function initOta() {
         window.showToast(`⚠️ Device reconnected, but version is still v${versionData.version}. (Update may be identical or rolled back)`, 'warning');
       } else {
         window.showToast(`✅ Firmware successfully updated to v${versionData.version}!`, 'success');
-        if (versionData.ota_auto_check !== false) fetchOtaReleases(versionData).catch(() => {});
+        if (versionData.ota_auto_check !== false) window.runSilentOtaCheck(versionData, true);
       }
       loadVersion();
     } catch (err) {
