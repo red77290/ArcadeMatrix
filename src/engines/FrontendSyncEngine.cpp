@@ -3615,20 +3615,7 @@ void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const cha
         clean = "Unknown";
     }
 
-    const uint16_t effW = (m_panelW >= 64U) ? m_panelW : 128U;
-    const uint16_t effH = (m_panelH >= 16U) ? m_panelH : 32U;
-    const bool hasCustomFont = message->hasCustomFont();
-    uint8_t sz = (!hasCustomFont && effW >= 192U && effH >= 48U) ? 2U : 1U;
-    const size_t maxStatic2x = (effW >= 24U) ? static_cast<size_t>((effW - 8U) / 12U) : 8U;
-    const size_t maxStatic1x = (effW >= 16U) ? static_cast<size_t>((effW - 4U) / 6U) : 16U;
-    if (sz == 2U && clean.length() > maxStatic2x && clean.length() <= maxStatic1x) {
-        sz = 1U;
-    }
-    const size_t maxStatic = (sz >= 2U) ? maxStatic2x : maxStatic1x;
-    const bool needsScroll = clean.length() > maxStatic;
-    String textToShow = needsScroll ? (clean + "   ") : clean;
-    MessageConfig cfg = { textToShow, 0x07FF, sz, needsScroll ? "rtl" : "none", 40, 0, 0 };
-    message->displayMessage(cfg);
+    message->displayArcadeMarquee(clean, 0);
 }
 
 void FrontendSyncEngine::prepareOrDeferCyanTitleBanner(

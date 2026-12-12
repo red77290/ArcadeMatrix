@@ -44,6 +44,11 @@ public:
     void setCustomFont(GFXfont* font);
     bool hasCustomFont() const { return customFont != nullptr; }
 
+    /// Displays a full-panel, bi-color 3D extruded arcade marquee fallback banner
+    /// (auto-scaled to panel height, centered when it fits, smooth RTL scroll otherwise).
+    void displayArcadeMarquee(const String& text, unsigned long timeoutSeconds = 0);
+    bool isArcadeMarqueeStyle() const { return m_arcade3dStyle; }
+
 private:
     enum class ScrollDir : uint8_t {
         RTL = 0,
@@ -54,12 +59,31 @@ private:
     };
     static ScrollDir parseScrollDir(const String& dir);
     void measureCurrentMessage(int surfaceW, int surfaceH);
+    void renderArcade3dMarquee(IDrawingSurface* matrix);
+    void drawArcadeGfxTextPass(
+        IDrawingSurface* matrix,
+        const GFXfont* font,
+        int scale,
+        int baseX,
+        int baseY,
+        int faceTopY,
+        int faceH,
+        int offsetX,
+        int offsetY,
+        bool bicolorFace,
+        uint16_t solidColor
+    );
 
     MessageConfig currentMsg;
     MessageConfig pendingMsg;
     volatile bool pendingFlag = false;
     portMUX_TYPE pendingMux = portMUX_INITIALIZER_UNLOCKED;
     bool active;
+    bool m_arcade3dStyle = false;
+    const GFXfont* m_arcadeFont = nullptr;
+    uint8_t m_arcadeScale = 1;
+    uint8_t m_arcadeDepth = 2;
+    uint8_t m_arcadeRailThickness = 1;
     ScrollDir m_configuredDir = ScrollDir::RTL;
     ScrollDir m_effectiveDir = ScrollDir::RTL;
     int m_lastSurfaceW = 0;
