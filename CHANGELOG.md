@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.23] - 2026-12-12
+
+### Added
+- **Full-Panel Bi-Color 3D Arcade Fallback Banner (`ArcadeFallbackBannerStyle` + `MessageEngine` + `FrontendSyncEngine`)**:
+  - Replaced the flat small cyan fallback text when a system or game marquee is absent/downloading with a full-panel bi-color metallic gold-to-fire (`#FFF5B8` / `#FFC400` / `#FF3800`) 3D crimson-extruded (`#A80C1E` / `#5A0618`) arcade marquee framed by subtle amber-red rails (`#7A1400`), using `PressStart2P12pt7b` (1× on `128×32`/`64×32`, 2× on `256×64`/`128×64`/`64×64`) and `PressStart2P9pt7b` on narrow panels, with UTF-8 Latin accent folding and zero heap allocation on Core 1.
+  - Strictly isolated behind `MessageEngine::displayArcadeMarquee()` (`m_arcade3dStyle`) so regular playlist messages, WebServer API banners, and `"WAITING FOR MARQUEE"` remain unchanged.
+- **Dynamic `_catalog/_folders.txt` Discovery & Recalbox SD-First Folder Resolution (`FrontendSyncEngine`)**:
+  - Prioritizes exact Recalbox/Batocera `cleanSystem` folders on the microSD before falling back to canonical Pixelcade primary/secondary folders on both ESP32-S3 and `esp32dev`, enabling zero-fallback custom-resolution marquee packs.
+  - Checks local SD `/pixelcade/_catalog/<folder>.txt` first and discovers newly populated upstream Pixelcade folders automatically via on-disk binary search of `_catalog/_folders.txt` (`0 B` persistent RAM), with safe offline fallback to `isKnownEmptyPixelcadeFolder()`.
+
 ## [4.3.22] - 2026-12-11
 
 ### Fixed

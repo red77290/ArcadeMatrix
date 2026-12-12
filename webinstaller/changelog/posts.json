@@ -1,7 +1,51 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.22",
+  "latest_version": "v4.3.23",
   "posts": [
+    {
+      "version": "v4.3.23",
+      "date": "2026-12-12",
+      "channel": "stable",
+      "tags": ["NEW", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.23",
+      "title": {
+        "en": "Full-Panel Bi-Color 3D Arcade Fallback Marquee & Dynamic Pixelcade Catalog Discovery",
+        "fr": "Bannière Fallback Arcade 3D Bi-Couleur Plein Écran & Découverte Dynamique Pixelcade",
+        "es": "Marquesina Fallback Arcade 3D Bicolor a Pantalla Completa y Descubrimiento Dinámico Pixelcade"
+      },
+      "summary": {
+        "en": "Replaces the small flat cyan fallback banner with a full-panel bi-color gold/fire 3D extruded arcade title when a marquee is missing or downloading, prioritizes exact Recalbox/Batocera folders on microSD for custom marquee packs, and automatically discovers newly populated Pixelcade folders via _catalog/_folders.txt with zero persistent RAM.",
+        "fr": "Remplace le texte fallback cyan plat par un bandeau titre arcade 3D bi-couleur or/feu plein écran lorsqu'un marquee est absent ou en cours de téléchargement, priorise les dossiers Recalbox/Batocera exacts sur microSD pour les packs personnalisés, et découvre automatiquement les nouveaux dossiers Pixelcade via _catalog/_folders.txt sans RAM persistante.",
+        "es": "Reemplaza el texto cian plano por una marquesina arcade 3D bicolor oro/fuego a pantalla completa cuando falta un marquee o se está descargando, prioriza las carpetas exactas de Recalbox/Batocera en microSD para packs personalizados y descubre automáticamente nuevas carpetas Pixelcade mediante _catalog/_folders.txt sin RAM persistente."
+      },
+      "before_after": {
+        "before": {
+          "en": "Missing marquees displayed a small flat cyan text banner, and newly added Pixelcade system folders remained skipped until a firmware update modified the hardcoded empty-folder list.",
+          "fr": "Les marquees absents affichaient un petit texte cyan plat, et les nouveaux dossiers Pixelcade restaient ignorés tant que la liste codée en dur dans le firmware n'était pas mise à jour.",
+          "es": "Los marquees ausentes mostraban un pequeño texto cian plano, y las nuevas carpetas Pixelcade quedaban omitidas hasta actualizar la lista fija del firmware."
+        },
+        "after": {
+          "en": "Missing or pending marquees render as a bold bi-color 3D arcade banner scaled to any panel geometry (zero heap on Core 1), custom Recalbox folders resolve directly on microSD, and _catalog/_folders.txt unblocks newly populated Pixelcade folders automatically.",
+          "fr": "Les marquees absents ou en téléchargement s'affichent dans un style arcade 3D bi-couleur plein panneau adapté à toutes les résolutions (zéro allocation Core 1), les dossiers Recalbox résolvent en priorité sur microSD, et _catalog/_folders.txt débloque automatiquement les nouveaux dossiers Pixelcade.",
+          "es": "Los marquees ausentes o en descarga se muestran en estilo arcade 3D bicolor adaptado a cualquier panel (cero heap en Core 1), las carpetas Recalbox se resuelven primero en microSD y _catalog/_folders.txt habilita automáticamente las nuevas carpetas Pixelcade."
+        }
+      },
+      "highlights": {
+        "en": [
+          "NEW (Bi-Color 3D Arcade Fallback Banner) — Full-panel gold-to-fire face (`#FFF5B8` / `#FFC400` / `#FF3800`) with stepped crimson 3D extrusion and framing rails via `ArcadeFallbackBannerStyle.h` & `MessageEngine::displayArcadeMarquee()`, isolated from regular playlist/API messages.",
+          "NEW (Dynamic `_catalog/_folders.txt` & SD-First Recalbox Folders) — Probes exact `cleanSystem` folders on SD first (S3 & `esp32dev`) and discovers newly populated Pixelcade folders via on-disk binary search of `_catalog/_folders.txt` (`0 B` persistent RAM) with offline fallback."
+        ],
+        "fr": [
+          "NEW (Bannière Fallback Arcade 3D Bi-Couleur) — Police `PressStart2P` plein panneau en dégradé or/feu (`#FFF5B8` / `#FFC400` / `#FF3800`) avec extrusion 3D cramoisie et rails d'encadrement (`ArcadeFallbackBannerStyle.h` & `MessageEngine::displayArcadeMarquee()`), isolée des messages playlist/API.",
+          "NEW (Découverte `_catalog/_folders.txt` & Priorité SD Recalbox) — Sonde d'abord les dossiers `cleanSystem` exacts sur SD (S3 & `esp32dev`) et découvre automatiquement les nouveaux dossiers Pixelcade par recherche binaire sur disque (`0 o` RAM persistante) avec repli hors-ligne."
+        ],
+        "es": [
+          "NEW (Marquesina Fallback Arcade 3D Bicolor) — Fuente `PressStart2P` a pantalla completa en degradado oro/fuego (`#FFF5B8` / `#FFC400` / `#FF3800`) con extrusión 3D carmesí y rieles (`ArcadeFallbackBannerStyle.h` y `MessageEngine::displayArcadeMarquee()`), aislada de mensajes playlist/API.",
+          "NEW (Descubrimiento `_catalog/_folders.txt` y Prioridad SD Recalbox) — Consulta primero carpetas `cleanSystem` en SD (S3 y `esp32dev`) y descubre nuevas carpetas Pixelcade mediante búsqueda binaria en disco (`0 B` RAM persistente) con respaldo sin conexión."
+        ]
+      }
+    },
     {
       "version": "v4.3.22",
       "date": "2026-12-11",
