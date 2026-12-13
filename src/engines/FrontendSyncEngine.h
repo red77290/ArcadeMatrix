@@ -705,8 +705,20 @@ private:
         std::unique_ptr<net::SecureHttpSession>& session,
         bool& outDefinitive404,
         char* outCatalogPath = nullptr,
-        size_t outCatalogCap = 0
+        size_t outCatalogCap = 0,
+        uint32_t* outCatalogSize = nullptr
     );
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+    bool openArtViaDirIndexOnWorker(
+        const char* dirPath,
+        const char* candFilename,
+        const char* fidxPath,
+        uint32_t reqId,
+        char* outSavedPath,
+        size_t outSavedCap,
+        bool& outIndexExistsAfter
+    );
+#endif
     bool binarySearchCatalogForGameJob(
         const char* catalogPath,
         const ArtDownloadJobSlot& job,

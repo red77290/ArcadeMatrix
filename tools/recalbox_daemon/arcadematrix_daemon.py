@@ -583,6 +583,7 @@ def clean_system_name(s):
     s_clean = str(s).strip()
     s_lower = s_clean.lower().replace("_", " ").replace("-", " ")
     prefixes = [
+        "auto arcade ",
         "arcade manufacturer ",
         "arcade system ",
         "arcade genre ",
@@ -727,6 +728,8 @@ def is_virtual_system(sys_name):
     low = sys_name.strip().lower()
     if not low:
         return True
+    if low.startswith(("auto-arcade-", "auto_arcade_")):
+        return False
     if low.startswith(("auto-", "auto_", "custom-", "custom_", "collection")):
         return True
     compact = "".join(ch for ch in low if ch.isalnum())
