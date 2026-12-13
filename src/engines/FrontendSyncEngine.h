@@ -651,7 +651,7 @@ private:
     uint32_t m_pendingNetArtDueMs = 0;
     ArtDownloadJobSlot m_pendingNetArtJob{};
     FsFile m_preopenedArtFile{};
-    uint32_t m_preopenedArtReqId = 0U;
+    std::atomic<uint32_t> m_preopenedArtReqId{0U};
     void closePreopenedArtFile();
 
     void scheduleOrDispatchArtJob(

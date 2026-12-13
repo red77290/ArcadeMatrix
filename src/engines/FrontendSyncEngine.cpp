@@ -1289,7 +1289,7 @@ void FrontendSyncEngine::closePreopenedArtFile() {
         if (m_preopenedArtFile) {
             m_preopenedArtFile.close();
         }
-        m_preopenedArtReqId = 0U;
+        m_preopenedArtReqId.store(0U, std::memory_order_release);
     }
 }
 
@@ -1583,7 +1583,7 @@ bool FrontendSyncEngine::loop() {
                     );
                     if (res.downloaded && res.savedPath[0] != '\0') {
                         if (m_offlineShowcaseState.isPlayingOfflineGif) {
-                            if (m_preopenedArtReqId != 0U) {
+                            if (m_preopenedArtReqId.load(std::memory_order_acquire) != 0U) {
                                 closePreopenedArtFile();
                             }
                             LOGI("RetroFrontend", "Cached downloaded marquee for post-Showcase restore: %s", res.savedPath);
@@ -1596,7 +1596,7 @@ bool FrontendSyncEngine::loop() {
                             }
                         }
                     } else {
-                        if (m_preopenedArtReqId != 0U) {
+                        if (m_preopenedArtReqId.load(std::memory_order_acquire) != 0U) {
                             closePreopenedArtFile();
                         }
                         if (revealDeferredBanner && !m_offlineShowcaseState.isPlayingOfflineGif) {
@@ -1614,7 +1614,7 @@ bool FrontendSyncEngine::loop() {
                         m_activeLocalStem
                     );
                 }
-            } else if (m_preopenedArtReqId != 0U) {
+            } else if (m_preopenedArtReqId.load(std::memory_order_acquire) != 0U) {
                 closePreopenedArtFile();
             }
         }
@@ -3753,19 +3753,37 @@ bool FrontendSyncEngine::handleCompanionEvent(const String& jsonPayload) {
 
 bool FrontendSyncEngine::tryPlayMarqueePath(const char* path, uint32_t reqId) {
     if (!gif || !path || path[0] == '\0') {
-        if (m_preopenedArtReqId != 0U) {
+        if (m_preopenedArtReqId.load(std::memory_order_acquire) != 0U) {
             closePreopenedArtFile();
         }
         return false;
     }
+    FsFile localPreopened{};
     FsFile* preopenedPtr = nullptr;
-    if (reqId != 0U && m_preopenedArtReqId == reqId) {
-        m_preopenedArtReqId = 0U;
-        preopenedPtr = &m_preopenedArtFile;
-    } else if (m_preopenedArtReqId != 0U) {
-        closePreopenedArtFile();
+    if (m_preopenedArtReqId.load(std::memory_order_acquire) != 0U) {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (guard) {
+            const uint32_t curPreId = m_preopenedArtReqId.load(std::memory_order_acquire);
+            if (reqId != 0U && curPreId == reqId && m_preopenedArtFile) {
+                moveFsFile(localPreopened, m_preopenedArtFile);
+                m_preopenedArtReqId.store(0U, std::memory_order_release);
+                preopenedPtr = &localPreopened;
+            } else if (curPreId != 0U) {
+                if (m_preopenedArtFile) {
+                    m_preopenedArtFile.close();
+                }
+                m_preopenedArtReqId.store(0U, std::memory_order_release);
+            }
+        }
     }
-    if (!gif->playGif(path, preopenedPtr)) {
+    const bool ok = gif->playGif(path, preopenedPtr);
+    if (localPreopened) {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (guard && localPreopened) {
+            localPreopened.close();
+        }
+    }
+    if (!ok) {
         LOGW("RetroFrontend", "GifEngine rejected marquee asset %s; keeping fallback banner.", path);
         return false;
     }
@@ -4485,7 +4503,7 @@ void FrontendSyncEngine::processWorkerArtJob(
             if (m_preopenedArtFile) {
                 m_preopenedArtFile.close();
             }
-            m_preopenedArtReqId = 0U;
+            m_preopenedArtReqId.store(0U, std::memory_order_release);
             if (isCancelled()) return false;
             FsFile f = sd.open(candPath, FILE_OPEN_READ);
             if (!f || isDirectory(f)) {
@@ -4497,7 +4515,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                 return false;
             }
             moveFsFile(m_preopenedArtFile, f);
-            m_preopenedArtReqId = job.reqId;
+            m_preopenedArtReqId.store(job.reqId, std::memory_order_release);
             copySafeCStr(scratch->savedPath, sizeof(scratch->savedPath), candPath);
             return true;
         }
@@ -4954,7 +4972,7 @@ void FrontendSyncEngine::processWorkerArtJob(
     }
 
     if (isCancelled()) {
-        if (m_preopenedArtReqId == job.reqId) {
+        if (m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
             closePreopenedArtFile();
         }
         return;

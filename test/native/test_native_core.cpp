@@ -6803,6 +6803,8 @@ void test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract(void) {
     TEST_ASSERT_TRUE(syncCpp.find("if (!playedOk && !anyOnlineCycleSucceeded)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_offlineShowcaseState.isPlayingOfflineGif") != std::string::npos);
     TEST_ASSERT_TRUE(playerCpp.find("(nowMs - lastProgressMs) >= 10000U") != std::string::npos);
+    // Regression guard: Core 1 must move m_preopenedArtFile into stack-local FsFile under SdLockGuard (0 dual-core SdFat race)
+    TEST_ASSERT_TRUE(syncCpp.find("moveFsFile(localPreopened, m_preopenedArtFile);") != std::string::npos);
 }
 
 void test_frontend_sync_presenter_self_heal_and_webui_yield_resume(void) {

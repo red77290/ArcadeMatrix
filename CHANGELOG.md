@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Skips blind FAT32 pre-scans of `/pixelcade/console/` and indexed `/pixelcade/<system>/` folders on `esp32dev` whenever `_catalog/*.txt` exists on SD (keeping direct SD probes as fallback for unindexed/custom packs), and raises `kSingleHopSafetyMs` (`650 ms` → `1500 ms`) to absorb tail-of-FAT32 opens on 11k+ `mame/` directories with zero intermediate text flash.
 - **High-Score / RetroAchievements vs In-Game Showcase Cycle Stability on `esp32dev` (`FrontendSyncEngine` + `ShowcaseStreamPlayer`)**:
   - Pauses `GifEngine` via `onBeforeLiveStream` on non-PSRAM `esp32dev` before allocating the 9 KB SPSC ring (freeing ~22–30 KB internal SRAM cleanly), retries transient `!playedOk` cycles in `alternating`/`loop` mode instead of permanently stopping Showcase while High-Score cards keep looping, raises stream progress stall tolerance from `5 s` to `10 s` to survive `7.5 s` celebration preemptions, and prevents `updateSyncCardCycle()` from cutting off active Offline Showcase GIFs.
+- **Zero Dual-Core `SdFat::FsFile` Crash on `esp32dev` Game Launch (`FrontendSyncEngine::tryPlayMarqueePath`)**:
+  - Fixes a dual-core data race where Core 1 passed `&m_preopenedArtFile` into `GifEngine::playGif()` / `decodePng()` without holding `sdMutex` while Core 0 `SyncShowcaseWkr` closed/overwrote `m_preopenedArtFile` on the next `playing` event, causing a `SdFat` double-free panic/reboot and leaving the SPI SD bus wedged. `m_preopenedArtFile` is now atomically moved into a Core-1 stack-local `FsFile` strictly inside `SdLockGuard`.
 
 ## [4.3.26] - 2026-12-13
 

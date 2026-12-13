@@ -33,16 +33,19 @@
       },
       "highlights": {
         "en": [
+          "FIX — Zero Dual-Core `SdFat::FsFile` Crash on `esp32dev` Game Launch (`FrontendSyncEngine::tryPlayMarqueePath`): Moves `m_preopenedArtFile` into a Core-1 stack-local `FsFile` strictly inside `SdLockGuard` so rapid `browsing` -> `playing` transitions never corrupt or double-free the preopened PNG/GIF handle across cores.",
           "FIX — Consistent 3D Arcade Fallback (`MessageEngine::activate`): Preserves `m_arcade3dStyle` across `GifEngine` -> `MessageEngine` transitions so fallback titles never downgrade to thin 1px text.",
           "PERF — Art-Job-First & Catalog-First SD Lookup on `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Runs local SD marquee lookups before Showcase HTTP `/api/v1/health` probes, skips blind FAT32 pre-scans when `_catalog/*.txt` exists on SD, and raises `kSingleHopSafetyMs` to `1500 ms`.",
           "FIX — High-Score vs In-Game Showcase Resilience (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pauses `GifEngine` via `onBeforeLiveStream` to reclaim ~30 KB SRAM on `esp32dev`, auto-retries transient `alternating`/`loop` Showcase failures, raises stall tolerance to `10 s` for `7.5 s` celebrations, and shields Offline Showcase GIFs."
         ],
         "fr": [
+          "FIX — Zéro Crash/Reboot Dual-Core `SdFat::FsFile` au Lancement de Jeu sur `esp32dev` (`FrontendSyncEngine::tryPlayMarqueePath`) : Transfère `m_preopenedArtFile` dans un `FsFile` local sur la pile Core 1 sous `SdLockGuard` pour empêcher toute corruption/double-free inter-cœurs lors d'une transition rapide `browsing` -> `playing`.",
           "FIX — Style 3D Arcade Systématique (`MessageEngine::activate`) : Préserve `m_arcade3dStyle` lors du passage `GifEngine` -> `MessageEngine` pour éliminer définitivement le texte fin sur 1 pixel.",
           "PERF — Priorité Marquee SD & Catalogue d'Abord sur `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`) : Exécute la recherche marquee SD avant les probes HTTP `/api/v1/health`, supprime les scans FAT32 à vide quand `_catalog/*.txt` est présent sur SD et porte `kSingleHopSafetyMs` à `1500 ms`.",
           "FIX — Stabilité Records / Showcase sur ESP32 Classique (`FrontendSyncEngine` + `ShowcaseStreamPlayer`) : Met `GifEngine` en pause via `onBeforeLiveStream` pour libérer ~30 Ko de SRAM avant le ring SPSC, relance automatiquement le Showcase après un échec transitoire en mode `alternating`/`loop`, porte le timeout à `10 s` (célébrations `7,5 s`) et protège les GIFs Showcase offline."
         ],
         "es": [
+          "FIX — Cero Reinicios Dual-Core `SdFat::FsFile` al Lanzar Juego en `esp32dev` (`FrontendSyncEngine::tryPlayMarqueePath`): Mueve `m_preopenedArtFile` a un `FsFile` local en Core 1 bajo `SdLockGuard`, eliminando la condición de carrera inter-núcleos en transiciones rápidas `browsing` -> `playing`.",
           "FIX — Estilo 3D Arcade Consistente (`MessageEngine::activate`): Preserva `m_arcade3dStyle` en transiciones `GifEngine` -> `MessageEngine` eliminando el texto fino de 1 px.",
           "PERF — Prioridad Marquee SD y Catálogo Primero en `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Ejecuta búsquedas SD antes de sondas HTTP `/api/v1/health`, omite escaneos FAT32 ciegos cuando existe `_catalog/*.txt` y eleva `kSingleHopSafetyMs` a `1500 ms`.",
           "FIX — Estabilidad Récords / Showcase en ESP32 Clásico (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pausa `GifEngine` vía `onBeforeLiveStream` para liberar ~30 KB de SRAM, reintenta ciclos `alternating`/`loop`, sube el timeout a `10 s` (celebraciones de `7,5 s`) y protege los GIFs Showcase offline."
