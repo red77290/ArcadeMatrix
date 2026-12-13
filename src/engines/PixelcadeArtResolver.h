@@ -111,6 +111,28 @@ public:
     static String urlEncodeSegment(const char* raw);
     static uint32_t hashArtKey(const char* folder, const char* name);
 
+    struct DirIndexHeader {
+        uint32_t magic;
+        uint32_t version;
+    };
+    struct DirIndexEntry {
+        uint32_t nameHash;
+        uint32_t dirIndex;
+    };
+    static constexpr uint32_t kDirIndexMagic = 0x58444946U; // "FIDX"
+    static constexpr uint32_t kDirIndexVersion = 1U;
+    static constexpr uint32_t kDirIndexMinCatalogBytes = 16384U;
+
+    static bool buildDirIndexSiblingPath(const char* catalogPath, char* outFidxPath, size_t outCap);
+    static bool isValidDirIndexHeader(const DirIndexHeader& hdr);
+    static size_t collectDirIndexMatches(
+        const uint8_t* rawBuf,
+        size_t rawLen,
+        uint32_t targetHash,
+        uint32_t* outIndices,
+        size_t maxIndices
+    );
+
     using CatalogReadAtFn = size_t (*)(void* ctx, uint32_t offset, uint8_t* dst, size_t len);
     static bool binarySearchExactCatalogLine(
         uint32_t fileSize,

@@ -91,10 +91,11 @@ bool Esp32DevProfile::beginStorage() {
     digitalWrite(SD_CS_PIN, HIGH);
     delay(10);
 
-    // 5. Auto-fallback frequency ladder: 25 -> 16 -> 10 -> 4 MHz with USER_SPI_BEGIN flag
+    // 5. Auto-fallback frequency ladder: 25 -> 16 -> 10 -> 4 MHz with DEDICATED_SPI | USER_SPI_BEGIN
+    //    (VSPI is dedicated exclusively to the SD slot on esp32dev -> enables multi-block CMD18 transfers)
     const uint8_t freqs[] = {25, 16, 10, 4};
     for (uint8_t f : freqs) {
-        SdSpiConfig spiConfig(SD_CS_PIN, SHARED_SPI | USER_SPI_BEGIN, SD_SCK_MHZ(f), &SPI);
+        SdSpiConfig spiConfig(SD_CS_PIN, DEDICATED_SPI | USER_SPI_BEGIN, SD_SCK_MHZ(f), &SPI);
         if (sd.begin(spiConfig)) {
             m_storage.sdMounted = true;
             m_storage.defaultSckMhz = f;

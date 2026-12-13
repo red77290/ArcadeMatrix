@@ -4710,6 +4710,7 @@ void FrontendSyncEngine::processWorkerArtJob(
         if (isCancelled()) return;
 
         bool catalog404 = false;
+        uint32_t catalogSize = 0U;
         scratch->catalogPath[0] = '\0';
         const bool hasCatalog = ensureFolderCatalogCachedOnWorker(
             folder,
@@ -4717,7 +4718,8 @@ void FrontendSyncEngine::processWorkerArtJob(
             session,
             catalog404,
             scratch->catalogPath,
-            sizeof(scratch->catalogPath)
+            sizeof(scratch->catalogPath),
+            &catalogSize
         );
         lastArtActivityMs = millis() == 0U ? 1U : millis();
         if (isCancelled()) return;
@@ -4765,19 +4767,85 @@ void FrontendSyncEngine::processWorkerArtJob(
                 };
 
                 // 1. Open/check matched file on SD on Core 0 (zero FAT32 directory walk on Core 1!)
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+                char fidxPath[104] = "";
+                const bool useFidx =
+                    (catalogSize >= engines::PixelcadeArtResolver::kDirIndexMinCatalogBytes) &&
+                    engines::PixelcadeArtResolver::buildDirIndexSiblingPath(
+                        scratch->catalogPath, fidxPath, sizeof(fidxPath));
+                const bool catalogUnderPixelcade = (strncmp(scratch->catalogPath, "/pixelcade/", 11) == 0);
+#endif
                 for (size_t ci = 0U; ci < 2U && !downloaded; ++ci) {
                     const char* cand = candidates[ci];
                     if (!cand || cand[0] == '\0') continue;
                     if (isCancelled()) return;
+
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+                    bool fidxExistsAfter = false;
+                    if (useFidx) {
+                        snprintf(
+                            scratch->dirCand0,
+                            sizeof(scratch->dirCand0),
+                            catalogUnderPixelcade ? "/pixelcade/%s" : "/%s",
+                            folder
+                        );
+                        if (openArtViaDirIndexOnWorker(
+                                scratch->dirCand0,
+                                cand,
+                                fidxPath,
+                                job.reqId,
+                                scratch->savedPath,
+                                sizeof(scratch->savedPath),
+                                fidxExistsAfter)) {
+                            downloaded = true;
+                            break;
+                        }
+                        if (isCancelled()) return;
+                    }
+#endif
                     const int n1 = snprintf(scratch->probe, sizeof(scratch->probe), "/pixelcade/%s/%s", folder, cand);
                     if (n1 > 0 && static_cast<size_t>(n1) < sizeof(scratch->probe) &&
                         probeOrPreopenOnWorker(scratch->probe)) {
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+                        if (useFidx && fidxExistsAfter && catalogUnderPixelcade) {
+                            SdLockGuard appGuard(pdMS_TO_TICKS(500));
+                            if (appGuard && m_preopenedArtFile &&
+                                m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
+                                engines::PixelcadeArtResolver::DirIndexEntry rec{
+                                    hashArtKey("", cand),
+                                    m_preopenedArtFile.dirIndex()
+                                };
+                                FsFile af = sd.open(fidxPath, FILE_OPEN_APPEND);
+                                if (af) {
+                                    af.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+                                    af.close();
+                                }
+                            }
+                        }
+#endif
                         downloaded = true;
                         break;
                     }
                     const int n2 = snprintf(scratch->probe, sizeof(scratch->probe), "/%s/%s", folder, cand);
                     if (n2 > 0 && static_cast<size_t>(n2) < sizeof(scratch->probe) &&
                         probeOrPreopenOnWorker(scratch->probe)) {
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+                        if (useFidx && fidxExistsAfter && !catalogUnderPixelcade) {
+                            SdLockGuard appGuard(pdMS_TO_TICKS(500));
+                            if (appGuard && m_preopenedArtFile &&
+                                m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
+                                engines::PixelcadeArtResolver::DirIndexEntry rec{
+                                    hashArtKey("", cand),
+                                    m_preopenedArtFile.dirIndex()
+                                };
+                                FsFile af = sd.open(fidxPath, FILE_OPEN_APPEND);
+                                if (af) {
+                                    af.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+                                    af.close();
+                                }
+                            }
+                        }
+#endif
                         downloaded = true;
                         break;
                     }
@@ -5001,11 +5069,15 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     std::unique_ptr<net::SecureHttpSession>& session,
     bool& outDefinitive404,
     char* outCatalogPath,
-    size_t outCatalogCap
+    size_t outCatalogCap,
+    uint32_t* outCatalogSize
 ) {
     outDefinitive404 = false;
     if (outCatalogPath && outCatalogCap > 0U) {
         outCatalogPath[0] = '\0';
+    }
+    if (outCatalogSize) {
+        *outCatalogSize = 0U;
     }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!folder || folder[0] == '\0') {
@@ -5041,6 +5113,9 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
                     if (sz >= 4U) {
                         if (outCatalogPath && outCatalogCap > 0U) {
                             copySafeCStr(outCatalogPath, outCatalogCap, candPath);
+                        }
+                        if (outCatalogSize) {
+                            *outCatalogSize = (sz > 0x3FFFFFFFU) ? 0x3FFFFFFFU : static_cast<uint32_t>(sz);
                         }
                         return true;
                     }
@@ -5276,8 +5351,13 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
-    if (committed && outCatalogPath && outCatalogCap > 0U) {
-        copySafeCStr(outCatalogPath, outCatalogCap, finalPath);
+    if (committed) {
+        if (outCatalogPath && outCatalogCap > 0U) {
+            copySafeCStr(outCatalogPath, outCatalogCap, finalPath);
+        }
+        if (outCatalogSize) {
+            *outCatalogSize = (totalWritten > 0x3FFFFFFFU) ? 0x3FFFFFFFU : static_cast<uint32_t>(totalWritten);
+        }
     }
     return committed;
 #endif // !AM_CAP_PSRAM_FEATURES
@@ -5287,9 +5367,283 @@ bool FrontendSyncEngine::ensureFolderCatalogCachedOnWorker(
     (void)session;
     (void)outCatalogPath;
     (void)outCatalogCap;
+    (void)outCatalogSize;
     return false;
 #endif
 }
+
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+__attribute__((noinline))
+bool FrontendSyncEngine::openArtViaDirIndexOnWorker(
+    const char* dirPath,
+    const char* candFilename,
+    const char* fidxPath,
+    uint32_t reqId,
+    char* outSavedPath,
+    size_t outSavedCap,
+    bool& outIndexExistsAfter
+) {
+    outIndexExistsAfter = false;
+    if (!dirPath || dirPath[0] == '\0' || !candFilename || candFilename[0] == '\0' ||
+        !fidxPath || fidxPath[0] == '\0' || !outSavedPath || outSavedCap == 0U) {
+        return false;
+    }
+
+    auto isHardStop = [&]() -> bool {
+        return m_workerStopRequested.load(std::memory_order_acquire) ||
+               NetworkBudget::isOtaUpdateActive() ||
+               WebUiSyncEngine::isRequested() ||
+               WebUiSyncEngine::isReadyForServing();
+    };
+    auto isJobCancelled = [&]() -> bool {
+        return isHardStop() || (m_activeArtReqId.load(std::memory_order_acquire) != reqId);
+    };
+
+    if (isJobCancelled()) return false;
+
+    using Resolver = engines::PixelcadeArtResolver;
+    static constexpr size_t kFidxChunkBytes = 4096U; // 512 x 8-byte DirIndexEntry records
+    std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kFidxChunkBytes]);
+    if (!buf) return false;
+
+    const uint32_t targetHash = hashArtKey("", candFilename);
+    char nameBuf[160] = "";
+
+    auto handoffPreopened = [&](FsFile& candFile) -> bool {
+        if (isJobCancelled()) {
+            candFile.close();
+            return false;
+        }
+        const int n = snprintf(outSavedPath, outSavedCap, "%s/%s", dirPath, candFilename);
+        if (n <= 0 || static_cast<size_t>(n) >= outSavedCap) {
+            candFile.close();
+            return false;
+        }
+        if (m_preopenedArtFile) {
+            m_preopenedArtFile.close();
+        }
+        m_preopenedArtReqId.store(0U, std::memory_order_release);
+        moveFsFile(m_preopenedArtFile, candFile);
+        m_preopenedArtReqId.store(reqId, std::memory_order_release);
+        return true;
+    };
+
+    // 1. Try existing `.fidx` index first (O(1) FAT32 sector open via SdFat `open(&dir, dirIndex)`).
+    FsFile fidxFile{};
+    bool headerValid = false;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (!guard) return false;
+        fidxFile = sd.open(fidxPath, FILE_OPEN_READ);
+        if (fidxFile) {
+            Resolver::DirIndexHeader hdr{};
+            const int nr = fidxFile.read(reinterpret_cast<uint8_t*>(&hdr), sizeof(hdr));
+            if (nr == static_cast<int>(sizeof(hdr)) && Resolver::isValidDirIndexHeader(hdr)) {
+                headerValid = true;
+            } else {
+                fidxFile.close();
+                sd.remove(fidxPath);
+            }
+        }
+    }
+
+    if (headerValid) {
+        FsFile parentDir{};
+        bool staleMismatch = false;
+        bool opened = false;
+        bool aborted = false;
+
+        while (!opened && !aborted) {
+            if (isJobCancelled()) {
+                aborted = true;
+                break;
+            }
+            int nRead = 0;
+            {
+                SdLockGuard guard(pdMS_TO_TICKS(500));
+                if (!guard) {
+                    aborted = true;
+                    break;
+                }
+                nRead = fidxFile.read(buf.get(), kFidxChunkBytes);
+            }
+            if (nRead < static_cast<int>(sizeof(Resolver::DirIndexEntry))) break;
+
+            uint32_t matches[4] = {};
+            const size_t nMatch = Resolver::collectDirIndexMatches(
+                buf.get(),
+                static_cast<size_t>(nRead),
+                targetHash,
+                matches,
+                4U
+            );
+            for (size_t mi = 0U; mi < nMatch && !opened; ++mi) {
+                if (isJobCancelled()) {
+                    aborted = true;
+                    break;
+                }
+                SdLockGuard guard(pdMS_TO_TICKS(1000));
+                if (!guard) {
+                    aborted = true;
+                    break;
+                }
+                if (!parentDir) {
+                    parentDir = sd.open(dirPath, FILE_OPEN_READ);
+                    if (!parentDir || !isDirectory(parentDir)) {
+                        aborted = true;
+                        break;
+                    }
+                }
+                FsFile candFile{};
+                if (candFile.open(&parentDir, matches[mi], FILE_OPEN_READ) && !isDirectory(candFile)) {
+                    if (getFileNameBuffer(candFile, nameBuf, sizeof(nameBuf)) &&
+                        strcasecmp(nameBuf, candFilename) == 0) {
+                        opened = handoffPreopened(candFile);
+                        if (!opened) {
+                            aborted = true;
+                        }
+                        break;
+                    }
+                    candFile.close();
+                }
+                staleMismatch = true;
+            }
+            esp_task_wdt_reset();
+        }
+
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) {
+                if (parentDir) parentDir.close();
+                if (fidxFile) fidxFile.close();
+                if (!opened && staleMismatch) {
+                    sd.remove(fidxPath);
+                }
+            }
+        }
+        outIndexExistsAfter = !staleMismatch;
+        return opened;
+    }
+
+    // 2. First visit to a large folder (`>= 16 KB` catalog): build `.fidx` once in a single sequential pass
+    //    and capture `candFilename`'s `dirIndex` along the way so we open it immediately in O(1)!
+    char tmpPath[112];
+    const int tpLen = snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", fidxPath);
+    if (tpLen <= 0 || static_cast<size_t>(tpLen) >= sizeof(tmpPath)) return false;
+
+    FsFile parentDir{};
+    FsFile tmpOut{};
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (!guard) return false;
+        parentDir = sd.open(dirPath, FILE_OPEN_READ);
+        if (!parentDir || !isDirectory(parentDir)) {
+            if (parentDir) parentDir.close();
+            return false;
+        }
+        if (sd.exists(tmpPath)) sd.remove(tmpPath);
+        tmpOut = sd.open(tmpPath, FILE_OPEN_WRITE);
+        if (!tmpOut) {
+            parentDir.close();
+            return false;
+        }
+        const Resolver::DirIndexHeader hdr{ Resolver::kDirIndexMagic, Resolver::kDirIndexVersion };
+        if (tmpOut.write(reinterpret_cast<const uint8_t*>(&hdr), sizeof(hdr)) != sizeof(hdr)) {
+            tmpOut.close();
+            sd.remove(tmpPath);
+            parentDir.close();
+            return false;
+        }
+    }
+
+    size_t bufUsed = 0U;
+    bool buildFailed = false;
+    bool foundTarget = false;
+    uint32_t targetDirIdx = 0U;
+    FsFile ent{};
+
+    while (!buildFailed) {
+        if (isHardStop()) {
+            buildFailed = true;
+            break;
+        }
+        bool eof = false;
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(1000));
+            if (!guard) {
+                buildFailed = true;
+                break;
+            }
+            for (uint32_t step = 0U; step < 64U; ++step) {
+                if (!getNextFile(parentDir, ent)) {
+                    eof = true;
+                    break;
+                }
+                if (isDirectory(ent)) continue;
+                if (!getFileNameBuffer(ent, nameBuf, sizeof(nameBuf)) || isMacJunk(nameBuf)) continue;
+                const uint32_t idx = ent.dirIndex();
+                const uint32_t h = hashArtKey("", nameBuf);
+                if (!foundTarget && strcasecmp(nameBuf, candFilename) == 0) {
+                    foundTarget = true;
+                    targetDirIdx = idx;
+                }
+                const Resolver::DirIndexEntry rec{ h, idx };
+                memcpy(buf.get() + bufUsed, &rec, sizeof(rec));
+                bufUsed += sizeof(rec);
+                if (bufUsed >= kFidxChunkBytes) {
+                    if (tmpOut.write(buf.get(), bufUsed) != bufUsed) {
+                        buildFailed = true;
+                        break;
+                    }
+                    bufUsed = 0U;
+                }
+            }
+            if ((eof || buildFailed) && ent) {
+                ent.close();
+            }
+            if (eof && !buildFailed && bufUsed > 0U) {
+                if (tmpOut.write(buf.get(), bufUsed) != bufUsed) {
+                    buildFailed = true;
+                }
+                bufUsed = 0U;
+            }
+        }
+        esp_task_wdt_reset();
+        if (eof) break;
+    }
+
+    bool committed = false;
+    bool opened = false;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(1000));
+        if (guard) {
+            if (ent) ent.close();
+            if (tmpOut) {
+                if (!buildFailed) tmpOut.flush();
+                tmpOut.close();
+            }
+            if (!buildFailed) {
+                if (sd.exists(fidxPath)) sd.remove(fidxPath);
+                committed = sd.rename(tmpPath, fidxPath);
+            }
+            if (!committed && sd.exists(tmpPath)) {
+                sd.remove(tmpPath);
+            }
+            if (foundTarget && !isJobCancelled()) {
+                FsFile candFile{};
+                if (candFile.open(&parentDir, targetDirIdx, FILE_OPEN_READ) && !isDirectory(candFile)) {
+                    opened = handoffPreopened(candFile);
+                } else if (candFile) {
+                    candFile.close();
+                }
+            }
+            if (parentDir) parentDir.close();
+        }
+    }
+    outIndexExistsAfter = committed;
+    return opened;
+}
+#endif
 
 bool FrontendSyncEngine::binarySearchCatalogForGameJob(
     const char* catalogPath,

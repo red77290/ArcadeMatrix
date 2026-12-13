@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.27",
+  "latest_version": "v4.3.28",
   "posts": [
+    {
+      "version": "v4.3.28",
+      "date": "2026-12-13",
+      "channel": "stable",
+      "tags": ["PERF", "FIX"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.28",
+      "title": {
+        "en": "Instant O(1) Game Marquees on esp32dev (DEDICATED_SPI + Auto FAT32 .fidx Cache & Recalbox Virtual Arcade)",
+        "fr": "Marquees Jeux Instantanés sur esp32dev (DEDICATED_SPI + Index FAT32 Auto .fidx & Arcade Virtuel Recalbox)",
+        "es": "Marquees de Juegos Instantáneos en esp32dev (DEDICATED_SPI + Índice FAT32 Auto .fidx y Arcade Virtual Recalbox)"
+      },
+      "summary": {
+        "en": "Eliminates the 1.5–3.5s game marquee delay on esp32dev when browsing 11,000+ file FAT32 folders like /pixelcade/mame/: enables DEDICATED_SPI multi-block SD reads, auto-builds a self-healing O(1) FAT32 dirIndex cache (.fidx) strictly on esp32dev (zero impact on ESP32-S3), and preserves Recalbox 10.1 auto-arcade-* board systems (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V).",
+        "fr": "Supprime définitivement la lenteur de 1,5 à 3,5 s sur les marquees de jeux sur esp32dev (ex. /pixelcade/mame/ et ses 11 000+ fichiers) : active DEDICATED_SPI en multi-blocs sur la SD, maintient automatiquement un mini-index FAT32 O(1) (.fidx) auto-réparant uniquement sur esp32dev (0 impact sur ESP32-S3), et préserve les systèmes virtuels arcade Recalbox 10.1 (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V).",
+        "es": "Elimina la demora de 1,5–3,5 s en marquees de juegos en esp32dev al navegar carpetas FAT32 con más de 11.000 archivos como /pixelcade/mame/: activa lecturas SD multi-bloque DEDICATED_SPI, construye automáticamente un índice FAT32 O(1) autoreparable (.fidx) solo en esp32dev (cero impacto en ESP32-S3) y conserva los sistemas virtuales arcade de Recalbox 10.1 (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V)."
+      },
+      "before_after": {
+        "before": {
+          "en": "On esp32dev, Recalbox auto-arcade-capcom-cps1 was downgraded to fbneo -> /pixelcade/mame/ (11,308 flat FAT32 files) and SHARED_SPI single-sector sd.open() took 1.5–3.5s, flashing the 3D text banner before every arcade marquee.",
+          "fr": "Sur esp32dev, les systèmes virtuels Recalbox (auto-arcade-capcom-cps1…) basculaient sur fbneo -> /pixelcade/mame/ (11 308 fichiers plats en FAT32) et un simple sd.open() en SHARED_SPI prenait 1,5 à 3,5 s, affichant le texte 3D avant chaque marquee de jeu.",
+          "es": "En esp32dev, los sistemas virtuales de Recalbox (auto-arcade-capcom-cps1…) caían en fbneo -> /pixelcade/mame/ (11.308 archivos FAT32 planos) y sd.open() en SHARED_SPI tardaba 1,5–3,5 s, mostrando el texto 3D antes de cada marquee."
+        },
+        "after": {
+          "en": "DEDICATED_SPI multi-block reads plus the zero-config .fidx dirIndex cache open any marquee in /pixelcade/mame/ in ~40–60 ms (with automatic 8-byte append on new files and self-healing verification), and Recalbox virtual boards route directly to their compact folders first.",
+          "fr": "Les lectures multi-blocs DEDICATED_SPI et le cache zéro-config .fidx ouvrent n'importe quel jeu de /pixelcade/mame/ en ~40–60 ms (avec ajout incrémental de 8 octets sur les nouveaux fichiers et auto-vérification), et les plaques arcade Recalbox tapent en priorité dans leurs petits dossiers dédiés.",
+          "es": "Las lecturas multi-bloque DEDICATED_SPI y la caché .fidx abren cualquier marquee de /pixelcade/mame/ en ~40–60 ms (con anexión incremental de 8 bytes para archivos nuevos y autoverificación), y las placas arcade de Recalbox apuntan primero a sus carpetas compactas."
+        }
+      },
+      "highlights": {
+        "en": [
+          "PERF — O(1) FAT32 `.fidx` Directory Index Cache on `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Builds a compact binary `(hash, dirIndex)` index once per large folder (`>= 16 KB` catalog) and opens marquees directly by FAT32 sector index in ~40–60 ms (0 B retained RAM, 8-byte incremental append for added files, automatic invalidation on PC edits, 0 impact on ESP32-S3).",
+          "PERF — `DEDICATED_SPI` Multi-Block SD Bus on `esp32dev` (`Esp32DevProfile`): Enables continuous `CMD18`/`CMD25` SPI transfers on the dedicated VSPI microSD bus for 2×–3× faster reads across the entire firmware.",
+          "FIX — Recalbox 10.1 Virtual Arcade Board Preservation (`PixelcadeArtResolver` + `arcadematrix_daemon.py`): Keeps `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv`, and `nintendo` hardware identities instead of downgrading them to generic `fbneo`/`mame`, while reclaiming ~1.7 KB Flash via zero-pointer packed lookup tables."
+        ],
+        "fr": [
+          "PERF — Index FAT32 O(1) `.fidx` Auto-Géré sur `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`) : Construit un mini-index binaire `(hash, dirIndex)` une seule fois par gros dossier (catalogue `>= 16 Ko`) puis ouvre les marquees directement par secteur FAT32 en ~40–60 ms (0 o de RAM permanente, ajout incrémental de 8 o pour tout nouveau fichier, auto-réparation si la SD change sur PC, 0 impact sur ESP32-S3).",
+          "PERF — Bus SD `DEDICATED_SPI` Multi-Blocs sur `esp32dev` (`Esp32DevProfile`) : Active les transferts SPI continus `CMD18`/`CMD25` sur le bus VSPI dédié à la microSD (lectures 2× à 3× plus rapides partout).",
+          "FIX — Préservation des Systèmes Virtuels Arcade Recalbox 10.1 (`PixelcadeArtResolver` + `arcadematrix_daemon.py`) : Conserve l'identité matérielle de `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv` et `nintendo` au lieu de les écraser en `fbneo`/`mame`, tout en récupérant ~1,7 Ko de Flash via des tables compactées sans pointeurs."
+        ],
+        "es": [
+          "PERF — Índice FAT32 O(1) `.fidx` Automático en `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Genera un índice binario `(hash, dirIndex)` una sola vez por carpeta grande (catálogo `>= 16 KB`) y abre marquees en ~40–60 ms (0 B RAM retenida, anexión de 8 B para archivos nuevos, autoreparación automática, 0 impacto en ESP32-S3).",
+          "PERF — Bus SD `DEDICATED_SPI` Multi-Bloque en `esp32dev` (`Esp32DevProfile`): Activa transferencias SPI continuas `CMD18`/`CMD25` en el bus VSPI dedicado a la microSD (2×–3× más rápido).",
+          "FIX — Preservación de Sistemas Virtuales Arcade Recalbox 10.1 (`PixelcadeArtResolver` + `arcadematrix_daemon.py`): Conserva `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv` y `nintendo` en lugar de degradarlos a `fbneo`/`mame`, recuperando además ~1,7 KB de Flash con tablas empaquetadas sin punteros."
+        ]
+      }
+    },
     {
       "version": "v4.3.27",
       "date": "2026-12-13",

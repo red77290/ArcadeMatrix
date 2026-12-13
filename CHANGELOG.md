@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.28] - 2026-12-13
+
+### Performance & Fixed
+- **Instant O(1) Game Marquees on `esp32dev` via Auto-Built FAT32 `.fidx` Directory Index & `DEDICATED_SPI` (`Esp32DevProfile` + `FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Switches `esp32dev` VSPI microSD mount from `SHARED_SPI` to `DEDICATED_SPI | USER_SPI_BEGIN` (VSPI is dedicated exclusively to the SD slot on `esp32dev`), enabling continuous multi-block `CMD18`/`CMD25` SD reads (2×–3× faster across catalogs, PNG/GIF/DMDZ playback, and FAT32 walks).
+  - Adds a zero-config, zero-retained-RAM binary FAT32 `dirIndex` cache (`_catalog/<folder>.fidx`) strictly on `esp32dev` (`!AM_CAP_PSRAM_FEATURES && !USE_SD_MMC`, zero impact on ESP32-S3 on-demand downloads) for large folders (`>= 16 KB` catalog, e.g., `mame` 11k+ files, `nintendo_ds`, `psx`, `snes`, `console`): builds once in a single sequential pass (~2–4 s, persisted on SD across reboots), then opens any game marquee in **~40–60 ms** via `SdFat` direct `open(&dir, dirIndex)` with name verification, automatic 8-byte incremental append for newly added files, and self-healing rebuild if files are deleted/reorganized on PC.
+- **Recalbox 10.1 Virtual Arcade Board Preservation (`PixelcadeArtResolver` + `arcadematrix_daemon.py`)**:
+  - Preserves Recalbox 10.1 manufacturer/board virtual systems (`auto-arcade-capcom-cps1/2/3`, `auto-arcade-cave`, `auto-arcade-neogeo`, `auto-arcade-sega-stv`, `auto-arcade-nintendo`) instead of downgrading them to generic `fbneo`/`mame`, routing CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V directly to their compact dedicated Pixelcade folders first.
+  - Compacts `PixelcadeArtResolver` primary/secondary folder lookup tables into zero-pointer NUL-packed `.rodata` strings (~1.7 KB Flash reclaimed on `esp32dev`).
+
 ## [4.3.27] - 2026-12-13
 
 ### Fixed

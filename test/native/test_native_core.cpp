@@ -6955,6 +6955,92 @@ void test_console_presence_policy_60s_cadence_and_confirm_retry(void) {
     TEST_ASSERT_TRUE(p.shouldProbeNow(127000U));
 }
 
+void test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade(void) {
+    using engines::PixelcadeArtResolver;
+
+    // 1. Recalbox 10.1 virtual arcade systems (`auto-arcade-*`) keep their concrete hardware identity
+    //    instead of being downgraded to generic `/roms/fbneo/` -> `mame`!
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps1"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps2"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps3"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-cave"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-neogeo"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-sega-stv"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-nintendo"));
+
+    // Generic collections STILL extract real system from ROM path
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-favorites"));
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-allgames"));
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("custom-sega"));
+    TEST_ASSERT_EQUAL_STRING(
+        "snes",
+        PixelcadeArtResolver::extractSystemFromRomPath("auto-favorites", "/recalbox/share/roms/snes/mario.sfc").c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "auto-arcade-capcom-cps1",
+        PixelcadeArtResolver::extractSystemFromRomPath("auto-arcade-capcom-cps1", "/recalbox/share/roms/fbneo/sf2.zip").c_str()
+    );
+
+    // Folder mappings for Recalbox 10.1 virtual boards -> compact Pixelcade folders before giant `mame`
+    TEST_ASSERT_EQUAL_STRING("capcom-cps1", PixelcadeArtResolver::cleanSystemName("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("mame", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system_ii", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps2").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system_iii", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps3").c_str());
+    TEST_ASSERT_EQUAL_STRING("cave", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-cave").c_str());
+    TEST_ASSERT_EQUAL_STRING("neogeo", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-neogeo").c_str());
+    TEST_ASSERT_EQUAL_STRING("sega_st-v", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-sega-stv").c_str());
+    TEST_ASSERT_EQUAL_STRING("nintendo_arcade_systems", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-nintendo").c_str());
+    TEST_ASSERT_EQUAL_STRING("mame", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-nintendo").c_str());
+
+    // 2. `.fidx` binary format helpers (path derivation, header check, hash-collision & dirIndex==0 handling)
+    char fidxPath[96] = "";
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildDirIndexSiblingPath("/pixelcade/_catalog/mame.txt", fidxPath, sizeof(fidxPath)));
+    TEST_ASSERT_EQUAL_STRING("/pixelcade/_catalog/mame.fidx", fidxPath);
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildDirIndexSiblingPath("/_catalog/snes.txt", fidxPath, sizeof(fidxPath)));
+    TEST_ASSERT_EQUAL_STRING("/_catalog/snes.fidx", fidxPath);
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::buildDirIndexSiblingPath("/pixelcade/_catalog/mame.json", fidxPath, sizeof(fidxPath)));
+
+    const PixelcadeArtResolver::DirIndexHeader goodHdr{
+        PixelcadeArtResolver::kDirIndexMagic,
+        PixelcadeArtResolver::kDirIndexVersion
+    };
+    const PixelcadeArtResolver::DirIndexHeader badHdr{ 0x12345678U, 1U };
+    const PixelcadeArtResolver::DirIndexHeader badVer{ PixelcadeArtResolver::kDirIndexMagic, 2U };
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isValidDirIndexHeader(goodHdr));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isValidDirIndexHeader(badHdr));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isValidDirIndexHeader(badVer));
+
+    const uint32_t sf2Hash = PixelcadeArtResolver::hashArtKey("", "sf2.png");
+    const uint32_t sf2UpperHash = PixelcadeArtResolver::hashArtKey("", "SF2.PNG");
+    TEST_ASSERT_EQUAL_UINT32(sf2Hash, sf2UpperHash);
+
+    const PixelcadeArtResolver::DirIndexEntry entries[4] = {
+        { sf2Hash, 0U }, // dirIndex == 0 must be preserved (valid first entry!)
+        { PixelcadeArtResolver::hashArtKey("", "dino.png"), 42U },
+        { sf2Hash, 17321U }, // simulated hash collision -> both indices returned
+        { PixelcadeArtResolver::hashArtKey("", "wof.png"), 25999U }
+    };
+    uint8_t rawChunk[sizeof(entries) + 3U] = {};
+    memcpy(rawChunk, entries, sizeof(entries));
+
+    uint32_t found[4] = {};
+    const size_t nFound = PixelcadeArtResolver::collectDirIndexMatches(rawChunk, sizeof(rawChunk), sf2Hash, found, 4U);
+    TEST_ASSERT_EQUAL_UINT32(2U, static_cast<uint32_t>(nFound));
+    TEST_ASSERT_EQUAL_UINT32(0U, found[0]);
+    TEST_ASSERT_EQUAL_UINT32(17321U, found[1]);
+
+    // 3. Structural guards: DEDICATED_SPI on esp32dev, strict !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC gating for .fidx
+    const std::string esp32Prof = readRepoFileForNativeTest("src/hal/profiles/Esp32DevProfile.cpp");
+    TEST_ASSERT_TRUE(esp32Prof.find("DEDICATED_SPI | USER_SPI_BEGIN") != std::string::npos);
+
+    const std::string syncSrc = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncSrc.find("openArtViaDirIndexOnWorker(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("candFile.open(&parentDir, matches[mi], FILE_OPEN_READ)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("sd.open(fidxPath, FILE_OPEN_APPEND)") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -7087,6 +7173,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract);
     RUN_TEST(test_frontend_sync_presenter_self_heal_and_webui_yield_resume);
     RUN_TEST(test_console_presence_policy_60s_cadence_and_confirm_retry);
+    RUN_TEST(test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade);
 
     return UNITY_END();
 }
