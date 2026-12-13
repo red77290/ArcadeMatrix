@@ -11,6 +11,7 @@ ArtworkService::ArtworkService()
 ArtworkService::~ArtworkService() {}
 void ArtworkService::clear() {}
 String ArtworkService::normalizeArtworkUrl(const String& url) { return url; }
+String ArtworkService::resolveArtworkDownloadUrl(const String& url, int, int, bool) { return url; }
 String ArtworkService::loadArtwork(const String&, int, int) { return String(); }
 ArtworkSnapshot ArtworkService::getSnapshot() const { return ArtworkSnapshot{}; }
 const uint16_t* ArtworkService::getArtworkBitmap(const char*, int& width, int& height) {
@@ -27,20 +28,27 @@ const uint16_t* ArtworkService::getArtworkBitmap(const String&, int& width, int&
 #else
 
 #include "../core/Logger.h"
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+#if defined(ARDUINO)
 #include "../core/NetworkBudget.h"
 #include "../core/net/SecureHttpClient.h"
-#include <memory>
 #include <WiFi.h>
 #include <WiFiClient.h>
 #include <HTTPClient.h>
 #include <esp_heap_caps.h>
+#endif
 
 ArtworkService artworkService;
 
 ArtworkService::ArtworkService()
     : _activeBitmapBuffer(nullptr), _retiredBitmapBuffer(nullptr),
       _width(0), _height(0), _generation(0), _hasPsram(false) {
+#if defined(ARDUINO) && defined(ESP32)
     _hasPsram = psramFound();
+#endif
 }
 
 ArtworkService::~ArtworkService() {
@@ -66,6 +74,130 @@ void ArtworkService::clear() {
     _generation.fetch_add(1, std::memory_order_release);
 }
 
+namespace {
+
+bool parseIpv4Octets(const String& host, int outOctets[4]) {
+    const char* s = host.c_str();
+    if (!s || *s == '\0') return false;
+    for (int i = 0; i < 4; ++i) {
+        if (*s < '0' || *s > '9') return false;
+        int val = 0;
+        int digits = 0;
+        while (*s >= '0' && *s <= '9') {
+            val = val * 10 + (*s - '0');
+            if (val > 255) return false;
+            ++s;
+            ++digits;
+        }
+        if (digits == 0) return false;
+        outOctets[i] = val;
+        if (i < 3) {
+            if (*s != '.') return false;
+            ++s;
+        }
+    }
+    return *s == '\0';
+}
+
+bool isPrivateOrLocalArtworkHost(const String& rawHost) {
+    if (rawHost.isEmpty()) return true;
+    String host = rawHost;
+    host.toLowerCase();
+    if (host.startsWith("[") && host.endsWith("]") && host.length() >= 2U) {
+        host = host.substring(1, host.length() - 1);
+    }
+    if (host == "localhost" || host == "::1" || host.startsWith("fe80:") ||
+        host.startsWith("fc") || host.startsWith("fd")) {
+        return true;
+    }
+    if (host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa")) {
+        return true;
+    }
+    int octets[4] = {0, 0, 0, 0};
+    if (parseIpv4Octets(host, octets)) {
+        const int a = octets[0];
+        const int b = octets[1];
+        if (a == 0 || a == 10 || a == 127) return true;
+        if (a == 169 && b == 254) return true;
+        if (a == 192 && b == 168) return true;
+        if (a == 172 && b >= 16 && b <= 31) return true;
+        if (a == 100 && b >= 64 && b <= 127) return true;
+        return false;
+    }
+    // Single-label NetBIOS/mDNS LAN hostname without public TLD dot (e.g. http://jellyfin:8096/...)
+    if (host.indexOf('.') == -1) {
+        return true;
+    }
+    return false;
+}
+
+String extractUrlHost(const String& url) {
+    int schemeIdx = url.indexOf("://");
+    if (schemeIdx < 0) return "";
+    const int authorityStart = schemeIdx + 3;
+    int authorityEnd = static_cast<int>(url.length());
+    for (int i = authorityStart; i < authorityEnd; ++i) {
+        const char c = url[i];
+        if (c == '/' || c == '?' || c == '#') {
+            authorityEnd = i;
+            break;
+        }
+    }
+    String authority = url.substring(authorityStart, authorityEnd);
+    const int atPos = authority.lastIndexOf('@');
+    if (atPos >= 0) {
+        authority = authority.substring(atPos + 1);
+    }
+    if (authority.startsWith("[")) {
+        const int closeBracket = authority.indexOf(']');
+        if (closeBracket >= 0) {
+            return authority.substring(0, closeBracket + 1);
+        }
+    }
+    const int colonPos = authority.indexOf(':');
+    if (colonPos >= 0) {
+        return authority.substring(0, colonPos);
+    }
+    return authority;
+}
+
+String percentEncodeUrlComponent(const String& input) {
+    static const char kHex[] = "0123456789ABCDEF";
+    String encoded;
+#if defined(ARDUINO)
+    encoded.reserve(input.length() + 24U);
+#endif
+    for (size_t i = 0; i < input.length(); ++i) {
+        const uint8_t b = static_cast<uint8_t>(input[i]);
+        const bool unreserved =
+            (b >= 'A' && b <= 'Z') ||
+            (b >= 'a' && b <= 'z') ||
+            (b >= '0' && b <= '9') ||
+            b == '-' || b == '_' || b == '.' || b == '~';
+        if (unreserved) {
+            encoded += static_cast<char>(b);
+        } else {
+            encoded += '%';
+            encoded += kHex[(b >> 4) & 0x0FU];
+            encoded += kHex[b & 0x0FU];
+        }
+    }
+    return encoded;
+}
+
+String applyGoogleCdnSizeParam(const String& url) {
+    if (url.indexOf("googleusercontent.com") != -1 || url.indexOf("ggpht.com") != -1) {
+        const int eqPos = url.lastIndexOf('=');
+        if (eqPos != -1 && eqPos > static_cast<int>(url.length()) - 20) {
+            return url.substring(0, eqPos) + "=w64-h64-c";
+        }
+        return url + "=w64-h64-c";
+    }
+    return url;
+}
+
+} // namespace
+
 String ArtworkService::normalizeArtworkUrl(const String& url) {
     if (url.isEmpty()) return "";
     String result = url;
@@ -73,19 +205,50 @@ String ArtworkService::normalizeArtworkUrl(const String& url) {
     if (result.startsWith("https://")) {
         result = "http://" + result.substring(8);
     }
-    // Handle Google CDN URLs (YouTube Music / Google Cast / Google Photos)
-    if (result.indexOf("googleusercontent.com") != -1 || result.indexOf("ggpht.com") != -1) {
-        int eqPos = result.lastIndexOf('=');
-        if (eqPos != -1 && eqPos > (int)result.length() - 20) {
-            return result.substring(0, eqPos) + "=w64-h64-c";
-        } else {
-            return result + "=w64-h64-c";
-        }
-    }
-    return result;
+    return applyGoogleCdnSizeParam(result);
 }
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+String ArtworkService::resolveArtworkDownloadUrl(const String& url, int targetWidth, int targetHeight, bool usePngProxy) {
+    String trimmed = url;
+    trimmed.trim();
+    if (trimmed.isEmpty()) return "";
+    if (!usePngProxy) {
+        return normalizeArtworkUrl(trimmed);
+    }
+
+    String lowerPrefix = trimmed.substring(0, (trimmed.length() < 8U) ? trimmed.length() : 8U);
+    lowerPrefix.toLowerCase();
+    const bool isHttp = lowerPrefix.startsWith("http://");
+    const bool isHttps = lowerPrefix.startsWith("https://");
+    if (!isHttp && !isHttps) {
+        return normalizeArtworkUrl(trimmed);
+    }
+
+    String host = extractUrlHost(trimmed);
+    String lowerHost = host;
+    lowerHost.toLowerCase();
+
+    if (lowerHost == "images.weserv.nl" || lowerHost == "wsrv.nl") {
+        String plain = isHttps ? ("http://" + trimmed.substring(8)) : trimmed;
+        if (plain.indexOf("output=") == -1) {
+            plain += (plain.indexOf('?') == -1) ? "?output=png" : "&output=png";
+        }
+        return plain;
+    }
+
+    if (isPrivateOrLocalArtworkHost(lowerHost)) {
+        return normalizeArtworkUrl(trimmed);
+    }
+
+    const int w = (targetWidth <= 0) ? 32 : ((targetWidth > 128) ? 128 : targetWidth);
+    const int h = (targetHeight <= 0) ? 32 : ((targetHeight > 128) ? 128 : targetHeight);
+    const String upstream = applyGoogleCdnSizeParam(trimmed);
+    return "http://images.weserv.nl/?url=" + percentEncodeUrlComponent(upstream) +
+           "&w=" + String(w) + "&h=" + String(h) + "&fit=cover&output=png";
+}
+
+#if defined(ARDUINO)
+#if !AM_CAP_PNGDEC
 #include "../core/drawing/LitePngDecoder.h"
 #else
 #include <PNGdec.h>
@@ -102,19 +265,28 @@ String ArtworkService::normalizeArtworkUrl(const String& url) {
 #undef MOTOLONG
 #endif
 #endif
+#if AM_CAP_JPEGDEC
 #include <JPEGDEC.h>
+#endif
 
 static uint16_t* s_targetBuf = nullptr;
 static int s_targetW = 0;
 static int s_targetH = 0;
+static int s_srcH = 0;
 
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PNGDEC
 static bool litePngArtworkRowToBuffer(int y, int width, const uint16_t* rgb565Row, void* /*userCtx*/) {
-    if (!s_targetBuf || !rgb565Row || width <= 0) return false;
-    if (y >= s_targetH) return false;
-    const int copyW = min(width, s_targetW);
-    for (int x = 0; x < copyW; ++x) {
-        s_targetBuf[y * s_targetW + x] = rgb565Row[x];
+    if (!s_targetBuf || !rgb565Row || width <= 0 || s_targetW <= 0 || s_targetH <= 0) return false;
+    const int srcH = (s_srcH > 0) ? s_srcH : s_targetH;
+    const int targetY = (y * s_targetH) / srcH;
+    if (targetY < 0 || targetY >= s_targetH) return true;
+    const int rowBucketStart = (targetY * srcH) / s_targetH;
+    if (y != rowBucketStart) return true;
+    for (int tx = 0; tx < s_targetW; ++tx) {
+        const int srcX = (tx * width) / s_targetW;
+        if (srcX >= 0 && srcX < width) {
+            s_targetBuf[targetY * s_targetW + tx] = rgb565Row[srcX];
+        }
     }
     return true;
 }
@@ -135,6 +307,7 @@ static int pngDrawToBuffer(PNGDRAW *pDraw) {
 }
 #endif
 
+#if AM_CAP_JPEGDEC
 static int jpegDrawToBuffer(JPEGDRAW *pDraw) {
     if (!s_targetBuf || pDraw->y >= s_targetH) return 0;
     int copyW = min((int)pDraw->iWidth, s_targetW - (int)pDraw->x);
@@ -150,6 +323,7 @@ static int jpegDrawToBuffer(JPEGDRAW *pDraw) {
     }
     return 1;
 }
+#endif
 
 static bool decodeImageData(uint8_t* imgData, size_t bytesRead, uint16_t* targetBuf, int targetW, int targetH) {
     if (!imgData || bytesRead < 10) {
@@ -159,8 +333,10 @@ static bool decodeImageData(uint8_t* imgData, size_t bytesRead, uint16_t* target
     s_targetBuf = targetBuf;
     s_targetW = targetW;
     s_targetH = targetH;
+    s_srcH = targetH;
 
     bool decoded = false;
+#if AM_CAP_JPEGDEC
     // 1. Try JPEG decode if JPEG header (0xFF 0xD8)
     if (bytesRead >= 2 && imgData[0] == 0xFF && imgData[1] == 0xD8) {
         auto* jpg = new (std::nothrow) JPEGDEC();
@@ -174,15 +350,17 @@ static bool decodeImageData(uint8_t* imgData, size_t bytesRead, uint16_t* target
             delete jpg;
         }
     }
+#endif
 
     // 2. Fallback to PNG decode
     if (!decoded) {
-#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#if !AM_CAP_PNGDEC
         core::drawing::LitePngMemoryCursor cursor;
         core::drawing::LitePngStreamIo io;
         core::drawing::initLitePngMemoryStream(imgData, bytesRead, cursor, io);
         core::drawing::LitePngDecoder decoder;
         if (decoder.open(io, 128U, 128U)) {
+            s_srcH = static_cast<int>(decoder.height());
             decoded = decoder.decode(&litePngArtworkRowToBuffer, nullptr);
         }
         decoder.close();
@@ -335,13 +513,19 @@ static bool fetchAndDecode(const String& downloadUrl, uint16_t* targetBuf, int t
 
     return decodeImageData(imgData, bytesRead, targetBuf, targetW, targetH);
 }
+#endif // defined(ARDUINO)
 
 String ArtworkService::loadArtwork(const String& url, int targetWidth, int targetHeight) {
-    if (url.isEmpty()) return "";
+    if (url.isEmpty() || targetWidth <= 0 || targetHeight <= 0) return "";
 
+#if !defined(ARDUINO)
+    return "";
+#else
     {
         std::lock_guard<std::mutex> lock(_mutex);
-        if (url == _currentUrl && !_currentArtworkId.isEmpty()) {
+        if (url == _currentUrl && !_currentArtworkId.isEmpty() &&
+            targetWidth == _width.load(std::memory_order_relaxed) &&
+            targetHeight == _height.load(std::memory_order_relaxed)) {
             return _currentArtworkId; // Cache hit
         }
     }
@@ -349,7 +533,8 @@ String ArtworkService::loadArtwork(const String& url, int targetWidth, int targe
     _hasPsram = psramFound();
     if (WiFi.status() != WL_CONNECTED) return "";
 
-    String effectiveUrl = normalizeArtworkUrl(url);
+    const bool usePngProxy = (AM_CAP_JPEGDEC == 0);
+    String effectiveUrl = resolveArtworkDownloadUrl(url, targetWidth, targetHeight, usePngProxy);
 
     size_t bufSize = targetWidth * targetHeight * sizeof(uint16_t);
     uint16_t* newBitmapBuffer = nullptr;
@@ -399,6 +584,7 @@ String ArtworkService::loadArtwork(const String& url, int targetWidth, int targe
     LOGI("ArtworkService", "Album artwork published successfully (ID: %s, gen: %u, %dx%d)",
          newId.c_str(), _generation.load(std::memory_order_relaxed), targetWidth, targetHeight);
     return newId;
+#endif
 }
 
 ArtworkSnapshot ArtworkService::getSnapshot() const {

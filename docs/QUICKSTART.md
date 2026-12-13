@@ -8,7 +8,7 @@
 - [2. Prepare the SD Card](#2-prepare-the-sd-card)
 - [3. Flash or Build Firmware](#3-flash-or-build-firmware)
 - [4. Connect to WebUI](#4-connect-to-webui)
-- [5. Optional: Connect Recalbox / Batocera / RetroPie & In-Game Showcase](#5-optional-connect-recalbox--batocera--retropie--in-game-showcase)
+- [5. Optional: Connect Recalbox / Batocera / RetroPie / MiSTer FPGA & In-Game Showcase](#5-optional-connect-recalbox--batocera--retropie--mister-fpga--in-game-showcase)
 
 ---
 
@@ -54,8 +54,8 @@ pio run -e esp32s3_waveshare -t upload
 
 ---
 
-## 5. Optional: Connect Recalbox / Batocera / RetroPie & In-Game Showcase
-1. **Install the Console Script Once**: Run `tools/recalbox_daemon/install.sh` (macOS/Linux) or `tools/recalbox_daemon/install.ps1` (Windows) and enter **your ArcadeMatrix IP** (the console automatically asks your DMD which MQTT broker to use, so you never have to reinstall it later).
+## 5. Optional: Connect Recalbox / Batocera / RetroPie / MiSTer FPGA & In-Game Showcase
+1. **Install the Console Script Once**: Run `tools/recalbox_daemon/install.sh` (macOS/Linux) or `tools/recalbox_daemon/install.ps1` (Windows) for Recalbox, Batocera, RetroPie, or MiSTer FPGA (`root` / `1`), and enter **your ArcadeMatrix IP** (the console automatically asks your DMD which MQTT broker to use, so you never have to reinstall it later).
 2. **Enable Marquee Sync**: In the WebUI, open **System → MQTT & API → 🎮 FrontendSync** and set **Enable MQTT** to **Enabled**. Scrolling menus on your console now displays Pixelcade marquees instantly (`0 ms`).
 3. **Add In-Game Info Cards & Gameplay Videos** (with **[dmd_media_showcase](https://github.com/red77290/dmd_media_showcase)** on your LAN):
    - In **🎬 DMD Media Showcase**, toggle **Enable DMD Media Showcase** ON (`🟢 Communication OK`).

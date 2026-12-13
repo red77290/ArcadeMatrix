@@ -1,5 +1,6 @@
 #include "CastleClock.h"
 #include "CastlevaniaAssets.h"
+#include "ClockSpriteBank.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -16,21 +17,12 @@ void CastleClock::draw(const TimeData& t) {
 }
 
 void CastleClock::blitSprite(const uint16_t* palette, const uint8_t* pixels, int w, int h, int x, int y, bool flipH) {
-    if (!matrix || !palette || !pixels) return;
-    const int panelW = matrix->width();
-    const int panelH = matrix->height();
-    for (int row = 0; row < h; row++) {
-        int py = y + row;
-        if (py < 0 || py >= panelH) continue;
-        for (int col = 0; col < w; col++) {
-            int px = x + col;
-            if (px < 0 || px >= panelW) continue;
-            int srcCol = flipH ? (w - 1 - col) : col;
-            uint8_t idx = pgm_read_byte(&pixels[row * w + srcCol]);
-            if (idx == 0) continue;
-            matrix->drawPixel(px, py, pgm_read_word(&palette[idx]));
-        }
-    }
+    ClockSpriteBank::blitPacked4bpp(
+        matrix, palette, pixels,
+        static_cast<int16_t>(w), static_cast<int16_t>(h),
+        static_cast<int16_t>(x), static_cast<int16_t>(y),
+        true, flipH
+    );
 }
 
 void CastleClock::drawGothicDigit(int x, int y, char c, uint16_t color, int scale) {

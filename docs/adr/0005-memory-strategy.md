@@ -19,7 +19,7 @@ Careless allocation in internal SRAM (e.g. allocating static full-screen PNG dec
 
 ## Decision
 1. **Lazy & Dynamic Allocation**:
-   - Icon bitmaps use a 3-level cache (`IconService`): L1 in-memory RGB565 bitmaps, L2 SD card cache, and L3 lightweight JPEG proxy (`images.weserv.nl` + `JPEGDEC` requiring only ~2.5 KB RAM, eliminating heavy `PNGdec` ~38 KB allocations).
+   - Icon bitmaps use a 3-level cache (`IconService`): L1 in-memory RGB565 bitmaps, L2 SD card cache, and L3 plain-HTTP proxy (`images.weserv.nl`, using `&output=png` + paged `LitePngDecoder` `< 20 KB` RAM on `esp32dev` with `AM_CAP_JPEGDEC=0`, or `JPEGDEC` + `PNGdec` on PSRAM S3 targets, eliminating heavy `PNGdec` ~34 KB allocations on non-PSRAM boards).
    - `GifEngine` prioritizes PSRAM (`MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`) when available and falls back to word-aligned internal SRAM (`MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT`) on non-PSRAM boards.
    - Large GIF files are buffered in PSRAM if free PSRAM > file size + 500KB headroom; otherwise, streamed chunk-by-chunk from SD.
 2. **Network Payloads & TLS Admission**:

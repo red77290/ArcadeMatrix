@@ -210,19 +210,18 @@ Consultar 4 criptomonedas y 4 acciones individualmente implicaba hasta 8 handsha
 
 ---
 
-### 2.14 Jerarquía de Caché de Iconos en 3 Niveles y JPEGDEC Ligero (S16)
+### 2.14 Jerarquía de Caché de Iconos en 3 Niveles y Unificación en `LitePngDecoder` (`AM_CAP_JPEGDEC=0` en `esp32dev`) (S16)
 
-#### El Problema: Huella Crítica del Decodificador PNG
-`DashboardDataProvider` intentaba históricamente decodificar iconos 8×8 mediante `PNGdec`. El objeto `PNG` integra una ventana deslizante zlib de 32 KB (`sizeof(PNG) = 34.288 bytes`). Invocar `new PNG()` en un ESP32 clásico con panel a 4 bits causaba inevitablemente abortos por `std::bad_alloc`.
+#### El Problema: Huella Crítica de `PNGdec` y Duplicación Flash de Dos Decodificadores
+`DashboardDataProvider` intentaba históricamente decodificar iconos 8×8 mediante `PNGdec`. El objeto `PNG` integra una ventana deslizante zlib de 32 KB (`sizeof(PNG) = 34.288 bytes`). Invocar `new PNG()` en un ESP32 clásico con panel a 4 bits causaba inevitablemente abortos por `std::bad_alloc`, mientras que enlazar simultáneamente `LitePngDecoder` y `JPEGDEC` en `esp32dev` Dual-OTA de 4 MB consumía ~28 KB de Flash duplicada.
 
 #### La Solución Arquitectónica
-ArcadeMatrix sustituyó `PNGdec` por una **Arquitectura de Caché de Iconos en 3 Niveles** gestionada por `IconService`:
+ArcadeMatrix sustituyó `PNGdec` en placas sin PSRAM por una **Arquitectura de Caché de Iconos en 3 Niveles** gestionada por `IconService` (y el proxy unificado de carátulas en `ArtworkService`):
 1. **L1 (Caché en RAM):** Mapas de bits RGB565 decodificados en memoria (`CachedIcon`), con acceso instantáneo sin E/S.
-2. **L2 (Caché en Tarjeta SD):** Archivos locales persistentes en `/crypto_icons/<sym>.jpg` y `/stock_icons/<sym>.jpg`.
+2. **L2 (Caché en Tarjeta SD):** Archivos locales persistentes en `/crypto_icons/<sym>.png` y `/stock_icons/<sym>.png` (migración automática transparente desde antiguas entradas `.jpg` en `esp32dev`).
 3. **L3 (Proxy de Red vía `images.weserv.nl`):**
-   - La descarga se enruta mediante `images.weserv.nl` en **HTTP plano** (sin consumo de RAM TLS en el ESP32).
-   - El proxy transcodifica los iconos web a JPEG y ajusta sus dimensiones.
-   - Las imágenes se decodifican mediante `JPEGDEC`, que requiere únicamente **~2.500 bytes de heap** (más del 92% de ahorro respecto a `PNGdec`).
+   - La descarga de iconos y carátulas públicas se enruta mediante `images.weserv.nl` en **HTTP plano** (`&output=png`, cero RAM TLS en `esp32dev`, evitando un segundo contexto `mbedTLS` en carátulas HTTPS de Spotify/Cast).
+   - En `esp32dev` (`AM_CAP_JPEGDEC=0`), `LitePngDecoder` decodifica PNG preescalados (`8×8` a `64×64`) en `< 20 KB` de RAM temporal paginada ahorrando ~28 KB de Flash `JPEGDEC`; los destinos `ESP32-S3` con PSRAM (`AM_CAP_JPEGDEC=1`) mantienen `JPEGDEC` + `PNGdec`.
 * **Resiliencia:** Si la red o el proxy fallan, la caché en SD (L2) suministra los iconos; si no existen en la SD, el motor degrada elegantemente mostrando texto sin icono (cero caídas).
 
 ---
@@ -281,7 +280,7 @@ Mediciones realizadas en **ESP32dev (Xtensa Dual-Core 240 MHz, Sin PSRAM)** cont
 | **Mayor Bloque tras Desmontaje** | 18.420 B – 27.636 B (fragmentado) | **50.000 B – 64.000 B** | **Heap unificado y continuo** |
 | **Asignación DMA (8 bits vs 4 bits dinámico)** | 36.480 bytes (fijo) | **18.240 bytes (dinámico)** | **+18.240 bytes en fase TLS** |
 | **Handshakes TLS por Ciclo Dashboard** | 8 a 16 handshakes individuales | **1 GET CoinGecko + 1 sesión Yahoo** | **Sesiones consolidadas** |
-| **Memoria de Decodificación de Iconos** | 34.288 bytes (`PNGdec`) | **~2.500 bytes (`JPEGDEC`)** | **-92.7% de RAM consumida** |
+| **Decodificación de Iconos y Carátulas (`esp32dev`)** | 34.288 B (`PNGdec`) + ~28 KB Flash `JPEGDEC` | **`LitePngDecoder` paginado (`< 20 KB` RAM, `AM_CAP_JPEGDEC=0`)** | **Cero OOM `PNGdec` y ~28 KB Flash ahorrados** |
 | **Aborts OOM / Pánicos de Sistema** | 5 vectores de caída identificados | **0 abortos en prueba de carga** | **Estabilidad determinista** |
 
 ---
