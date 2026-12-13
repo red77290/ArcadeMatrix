@@ -4774,6 +4774,21 @@ void FrontendSyncEngine::processWorkerArtJob(
                     engines::PixelcadeArtResolver::buildDirIndexSiblingPath(
                         scratch->catalogPath, fidxPath, sizeof(fidxPath));
                 const bool catalogUnderPixelcade = (strncmp(scratch->catalogPath, "/pixelcade/", 11) == 0);
+                auto appendFidxEntry = [&](const char* fname) {
+                    SdLockGuard appGuard(pdMS_TO_TICKS(500));
+                    if (appGuard && m_preopenedArtFile &&
+                        m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
+                        engines::PixelcadeArtResolver::DirIndexEntry rec{
+                            hashArtKey("", fname),
+                            m_preopenedArtFile.dirIndex()
+                        };
+                        FsFile af = sd.open(fidxPath, FILE_OPEN_APPEND);
+                        if (af) {
+                            af.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+                            af.close();
+                        }
+                    }
+                };
 #endif
                 for (size_t ci = 0U; ci < 2U && !downloaded; ++ci) {
                     const char* cand = candidates[ci];
@@ -4807,21 +4822,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                     if (n1 > 0 && static_cast<size_t>(n1) < sizeof(scratch->probe) &&
                         probeOrPreopenOnWorker(scratch->probe)) {
 #if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
-                        if (useFidx && fidxExistsAfter && catalogUnderPixelcade) {
-                            SdLockGuard appGuard(pdMS_TO_TICKS(500));
-                            if (appGuard && m_preopenedArtFile &&
-                                m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
-                                engines::PixelcadeArtResolver::DirIndexEntry rec{
-                                    hashArtKey("", cand),
-                                    m_preopenedArtFile.dirIndex()
-                                };
-                                FsFile af = sd.open(fidxPath, FILE_OPEN_APPEND);
-                                if (af) {
-                                    af.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
-                                    af.close();
-                                }
-                            }
-                        }
+                        if (useFidx && fidxExistsAfter && catalogUnderPixelcade) appendFidxEntry(cand);
 #endif
                         downloaded = true;
                         break;
@@ -4830,21 +4831,7 @@ void FrontendSyncEngine::processWorkerArtJob(
                     if (n2 > 0 && static_cast<size_t>(n2) < sizeof(scratch->probe) &&
                         probeOrPreopenOnWorker(scratch->probe)) {
 #if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
-                        if (useFidx && fidxExistsAfter && !catalogUnderPixelcade) {
-                            SdLockGuard appGuard(pdMS_TO_TICKS(500));
-                            if (appGuard && m_preopenedArtFile &&
-                                m_preopenedArtReqId.load(std::memory_order_acquire) == job.reqId) {
-                                engines::PixelcadeArtResolver::DirIndexEntry rec{
-                                    hashArtKey("", cand),
-                                    m_preopenedArtFile.dirIndex()
-                                };
-                                FsFile af = sd.open(fidxPath, FILE_OPEN_APPEND);
-                                if (af) {
-                                    af.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
-                                    af.close();
-                                }
-                            }
-                        }
+                        if (useFidx && fidxExistsAfter && !catalogUnderPixelcade) appendFidxEntry(cand);
 #endif
                         downloaded = true;
                         break;

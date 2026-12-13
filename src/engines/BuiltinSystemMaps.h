@@ -1,260 +1,198 @@
 #pragma once
 
 // Canonical EmulationStation / Recalbox / Batocera / RetroPie system logo mappings (`console/<target>.png|.gif`).
-// Note: `FrontendSyncEngine::cleanSystemName()` strips prefixes ("arcade manufacturer ", "arcade system ",
-// "manufacturer ", "system ", "genre ", "collection ") before lookup, so only canonical lowercase keys are stored
-// in `.rodata` to minimize ESP32 Flash footprint.
-static const struct BuiltinSystemMap {
-    const char* key;
-    const char* targets;
-} BUILTIN_SYSTEM_MAPS[] = {
-    // Arcade & Virtual Collections
-    {"arcade", "- Arcade,default-arcade,mame,arcade,default-_arcade"},
-    {"arcadeall", "mame,- Arcade,default-all_games,all_games"},
-    {"-_arcade", "- Arcade,mame,default-arcade"},
-    {"- arcade", "- Arcade,mame,default-arcade"},
-    {"-_arcadefavs", "- ArcadeFavs,default-favorites,mame"},
-    {"- arcadefavs", "- ArcadeFavs,default-favorites,mame"},
-    {"mame", "default-mame,mame,- Arcade,default-arcade"},
-    {"mame2003", "default-mame,mame"},
-    {"mame2003_plus", "default-mame,mame"},
-    {"mame2003-plus", "default-mame,mame"},
-    {"mame2010", "default-mame,mame"},
-    {"advancemame", "default-mame,mame"},
-    {"fbneo", "default-fbneo,fbneo,default-mame,mame"},
-    {"fba", "default-fba,fba,default-mame,mame"},
-    {"fba_libretro", "default-mame,mame"},
-    {"favorites", "default-favorites,favorites,- ArcadeFavs,default-_favorites"},
-    {"favs", "default-favorites,favorites,- ArcadeFavs"},
-    {"allgames", "default-all_games,all_games,default-all,all"},
-    {"all", "default-all_games,all_games,default-all,all"},
-    {"lastplayed", "auto-lastplayed,default-auto-lastplayed"},
-    {"neverplayed", "default-neverplayed"},
-    {"retroachievements", "default-retroachievements"},
-    {"multiplayer", "default-2players,arcade2-playergames"},
-    {"2players", "default-2players,arcade2-playergames"},
-    {"4players", "default-4players,arcade4-playergames"},
-    {"lightgun", "default-lightgun,lightgun,default-gun_games,gun_games"},
-    {"vertical", "default-vertical,default-genre-vertical,genre-vertical"},
-    {"tate", "default-vertical,default-genre-vertical,genre-vertical"},
-    {"custom", "default-playlists,playlists,default-custom,default-_custom"},
-
-    // Arcade Manufacturers & Boards
-    {"cave", "cave,default-zcave,default-cave"},
-    {"atari", "atari,default-zatari,default-atari,Atari_2600,Atari_7800"},
-    {"capcom", "capcom,default-zcapcom,default-capcom,default-zcps1,default-zcps2,default-zcps3,Capcom68000"},
-    {"taito", "default-taito,taito,default-ztaito,default-arcade_taito_classics,TaitoClassics,arcadetaitoclassics"},
-    {"sega", "default-sega,sega,default-zsega,zsega,default-arcade_sega_classics,arcadesegaclassics,default-manufacture_sega"},
-    {"namco", "default-namco,namco,default-znamco,znamco,default-acrade_namco_classics,acradenamcoclassics"},
-    {"namcosystem22", "default-arcade_namco_system_22,arcadenamcosystem22,default-arcadenamcosystem22,default-namco,namco"},
-    {"namco-system22", "default-arcade_namco_system_22,arcadenamcosystem22,default-arcadenamcosystem22,default-namco,namco"},
-    {"namco-system246", "default-namco2x6,default-namco,namco"},
-    {"namco-system256", "default-namco2x6,default-namco,namco"},
-    {"snk", "default-snk,snk,default-zsnk,zsnk,default-arcade_snk_classics,arcadesnkclassics,default-snk_classics"},
-    {"neogeo", "default-neogeo,neogeo,default-zneogeo"},
-    {"snk neogeo", "default-neogeo,neogeo,default-zneogeo,snk"},
-    {"irem", "default-zirem,default-arcade_irem_classics,arcadeiremclassics,irem,zirem,default-irem"},
-    {"dataeast", "default-dataeast,dataeast,default-zdataeast,default-arcade_data_east_classics,arcadedataeastclassics"},
-    {"data east", "default-dataeast,dataeast,default-zdataeast,default-arcade_data_east_classics,arcadedataeastclassics"},
-    {"midway", "default-midway,midway,default-zmidway,default-arcade_midway_classics,arcademidwayclassics"},
-    {"sammy", "default-zsammy,sammy,default-sammy"},
-    {"technos", "default-arcade_technos_classics,arcadetechnosclassics,default-arcadetechnosclassics,technos"},
-    {"konami", "default-zkonami,default-arcade_konami_classics,arcadekonamiclassics,default-konami_amusement,konamiamusement,konami,default-konami"},
-    {"toaplan", "toaplan,ztoaplan,default-ztoaplan,default-toaplan"},
-    {"nintendo", "nintendo,default-nintendo,default-znintendo,default-manufacture_nintendo"},
-    {"cps1", "cps1,default-cps1,default-zcps1,capcom_play_system,arcadecapcomplaysystem1"},
-    {"cps2", "cps2,default-cps2,default-zcps2,capcom_play_system_ii,arcadecapcomplaysystem2"},
-    {"cps3", "cps3,default-cps3,default-zcps3,capcom_play_system_iii,arcadecapcomplaysystem3"},
-    {"capcom play system", "cps1,default-cps1,default-zcps1,capcom_play_system"},
-    {"capcom play system i", "cps1,default-cps1,default-zcps1,capcom_play_system"},
-    {"capcom play system 1", "cps1,default-cps1,default-zcps1,capcom_play_system"},
-    {"capcom play system ii", "cps2,default-cps2,default-zcps2,capcom_play_system_ii"},
-    {"capcom play system 2", "cps2,default-cps2,default-zcps2,capcom_play_system_ii"},
-    {"capcom play system iii", "cps3,default-cps3,default-zcps3,capcom_play_system_iii"},
-    {"capcom play system 3", "cps3,default-cps3,default-zcps3,capcom_play_system_iii"},
-    {"capcom cps1", "cps1,default-cps1,default-zcps1,capcom"},
-    {"capcom cps2", "cps2,default-cps2,default-zcps2,capcom"},
-    {"capcom cps3", "cps3,default-cps3,default-zcps3,capcom"},
-    {"capcom cps 1", "cps1,default-cps1,default-zcps1,capcom"},
-    {"capcom cps 2", "cps2,default-cps2,default-zcps2,capcom"},
-    {"capcom cps 3", "cps3,default-cps3,default-zcps3,capcom"},
-    {"atomiswave", "atomiswave,default-atomiswave,default-sammy_atomiswave,sammy_atomiswave,default-zatomiswave"},
-    {"sammy atomiswave", "atomiswave,default-atomiswave,default-sammy_atomiswave,sammy_atomiswave,default-zatomiswave,sammy"},
-    {"sammyatomiswave", "atomiswave,default-atomiswave,default-sammy_atomiswave,sammy_atomiswave,default-zatomiswave,sammy"},
-    {"naomi", "naomi,sega_naomi,default-naomi,default-sega_naomi"},
-    {"naomi2", "naomi2,default-naomi2,naomi,sega_naomi,default-naomi"},
-    {"sega naomi 2", "naomi2,default-naomi2,naomi,sega_naomi,default-naomi"},
-    {"naomigd", "arcadenaomigdromsystem,default-naomigd,naomi,sega_naomi,default-naomi"},
-    {"sega naomi", "naomi,sega_naomi,default-naomi,sega"},
-    {"hikaru", "default-sega_hikaru,sega_hikaru,default-sega,sega"},
-    {"chihiro", "default-sega,sega,default-zsega"},
-    {"lindbergh", "default-sega_lindberg_red_ex,segalindbergredex,default-sega_ring,sega_ring,SegaRingEdge,default-sega,sega"},
-    {"ringedge", "default-SegaRingEdge,SegaRingEdge,default-sega_ring,sega_ring"},
-    {"ringwide", "default-arcade_sega_ringwide,arcadesegaringwide,default-sega_ring,sega_ring"},
-    {"triforce", "default-triforce,default-sega_triforce,triforce"},
-    {"daphne", "default-daphne,daphne,DAPHNE,default-zdaphne"},
-    {"singe", "default-daphne_singe,daphne_singe,default-daphne,daphne"},
-    {"zinc", "default-zinc,zinc"},
-    {"model2", "default-sega_model_2,SEGA_MODEL_2,default-zmodel2"},
-    {"sega model 2", "default-sega_model_2,SEGA_MODEL_2,default-zmodel2"},
-    {"model3", "default-sega_model_3,SEGA_MODEL_3,arcadesegamodel3"},
-    {"sega model 3", "default-sega_model_3,SEGA_MODEL_3,arcadesegamodel3"},
-    {"stv", "default-sega_st-v,SEGA_ST-V,default-zsegastv"},
-    {"segastv", "default-sega_st-v,SEGA_ST-V,default-zsegastv"},
-    {"teknoparrot", "default-teknoparrot,teknoparrot"},
-    {"taitotypex", "TAITO_TYPE_X,arcadetaitotypex,default-taito_type_x"},
-    {"vpinball", "default-visualpinball,visualpinball,VISUAL_PINBALL"},
-    {"visualpinball", "default-visualpinball,visualpinball,VISUAL_PINBALL"},
-    {"fpinball", "default-futurepinball,futurepinball,FUTURE_PINBALL"},
-    {"futurepinball", "default-futurepinball,futurepinball,FUTURE_PINBALL"},
-    {"pinball", "default-pinball,pinball"},
-    {"visco", "default-zvisco,visco"},
-    {"vsc", "default-zvsc,vsc"},
-    {"c210", "default-zc210,c210"},
-    {"acclaim", "acclaim,default-acclaim"},
-    {"atlus", "atlus,default-atlus"},
-    {"banpresto", "banpresto,default-banpresto"},
-    {"jaleco", "jaleco,default-jaleco"},
-    {"kaneko", "kaneko,default-kaneko"},
-    {"nichibutsu", "nichibutsu,default-nichibutsu"},
-    {"psikyo", "psikyo,default-psikyo"},
-    {"raizing", "raizing,default-raizing"},
-    {"seibu", "seibu,default-seibu"},
-    {"seta", "seta,default-seta"},
-    {"sunsoft", "sunsoft,default-sunsoft"},
-    {"video system", "video_system,default-video_system"},
-
-    // Consoles, Handhelds & Computers
-    {"snes", "default-snes,snes,Super Nintendo,Super Nintendo Entertainment System,- Super Nintendo"},
-    {"supernintendo", "default-snes,snes,Super Nintendo"},
-    {"super nintendo", "default-snes,snes,Super Nintendo"},
-    {"sfc", "default-nintendo_super_famicom,nintendo_super_famicom,default-snes,snes"},
-    {"satellaview", "default-nintendo_satellaview,NINTENDO_SATELLAVIEW"},
-    {"sufami", "default-nintendo_sufami_turbo,NINTENDO_SUFAMI_TURBO"},
-    {"nes", "default-nes,nes,Nintendo Entertainment System,3dnes"},
-    {"famicom", "default-nintendo_famicom,nintendo_famicom,default-nes,nes"},
-    {"fc", "default-nintendo_famicom,nintendo_famicom,default-nes,nes"},
-    {"fds", "default-nintendo_famicom_disk_system,nintendo_famicom_disk_system"},
-    {"megadrive", "default-megadrive,megadrive,default-genesis,genesis,Genesis,- Genesis"},
-    {"genesis", "default-genesis,genesis,Genesis,SEGA Genesis,- Genesis"},
-    {"mastersystem", "default-mastersystem,mastersystem,Master System,SEGA Master System"},
-    {"master system", "default-mastersystem,mastersystem,Master System"},
-    {"gamegear", "default-gamegear,gamegear,Game Gear,SEGA Game Gear"},
-    {"game gear", "default-gamegear,gamegear,Game Gear"},
-    {"sg1000", "default-sega_sg-1000,SEGA_SG-1000"},
-    {"multivision", "default-othello_multivision_fg-2000,othellomultivisionfg-2000"},
-    {"sega32x", "default-sega32x,sega32x,sega_32x"},
-    {"32x", "default-sega32x,sega32x,sega_32x"},
-    {"segacd", "default-segacd,segacd,default-sega_cd,sega_cd"},
-    {"megacd", "default-sega_mega-cd,sega_mega-cd,default-segacd,segacd"},
-    {"saturn", "default-saturn,saturn,default-sega_saturn,sega_saturn"},
-    {"dreamcast", "default-dreamcast,dreamcast,SEGA Dreamcast"},
-    {"pico", "default-sega_pico,SEGA_PICO"},
-    {"n64", "default-n64,n64,Nintendo 64"},
-    {"nintendo 64", "default-n64,n64,Nintendo 64"},
-    {"64dd", "default-nintendo_64dd,default-n64dd,NINTENDO_64DD"},
-    {"gc", "default-nintendo_gamecube,nintendo_gamecube,gamecube"},
-    {"gamecube", "default-nintendo_gamecube,nintendo_gamecube,gamecube"},
-    {"wii", "default-nintendo_wii,nintendo_wii"},
-    {"wiiu", "default-nintendo_wii_u,nintendo_wii_u,NINTENDO_WII_U"},
-    {"switch", "default-nintendo_switch,nintendo_switch,NINTENDO_SWITCH"},
-    {"gb", "default-gb,gb,Game Boy"},
-    {"gameboy", "default-gb,gb,Game Boy"},
-    {"game boy", "default-gb,gb,Game Boy"},
-    {"gba", "default-gba,gba,Game Boy Advance"},
-    {"gameboy advance", "default-gba,gba,Game Boy Advance"},
-    {"game boy advance", "default-gba,gba,Game Boy Advance"},
-    {"gbc", "default-gbc,gbc,Game Boy Color"},
-    {"gameboy color", "default-gbc,gbc,Game Boy Color"},
-    {"game boy color", "default-gbc,gbc,Game Boy Color"},
-    {"nds", "default-nds,nds,default-nintendo_ds,nintendo_ds"},
-    {"3ds", "default-3ds,default-nintendo_3ds,nintendo_3ds,3ds"},
-    {"virtualboy", "default-virtualboy,virtualboy"},
-    {"gw", "default-gameandwatch,gameandwatch,GameWatch,default-game_&_watch,game_&_watch,nintendo_game_&_watch"},
-    {"gameandwatch", "default-gameandwatch,gameandwatch,GameWatch,default-game_&_watch,game_&_watch,nintendo_game_&_watch"},
-    {"pokemini", "default-pokemini,pokemini,nintendo_pokemon_mini"},
-    {"psx", "default-psx,psx,SONY_PLAYSTATION,PlayStation"},
-    {"ps1", "default-psx,psx,SONY_PLAYSTATION,PlayStation"},
-    {"ps2", "default-ps2,ps2,SONY_PLAYSTATION_2"},
-    {"ps3", "default-sony_playstation_3,SONY_PLAYSTATION_3,ps3"},
-    {"psp", "default-psp,psp"},
-    {"pspminis", "Sony_PSP_Minis,default-sony_playstation_minis"},
-    {"psvita", "default-psvita,psvita"},
-    {"pcengine", "default-pcengine,pcengine,NEC PC Engine,PC Engine"},
-    {"pcenginecd", "default-pcenginecd,pcenginecd,default-nec_pc_engine-cd,nec_pc_engine-cd"},
-    {"tg16", "default-nec_turbografx-16,nec_turbografx-16,default-pcengine,pcengine"},
-    {"turbografx16", "default-nec_turbografx-16,nec_turbografx-16,default-pcengine,pcengine"},
-    {"tg16cd", "default-nec_turbografx_cd,nec_turbografx_cd,default-pcenginecd"},
-    {"pcfx", "default-pcfx,default-nec_pc_fx,nec_pc_fx"},
-    {"supergrafx", "PC_ENGINE_SUPERGRAFX,nec_pc_engine_supergrafx,default-pcengine"},
-    {"neogeocd", "default-neogeocd,neogeocd,snk_neo_geo_cd,default-neogeo"},
-    {"ngp", "default-ngp,ngp,default-ngpc,ngpc"},
-    {"ngpc", "default-ngpc,ngpc"},
-    {"atari2600", "default-atari2600,atari2600,Atari_2600,atari,default-zatari"},
-    {"atari5200", "default-atari5200,atari5200,Atari_5200,atari,default-zatari"},
-    {"atari7800", "default-atari7800,atari7800,Atari_7800,atari,default-zatari"},
-    {"atari800", "default-atari800,atari800"},
-    {"atarixe", "default-atari800,atari800"},
-    {"atarilynx", "default-atarilynx,atarilynx,atari_lynx"},
-    {"lynx", "default-atarilynx,atarilynx,atari_lynx"},
-    {"atarijaguar", "default-atarijaguar,atarijaguar,atari_jaguar"},
-    {"atarijaguarcd", "atarijaguarcd,atari_jaguar_cd,default-atarijaguar"},
-    {"jaguar", "default-atarijaguar,atarijaguar,atari_jaguar"},
-    {"atarist", "default-atarist,atarist,atari_st"},
-    {"amiga", "default-amiga,amiga,Commodore Amiga"},
-    {"amiga500", "default-amiga,amiga,Commodore Amiga"},
-    {"amiga600", "default-amiga600,amiga600,default-amiga,amiga"},
-    {"amiga1200", "default-amiga,amiga,Commodore Amiga"},
-    {"amigacd32", "default-amigacd32,amigacd32,CommodoreAmigaCD32"},
-    {"amigacdtv", "default-commodore_cdtv,commodore_cdtv,default-amiga"},
-    {"c64", "default-c64,c64,COMMODORE_64"},
-    {"vic20", "default-commodore_vic_20,commodore_vic_20,COMMODORE_VIC-20"},
-    {"plus4", "default-commodore_plus_4,commodoreplus4"},
-    {"colecovision", "colecovision,default-coleco,coleco,default-colecovision"},
-    {"intellivision", "default-intellivision,intellivision"},
-    {"vectrex", "default-vectrex,vectrex,GCE_VECTREX"},
-    {"odyssey2", "default-magnavox_odyssey_2,MAGNAVOX_ODYSSEY_2"},
-    {"o2em", "default-magnavox_odyssey_2,MAGNAVOX_ODYSSEY_2"},
-    {"channelf", "default-channelf,channelf,fairchild_channel_f"},
-    {"astrocade", "default-bally_astrocade,bally_astrocade"},
-    {"arcadia", "default-emerson_arcadia_2001,EMERSON_ARCADIA_2001"},
-    {"advision", "default-advision,default-entex_adventure_vision,ENTEX_ADVENTURE_VISION"},
-    {"wonderswan", "default-wonderswan,wonderswan"},
-    {"wswan", "default-wonderswan,wonderswan"},
-    {"wonderswancolor", "default-wonderswancolor,wonderswancolor"},
-    {"wswanc", "default-wonderswancolor,wonderswancolor"},
-    {"supervision", "default-supervision,watara_supervision,supervision"},
-    {"3do", "default-3do,3do,3do_interactive_multiplayer"},
-    {"cdi", "default-philips_cd-i,PHILIPS_CD-I"},
-    {"philipscdi", "default-philips_cd-i,PHILIPS_CD-I"},
-    {"xbox", "default-xbox,xbox,default-microsoft_xbox,microsoft_xbox"},
-    {"msx", "default-msx,msx,MICROSOFT_MSX"},
-    {"msx1", "default-msx,msx,MICROSOFT_MSX"},
-    {"msx2", "default-msx2,msx2,MICROSOFT_MSX2"},
-    {"msx2+", "default-msx2,msx2,MICROSOFT_MSX2"},
-    {"msxturbor", "default-msx2,msx2"},
-    {"zxspectrum", "default-zxspectrum,zxspectrum,sinclair_zx_spectrum"},
-    {"zx81", "default-zx81,sinclair_zx81,zx81"},
-    {"amstradcpc", "default-amstradcpc,amstradcpc,amstrad_cpc"},
-    {"gx4000", "default-gx4000,amstrad_gx4000,gx4000"},
-    {"oricatmos", "ORIC_ATMOS"},
-    {"dos", "default-dos,dos,MS-DOS,default-dos_box"},
-    {"pc", "default-pc,pc,default-pc_games,pc_games"},
-    {"pc88", "default-pc88"},
-    {"pc98", "default-pc98,pc98"},
-    {"x68000", "default-x68000,x68000,default-sharp_x68000,SHARP_X68000"},
-    {"fmtowns", "default-fmtowns,default-fujitsu_fm_towns,fujitsu_fm_towns,FUJITSU_FM_TOWNS_MARTY,fmtowns"},
-    {"thomson", "default-thomson,thomson"},
-    {"prboom", "prboom,default-doom,doom"},
-    {"doom", "default-doom,doom,prboom"},
-    {"pico8", "default-pico8"},
-    {"scummvm", "default-scummvm,SCUMMVM"},
-    {"openbor", "default-openbor,OPENBOR"},
-    {"mugen", "default-mugen,MUGEN"},
-    {"ports", "default-ports,ports"},
-    {"solarus", "default-solarus,solarus"},
-    {"easyrpg", "default-easyrpg"},
-    {"kodi", "default-kodi,kodi"},
-    {"steam", "default-steam,steam"},
-    {nullptr, nullptr}
-};
+// Packed zero-pointer NUL-delimited groups: `targets\0key1\0key2\0...\0\0` (double NUL ends each group,
+// triple NUL ends the table). Reclaims ~1.8 KB of Xtensa Flash pointer tables on esp32dev with 0 RAM.
+static const char BUILTIN_SYSTEM_MAPS_PACKED[] =
+    "- Arcade,default-arcade,mame,arcade,default-_arcade\0arcade\0\0"
+    "mame,- Arcade,default-all_games,all_games\0arcadeall\0\0"
+    "- Arcade,mame,default-arcade\0-_arcade\0- arcade\0\0"
+    "- ArcadeFavs,default-favorites,mame\0-_arcadefavs\0- arcadefavs\0\0"
+    "default-mame,mame,- Arcade,default-arcade\0mame\0\0"
+    "default-mame,mame\0mame2003\0mame2003_plus\0mame2003-plus\0mame2010\0advancemame\0fba_libretro\0\0"
+    "default-fbneo,fbneo,default-mame,mame\0fbneo\0\0"
+    "default-fba,fba,default-mame,mame\0fba\0\0"
+    "default-favorites,favorites,- ArcadeFavs,default-_favorites\0favorites\0\0"
+    "default-favorites,favorites,- ArcadeFavs\0favs\0\0"
+    "default-all_games,all_games,default-all,all\0allgames\0all\0\0"
+    "auto-lastplayed,default-auto-lastplayed\0lastplayed\0\0"
+    "default-neverplayed\0neverplayed\0\0"
+    "default-retroachievements\0retroachievements\0\0"
+    "default-2players,arcade2-playergames\0multiplayer\0" "2players\0\0"
+    "default-4players,arcade4-playergames\0" "4players\0\0"
+    "default-lightgun,lightgun,default-gun_games,gun_games\0lightgun\0\0"
+    "default-vertical,default-genre-vertical,genre-vertical\0vertical\0tate\0\0"
+    "default-playlists,playlists,default-custom,default-_custom\0custom\0\0"
+    "cave,default-zcave,default-cave\0cave\0\0"
+    "atari,default-zatari,default-atari,Atari_2600,Atari_7800\0atari\0\0"
+    "capcom,default-zcapcom,default-capcom,default-zcps1,default-zcps2,default-zcps3,Capcom68000\0capcom\0\0"
+    "default-taito,taito,default-ztaito,default-arcade_taito_classics,TaitoClassics,arcadetaitoclassics\0taito\0\0"
+    "default-sega,sega,default-zsega,zsega,default-arcade_sega_classics,arcadesegaclassics,default-manufacture_sega\0sega\0\0"
+    "default-namco,namco,default-znamco,znamco,default-acrade_namco_classics,acradenamcoclassics\0namco\0\0"
+    "default-arcade_namco_system_22,arcadenamcosystem22,default-arcadenamcosystem22,default-namco,namco\0namcosystem22\0namco-system22\0\0"
+    "default-namco2x6,default-namco,namco\0namco-system246\0namco-system256\0\0"
+    "default-snk,snk,default-zsnk,zsnk,default-arcade_snk_classics,arcadesnkclassics,default-snk_classics\0snk\0\0"
+    "default-neogeo,neogeo,default-zneogeo\0neogeo\0\0"
+    "default-neogeo,neogeo,default-zneogeo,snk\0snk neogeo\0\0"
+    "default-zirem,default-arcade_irem_classics,arcadeiremclassics,irem,zirem,default-irem\0irem\0\0"
+    "default-dataeast,dataeast,default-zdataeast,default-arcade_data_east_classics,arcadedataeastclassics\0dataeast\0data east\0\0"
+    "default-midway,midway,default-zmidway,default-arcade_midway_classics,arcademidwayclassics\0midway\0\0"
+    "default-zsammy,sammy,default-sammy\0sammy\0\0"
+    "default-arcade_technos_classics,arcadetechnosclassics,default-arcadetechnosclassics,technos\0technos\0\0"
+    "default-zkonami,default-arcade_konami_classics,arcadekonamiclassics,default-konami_amusement,konamiamusement,konami,default-konami\0konami\0\0"
+    "toaplan,ztoaplan,default-ztoaplan,default-toaplan\0toaplan\0\0"
+    "nintendo,default-nintendo,default-znintendo,default-manufacture_nintendo\0nintendo\0\0"
+    "cps1,default-cps1,default-zcps1,capcom_play_system,arcadecapcomplaysystem1\0cps1\0\0"
+    "cps2,default-cps2,default-zcps2,capcom_play_system_ii,arcadecapcomplaysystem2\0cps2\0\0"
+    "cps3,default-cps3,default-zcps3,capcom_play_system_iii,arcadecapcomplaysystem3\0cps3\0\0"
+    "cps1,default-cps1,default-zcps1,capcom_play_system\0capcom play system\0capcom play system i\0capcom play system 1\0\0"
+    "cps2,default-cps2,default-zcps2,capcom_play_system_ii\0capcom play system ii\0capcom play system 2\0\0"
+    "cps3,default-cps3,default-zcps3,capcom_play_system_iii\0capcom play system iii\0capcom play system 3\0\0"
+    "cps1,default-cps1,default-zcps1,capcom\0capcom cps1\0capcom cps 1\0\0"
+    "cps2,default-cps2,default-zcps2,capcom\0capcom cps2\0capcom cps 2\0\0"
+    "cps3,default-cps3,default-zcps3,capcom\0capcom cps3\0capcom cps 3\0\0"
+    "atomiswave,default-atomiswave,default-sammy_atomiswave,sammy_atomiswave,default-zatomiswave\0atomiswave\0\0"
+    "atomiswave,default-atomiswave,default-sammy_atomiswave,sammy_atomiswave,default-zatomiswave,sammy\0sammy atomiswave\0sammyatomiswave\0\0"
+    "naomi,sega_naomi,default-naomi,default-sega_naomi\0naomi\0\0"
+    "naomi2,default-naomi2,naomi,sega_naomi,default-naomi\0naomi2\0sega naomi 2\0\0"
+    "arcadenaomigdromsystem,default-naomigd,naomi,sega_naomi,default-naomi\0naomigd\0\0"
+    "naomi,sega_naomi,default-naomi,sega\0sega naomi\0\0"
+    "default-sega_hikaru,sega_hikaru,default-sega,sega\0hikaru\0\0"
+    "default-sega,sega,default-zsega\0chihiro\0\0"
+    "default-sega_lindberg_red_ex,segalindbergredex,default-sega_ring,sega_ring,SegaRingEdge,default-sega,sega\0lindbergh\0\0"
+    "default-SegaRingEdge,SegaRingEdge,default-sega_ring,sega_ring\0ringedge\0\0"
+    "default-arcade_sega_ringwide,arcadesegaringwide,default-sega_ring,sega_ring\0ringwide\0\0"
+    "default-triforce,default-sega_triforce,triforce\0triforce\0\0"
+    "default-daphne,daphne,DAPHNE,default-zdaphne\0daphne\0\0"
+    "default-daphne_singe,daphne_singe,default-daphne,daphne\0singe\0\0"
+    "default-zinc,zinc\0zinc\0\0"
+    "default-sega_model_2,SEGA_MODEL_2,default-zmodel2\0model2\0sega model 2\0\0"
+    "default-sega_model_3,SEGA_MODEL_3,arcadesegamodel3\0model3\0sega model 3\0\0"
+    "default-sega_st-v,SEGA_ST-V,default-zsegastv\0stv\0segastv\0\0"
+    "default-teknoparrot,teknoparrot\0teknoparrot\0\0"
+    "TAITO_TYPE_X,arcadetaitotypex,default-taito_type_x\0taitotypex\0\0"
+    "default-visualpinball,visualpinball,VISUAL_PINBALL\0vpinball\0visualpinball\0\0"
+    "default-futurepinball,futurepinball,FUTURE_PINBALL\0fpinball\0futurepinball\0\0"
+    "default-pinball,pinball\0pinball\0\0"
+    "default-zvisco,visco\0visco\0\0"
+    "default-zvsc,vsc\0vsc\0\0"
+    "default-zc210,c210\0c210\0\0"
+    "acclaim,default-acclaim\0acclaim\0\0"
+    "atlus,default-atlus\0atlus\0\0"
+    "banpresto,default-banpresto\0banpresto\0\0"
+    "jaleco,default-jaleco\0jaleco\0\0"
+    "kaneko,default-kaneko\0kaneko\0\0"
+    "nichibutsu,default-nichibutsu\0nichibutsu\0\0"
+    "psikyo,default-psikyo\0psikyo\0\0"
+    "raizing,default-raizing\0raizing\0\0"
+    "seibu,default-seibu\0seibu\0\0"
+    "seta,default-seta\0seta\0\0"
+    "sunsoft,default-sunsoft\0sunsoft\0\0"
+    "video_system,default-video_system\0video system\0\0"
+    "default-snes,snes,Super Nintendo,Super Nintendo Entertainment System,- Super Nintendo\0snes\0\0"
+    "default-snes,snes,Super Nintendo\0supernintendo\0super nintendo\0\0"
+    "default-nintendo_super_famicom,nintendo_super_famicom,default-snes,snes\0sfc\0\0"
+    "default-nintendo_satellaview,NINTENDO_SATELLAVIEW\0satellaview\0\0"
+    "default-nintendo_sufami_turbo,NINTENDO_SUFAMI_TURBO\0sufami\0\0"
+    "default-nes,nes,Nintendo Entertainment System,3dnes\0nes\0\0"
+    "default-nintendo_famicom,nintendo_famicom,default-nes,nes\0famicom\0fc\0\0"
+    "default-nintendo_famicom_disk_system,nintendo_famicom_disk_system\0fds\0\0"
+    "default-megadrive,megadrive,default-genesis,genesis,Genesis,- Genesis\0megadrive\0\0"
+    "default-genesis,genesis,Genesis,SEGA Genesis,- Genesis\0genesis\0\0"
+    "default-mastersystem,mastersystem,Master System,SEGA Master System\0mastersystem\0\0"
+    "default-mastersystem,mastersystem,Master System\0master system\0\0"
+    "default-gamegear,gamegear,Game Gear,SEGA Game Gear\0gamegear\0\0"
+    "default-gamegear,gamegear,Game Gear\0game gear\0\0"
+    "default-sega_sg-1000,SEGA_SG-1000\0sg1000\0\0"
+    "default-othello_multivision_fg-2000,othellomultivisionfg-2000\0multivision\0\0"
+    "default-sega32x,sega32x,sega_32x\0sega32x\0" "32x\0\0"
+    "default-segacd,segacd,default-sega_cd,sega_cd\0segacd\0\0"
+    "default-sega_mega-cd,sega_mega-cd,default-segacd,segacd\0megacd\0\0"
+    "default-saturn,saturn,default-sega_saturn,sega_saturn\0saturn\0\0"
+    "default-dreamcast,dreamcast,SEGA Dreamcast\0dreamcast\0\0"
+    "default-sega_pico,SEGA_PICO\0pico\0\0"
+    "default-n64,n64,Nintendo 64\0n64\0nintendo 64\0\0"
+    "default-nintendo_64dd,default-n64dd,NINTENDO_64DD\0" "64dd\0\0"
+    "default-nintendo_gamecube,nintendo_gamecube,gamecube\0gc\0gamecube\0\0"
+    "default-nintendo_wii,nintendo_wii\0wii\0\0"
+    "default-nintendo_wii_u,nintendo_wii_u,NINTENDO_WII_U\0wiiu\0\0"
+    "default-nintendo_switch,nintendo_switch,NINTENDO_SWITCH\0switch\0\0"
+    "default-gb,gb,Game Boy\0gb\0gameboy\0game boy\0\0"
+    "default-gba,gba,Game Boy Advance\0gba\0gameboy advance\0game boy advance\0\0"
+    "default-gbc,gbc,Game Boy Color\0gbc\0gameboy color\0game boy color\0\0"
+    "default-nds,nds,default-nintendo_ds,nintendo_ds\0nds\0\0"
+    "default-3ds,default-nintendo_3ds,nintendo_3ds,3ds\0" "3ds\0\0"
+    "default-virtualboy,virtualboy\0virtualboy\0\0"
+    "default-gameandwatch,gameandwatch,GameWatch,default-game_&_watch,game_&_watch,nintendo_game_&_watch\0gw\0gameandwatch\0\0"
+    "default-pokemini,pokemini,nintendo_pokemon_mini\0pokemini\0\0"
+    "default-psx,psx,SONY_PLAYSTATION,PlayStation\0psx\0ps1\0\0"
+    "default-ps2,ps2,SONY_PLAYSTATION_2\0ps2\0\0"
+    "default-sony_playstation_3,SONY_PLAYSTATION_3,ps3\0ps3\0\0"
+    "default-psp,psp\0psp\0\0"
+    "Sony_PSP_Minis,default-sony_playstation_minis\0pspminis\0\0"
+    "default-psvita,psvita\0psvita\0\0"
+    "default-pcengine,pcengine,NEC PC Engine,PC Engine\0pcengine\0\0"
+    "default-pcenginecd,pcenginecd,default-nec_pc_engine-cd,nec_pc_engine-cd\0pcenginecd\0\0"
+    "default-nec_turbografx-16,nec_turbografx-16,default-pcengine,pcengine\0tg16\0turbografx16\0\0"
+    "default-nec_turbografx_cd,nec_turbografx_cd,default-pcenginecd\0tg16cd\0\0"
+    "default-pcfx,default-nec_pc_fx,nec_pc_fx\0pcfx\0\0"
+    "PC_ENGINE_SUPERGRAFX,nec_pc_engine_supergrafx,default-pcengine\0supergrafx\0\0"
+    "default-neogeocd,neogeocd,snk_neo_geo_cd,default-neogeo\0neogeocd\0\0"
+    "default-ngp,ngp,default-ngpc,ngpc\0ngp\0\0"
+    "default-ngpc,ngpc\0ngpc\0\0"
+    "default-atari2600,atari2600,Atari_2600,atari,default-zatari\0atari2600\0\0"
+    "default-atari5200,atari5200,Atari_5200,atari,default-zatari\0atari5200\0\0"
+    "default-atari7800,atari7800,Atari_7800,atari,default-zatari\0atari7800\0\0"
+    "default-atari800,atari800\0atari800\0atarixe\0\0"
+    "default-atarilynx,atarilynx,atari_lynx\0atarilynx\0lynx\0\0"
+    "default-atarijaguar,atarijaguar,atari_jaguar\0atarijaguar\0jaguar\0\0"
+    "atarijaguarcd,atari_jaguar_cd,default-atarijaguar\0atarijaguarcd\0\0"
+    "default-atarist,atarist,atari_st\0atarist\0\0"
+    "default-amiga,amiga,Commodore Amiga\0amiga\0amiga500\0amiga1200\0\0"
+    "default-amiga600,amiga600,default-amiga,amiga\0amiga600\0\0"
+    "default-amigacd32,amigacd32,CommodoreAmigaCD32\0amigacd32\0\0"
+    "default-commodore_cdtv,commodore_cdtv,default-amiga\0amigacdtv\0\0"
+    "default-c64,c64,COMMODORE_64\0c64\0\0"
+    "default-commodore_vic_20,commodore_vic_20,COMMODORE_VIC-20\0vic20\0\0"
+    "default-commodore_plus_4,commodoreplus4\0plus4\0\0"
+    "colecovision,default-coleco,coleco,default-colecovision\0colecovision\0\0"
+    "default-intellivision,intellivision\0intellivision\0\0"
+    "default-vectrex,vectrex,GCE_VECTREX\0vectrex\0\0"
+    "default-magnavox_odyssey_2,MAGNAVOX_ODYSSEY_2\0odyssey2\0o2em\0\0"
+    "default-channelf,channelf,fairchild_channel_f\0channelf\0\0"
+    "default-bally_astrocade,bally_astrocade\0astrocade\0\0"
+    "default-emerson_arcadia_2001,EMERSON_ARCADIA_2001\0arcadia\0\0"
+    "default-advision,default-entex_adventure_vision,ENTEX_ADVENTURE_VISION\0advision\0\0"
+    "default-wonderswan,wonderswan\0wonderswan\0wswan\0\0"
+    "default-wonderswancolor,wonderswancolor\0wonderswancolor\0wswanc\0\0"
+    "default-supervision,watara_supervision,supervision\0supervision\0\0"
+    "default-3do,3do,3do_interactive_multiplayer\0" "3do\0\0"
+    "default-philips_cd-i,PHILIPS_CD-I\0cdi\0philipscdi\0\0"
+    "default-xbox,xbox,default-microsoft_xbox,microsoft_xbox\0xbox\0\0"
+    "default-msx,msx,MICROSOFT_MSX\0msx\0msx1\0\0"
+    "default-msx2,msx2,MICROSOFT_MSX2\0msx2\0msx2+\0\0"
+    "default-msx2,msx2\0msxturbor\0\0"
+    "default-zxspectrum,zxspectrum,sinclair_zx_spectrum\0zxspectrum\0\0"
+    "default-zx81,sinclair_zx81,zx81\0zx81\0\0"
+    "default-amstradcpc,amstradcpc,amstrad_cpc\0amstradcpc\0\0"
+    "default-gx4000,amstrad_gx4000,gx4000\0gx4000\0\0"
+    "ORIC_ATMOS\0oricatmos\0\0"
+    "default-dos,dos,MS-DOS,default-dos_box\0dos\0\0"
+    "default-pc,pc,default-pc_games,pc_games\0pc\0\0"
+    "default-pc88\0pc88\0\0"
+    "default-pc98,pc98\0pc98\0\0"
+    "default-x68000,x68000,default-sharp_x68000,SHARP_X68000\0x68000\0\0"
+    "default-fmtowns,default-fujitsu_fm_towns,fujitsu_fm_towns,FUJITSU_FM_TOWNS_MARTY,fmtowns\0fmtowns\0\0"
+    "default-thomson,thomson\0thomson\0\0"
+    "prboom,default-doom,doom\0prboom\0\0"
+    "default-doom,doom,prboom\0doom\0\0"
+    "default-pico8\0pico8\0\0"
+    "default-scummvm,SCUMMVM\0scummvm\0\0"
+    "default-openbor,OPENBOR\0openbor\0\0"
+    "default-mugen,MUGEN\0mugen\0\0"
+    "default-ports,ports\0ports\0\0"
+    "default-solarus,solarus\0solarus\0\0"
+    "default-easyrpg\0easyrpg\0\0"
+    "default-kodi,kodi\0kodi\0\0"
+    "default-steam,steam\0steam\0\0"
+    "";

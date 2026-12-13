@@ -205,6 +205,22 @@ using CustomSystemMap = std::map<String, std::vector<String>>;
 using CustomSystemMap = void;
 #endif
 
+const char* findInPackedGroups(const char* packed, const char* key, bool ignoreCase) {
+    if (!packed || !key || key[0] == '\0') return nullptr;
+    for (const char* p = packed; *p != '\0'; ) {
+        const char* val = p;
+        p += strlen(val) + 1U;
+        while (*p != '\0') {
+            if (ignoreCase ? strEqIgnoreCase(key, p) : (strcmp(key, p) == 0)) {
+                return val;
+            }
+            p += strlen(p) + 1U;
+        }
+        ++p; // skip group terminator NUL
+    }
+    return nullptr;
+}
+
 void appendTargetsFromMappingsOrBuiltin(
     const CustomSystemMap* mappings,
     const String& key,
@@ -224,21 +240,17 @@ void appendTargetsFromMappingsOrBuiltin(
     (void)mappings;
 #endif
 
-    for (size_t i = 0; BUILTIN_SYSTEM_MAPS[i].key != nullptr; i++) {
-        if (key.equalsIgnoreCase(BUILTIN_SYSTEM_MAPS[i].key)) {
-            const char* cur = BUILTIN_SYSTEM_MAPS[i].targets;
-            while (*cur) {
-                const char* comma = strchr(cur, ',');
-                String t = comma
-                    ? String(cur).substring(0, static_cast<size_t>(comma - cur))
-                    : String(cur);
-                cur = comma ? (comma + 1) : (cur + strlen(cur));
-                t.trim();
-                if (t.length() > 0) {
-                    pushUniqueString(out, t);
-                }
+    if (const char* cur = findInPackedGroups(BUILTIN_SYSTEM_MAPS_PACKED, key.c_str(), true)) {
+        while (*cur) {
+            const char* comma = strchr(cur, ',');
+            String t = comma
+                ? String(cur).substring(0, static_cast<size_t>(comma - cur))
+                : String(cur);
+            cur = comma ? (comma + 1) : (cur + strlen(cur));
+            t.trim();
+            if (t.length() > 0) {
+                pushUniqueString(out, t);
             }
-            break;
         }
     }
 }
@@ -364,17 +376,14 @@ void pushUniqueFastStem(char (*outStems)[64], size_t& count, size_t maxStems, co
 
 bool appendBuiltinFastTargetsForKey(const char* key, char (*outStems)[64], size_t& count, size_t maxStems) {
     if (!key || key[0] == '\0' || count >= maxStems) return false;
-    for (size_t i = 0U; BUILTIN_SYSTEM_MAPS[i].key != nullptr; ++i) {
-        if (strEqIgnoreCase(key, BUILTIN_SYSTEM_MAPS[i].key)) {
-            const char* cur = BUILTIN_SYSTEM_MAPS[i].targets;
-            while (cur && *cur != '\0' && count < maxStems) {
-                const char* comma = strchr(cur, ',');
-                const size_t tLen = comma ? static_cast<size_t>(comma - cur) : strlen(cur);
-                pushUniqueFastStem(outStems, count, maxStems, cur, tLen);
-                cur = comma ? (comma + 1) : (cur + tLen);
-            }
-            return true;
+    if (const char* cur = findInPackedGroups(BUILTIN_SYSTEM_MAPS_PACKED, key, true)) {
+        while (*cur != '\0' && count < maxStems) {
+            const char* comma = strchr(cur, ',');
+            const size_t tLen = comma ? static_cast<size_t>(comma - cur) : strlen(cur);
+            pushUniqueFastStem(outStems, count, maxStems, cur, tLen);
+            cur = comma ? (comma + 1) : (cur + tLen);
         }
+        return true;
     }
     return false;
 }
@@ -733,17 +742,6 @@ bool findInPackedList(const char* packed, const char* key) {
     return false;
 }
 
-const char* findInPackedPairs(const char* packed, const char* key) {
-    for (const char* p = packed; *p != '\0'; ) {
-        const char* k = p;
-        p += strlen(k) + 1U;
-        const char* v = p;
-        p += strlen(v) + 1U;
-        if (strcmp(k, key) == 0) return v;
-    }
-    return nullptr;
-}
-
 } // namespace
 
 String PixelcadeArtResolver::mapSystemToPixelcadeFolder(const String& systemId) {
@@ -752,116 +750,111 @@ String PixelcadeArtResolver::mapSystemToPixelcadeFolder(const String& systemId) 
     compactNormalizedSystemKey(cleaned.c_str(), key, sizeof(key));
     if (key[0] == '\0') return systemId;
 
-    // Zero-pointer NUL-packed tables (reclaims ~1.7 KB of Xtensa Flash pointer tables on esp32dev).
-    // 1. Arcade / MAME / FBNeo / Publishers / Boards that live in `/pixelcade/mame/` (with optional smaller secondary).
-    static const char kMamePrimaryKeys[] =
-        "mame\0mame2000\0mame2003\0mame2003plus\0mame2010\0mame2015\0mame2016\0advmame\0"
-        "fbneo\0fba\0fbalibretro\0fbalpha\0fbalpha2012\0arcade\0hbmame\0"
-        "cps\0cps1\0cps2\0cps3\0capcomcps1\0capcomcps2\0capcomcps3\0"
-        "capcomplaysystem\0capcomplaysystem1\0capcomplaysystemi\0"
-        "capcomplaysystem2\0capcomplaysystemii\0capcomplaysystem3\0capcomplaysystemiii\0"
-        "capcom\0konami\0konamigx\0taito\0taitof3\0taitognet\0dataeast\0deco\0midway\0"
-        "irem\0iremm72\0iremm92\0namco\0namcona\0namconb\0namcosystem1\0namcosystem2\0"
-        "namcosystem10\0namcosystem11\0namcosystem12\0namcosystem21\0namcosystem22\0"
-        "namcosystem246\0namcosystem256\0toaplan\0technos\0tecmo\0koeitecmo\0psikyo\0"
-        "kaneko\0atlus\0seta\0sunsoft\0videosystem\0nmk\0visco\0raizing\0eighting\0"
-        "banpresto\0jaleco\0nichibutsu\0seibu\0snk\0sammy\0gaelco\0igs\0pgm\0acclaim\0"
-        "mitchell\0itech\0hng64\0williams\0bally\0gottlieb\0stern\0universal\0exidy\0"
-        "cinematronics\0atari\0sega\0segasystem1\0segasystem2\0segasystem16\0segasystem18\0"
-        "segasystem24\0segasystem32\0segachihiro\0segahikaru\0gw\0gameandwatch\0"
-        // Upstream `sega_model_3` contains accidental Master System copies while real Model 3 ROMs live in `mame`!
-        "model3\0segamodel3\0hikaru\0chihiro\0";
-    if (findInPackedList(kMamePrimaryKeys, key)) {
-        return String("mame");
-    }
+    // Zero-pointer grouped NUL-packed table (`folder\0key1\0key2\0...\0\0`, triple NUL terminated).
+    static const char kPrimaryGroups[] =
+        "mame\0mame\0mame2003\0mame2003plus\0mame2010\0fbneo\0fba\0fbalibretro\0arcade\0hbmame\0cps\0cps1\0cps2\0cps3\0capcom\0konami\0konamigx\0taito\0taitognet\0dataeast\0deco\0midway\0irem\0iremm72\0iremm92\0namco\0namcosystem10\0namcosystem11\0namcosystem12\0namcosystem21\0namcosystem22\0namcosystem246\0namcosystem256\0toaplan\0technos\0tecmo\0koeitecmo\0psikyo\0kaneko\0atlus\0seta\0sunsoft\0videosystem\0nmk\0visco\0raizing\0eighting\0banpresto\0jaleco\0nichibutsu\0seibu\0snk\0sammy\0gaelco\0igs\0pgm\0williams\0bally\0gottlieb\0stern\0universal\0exidy\0cinematronics\0atari\0sega\0segasystem1\0segasystem2\0segasystem16\0segasystem18\0segasystem24\0segasystem32\0segachihiro\0segahikaru\0gw\0gameandwatch\0model3\0segamodel3\0hikaru\0chihiro\0mame2000\0mame2015\0mame2016\0advmame\0fbalpha\0fbalpha2012\0capcomcps1\0capcomcps2\0capcomcps3\0capcomplaysystem\0capcomplaysystem1\0capcomplaysystemi\0capcomplaysystem2\0capcomplaysystemii\0capcomplaysystem3\0capcomplaysystemiii\0taitof3\0namcona\0namconb\0namcosystem1\0namcosystem2\0acclaim\0mitchell\0itech\0hng64\0\0"
+        "nintendo_arcade_systems\0nintendoarcade\0nintendo\0\0"
+        "cave\0cave\0cave3rd\0\0"
+        "neogeo\0neogeo\0\0"
+        "snk_neo_geo_mvs\0neogeomvs\0\0"
+        "snk_neo_geo_aes\0neogeoaes\0\0"
+        "snk_neo_geo_cd\0neogeocd\0neocdz\0\0"
+        "sega_naomi\0naomi\0naomi2\0naomigd\0seganaomi\0\0"
+        "sammy_atomiswave\0atomiswave\0sammyatomiswave\0\0"
+        "sega_model_2\0model2\0segamodel2\0\0"
+        "sega_st-v\0stv\0segastv\0\0"
+        "sega_triforce\0triforce\0segatriforce\0\0"
+        "teknoparrot\0lindbergh\0segalindbergh\0teknoparrot\0\0"
+        "sega_ring\0ringedge\0ringwide\0segaringedge\0segaringwide\0\0"
+        "taito_type_x\0taitotypex\0typex\0\0"
+        "zinc\0zinc\0\0"
+        "aae\0aae\0\0"
+        "daphne\0daphne\0hypseus\0\0"
+        "daphne_singe\0singe\0daphnesinge\0\0"
+        "wow_action_max\0actionmax\0\0"
+        "american_laser_games\0americanlasergames\0alg\0\0"
+        "gun_games\0lightgun\0gungames\0\0"
+        "nes\0nes\0nintendoentertainmentsystem\0\0"
+        "nintendo_famicom\0famicom\0fc\0nintendofamicom\0\0"
+        "nintendo_famicom_disk_system\0fds\0famicomdisksystem\0\0"
+        "snes\0snes\0supernintendo\0snesmsu1\0snesturbo\0\0"
+        "nintendo_super_famicom\0sfc\0superfamicom\0\0"
+        "nintendo_satellaview\0satellaview\0bsx\0\0"
+        "nintendo_sufami_turbo\0sufami\0sufamiturbo\0\0"
+        "n64\0n64\0nintendo64\0n64dd\0\0"
+        "nintendo_gamecube\0gc\0gamecube\0ngc\0nintendogamecube\0\0"
+        "nintendo_wii\0wii\0nintendowii\0wiiware\0\0"
+        "nintendo_wii_u\0wiiu\0nintendowiiu\0\0"
+        "nintendo_switch\0switch\0nintendoswitch\0\0"
+        "gb\0gb\0gameboy\0sgb\0supergameboy\0\0"
+        "gbc\0gbc\0gameboycolor\0\0"
+        "gba\0gba\0gameboyadvance\0\0"
+        "nintendo_ds\0nds\0ds\0nintendods\0\0"
+        "nintendo_3ds\0" "3ds\0n3ds\0nintendo3ds\0\0"
+        "virtualboy\0virtualboy\0vb\0\0"
+        "sega_sg-1000\0sg1000\0segasg1000\0\0"
+        "mastersystem\0mastersystem\0sms\0segamastersystem\0\0"
+        "genesis\0megadrive\0genesis\0segamegadrive\0segagenesis\0\0"
+        "megadrive\0megadrivejp\0\0"
+        "segacd\0segacd\0megacd\0mcd\0\0"
+        "sega32x\0sega32x\0" "32x\0mega32x\0\0"
+        "sega_saturn\0saturn\0segasaturn\0\0"
+        "dreamcast\0dreamcast\0dc\0segadreamcast\0\0"
+        "gamegear\0gamegear\0gg\0segagamegear\0\0"
+        "psx\0psx\0ps1\0playstation\0sonyplaystation\0\0"
+        "ps2\0ps2\0playstation2\0sonyplaystation2\0\0"
+        "sony_playstation_3\0ps3\0playstation3\0sonyplaystation3\0\0"
+        "psp\0psp\0playstationportable\0\0"
+        "sony_playstation_minis\0pspminis\0psminis\0\0"
+        "microsoft_xbox\0xbox\0microsoftxbox\0\0"
+        "pcengine\0pcengine\0pce\0\0"
+        "nec_turbografx-16\0tg16\0turbografx16\0turbografx\0\0"
+        "nec_pc_engine-cd\0pcenginecd\0pcecd\0\0"
+        "nec_turbografx_cd\0tg16cd\0turbografxcd\0cdrom2\0\0"
+        "supergrafx\0supergrafx\0sgx\0\0"
+        "nec_supergrafx\0necsupergrafx\0\0"
+        "nec_pc_fx\0pcfx\0necpcfx\0\0"
+        "ngpc\0ngp\0ngpc\0neogeopocket\0neogeopocketcolor\0\0"
+        "wonderswan\0wswan\0wonderswan\0ws\0\0"
+        "wonderswancolor\0wswanc\0wonderswancolor\0wsc\0\0"
+        "watara_supervision\0supervision\0watarasupervision\0\0"
+        "megaduck\0megaduck\0\0"
+        "casio_pv-1000\0casio\0pv1000\0casiopv1000\0\0"
+        "entex_adventure_vision\0adventurevision\0\0"
+        "atari2600\0atari2600\0a2600\0\0"
+        "atari5200\0atari5200\0a5200\0\0"
+        "atari7800\0atari7800\0a7800\0\0"
+        "atari800\0atari800\0atarixe\0xegs\0\0"
+        "atari_st\0atarist\0atariste\0\0"
+        "atarilynx\0atarilynx\0lynx\0\0"
+        "atarijaguar\0atarijaguar\0jaguar\0atarijaguarcd\0\0"
+        "coleco\0colecovision\0coleco\0\0"
+        "intellivision\0intellivision\0intv\0\0"
+        "vectrex\0vectrex\0\0"
+        "odyssey\0odyssey2\0videopac\0odyssey\0\0"
+        "bally_astrocade\0astrocade\0ballyastrocade\0\0"
+        "emerson_arcadia_2001\0arcadia\0arcadia2001\0\0"
+        "3do\0" "3do\0panasonic3do\0\0"
+        "amiga\0amiga\0amiga500\0amiga600\0amiga1200\0amigacd32\0cd32\0\0"
+        "c64\0c64\0commodore64\0\0"
+        "amstradcpc\0amstradcpc\0cpc\0\0"
+        "amstrad_gx4000\0gx4000\0amstradgx4000\0\0"
+        "dos\0dos\0msdos\0\0"
+        "pc\0pc\0\0"
+        "scummvm\0scummvm\0\0"
+        "ports\0ports\0\0"
+        "windows\0windows\0\0"
+        "openbor\0openbor\0\0"
+        "mugen\0mugen\0ikemen\0\0"
+        "visualpinball\0vpinball\0visualpinball\0\0"
+        "futurepinball\0fpinball\0futurepinball\0\0"
+        "pinball_fx\0pinballfx\0\0"
+        "pinball_fx2\0pinballfx2\0\0"
+        "pinball_fx3\0pinballfx3\0\0"
+        "zaccaria\0zaccaria\0\0"
+        "";
 
-    static const char kPrimaryPairs[] =
-        // Dedicated Arcade Boards
-        "nintendoarcade\0nintendo_arcade_systems\0nintendo\0nintendo_arcade_systems\0"
-        "cave\0cave\0cave3rd\0cave\0"
-        "neogeo\0neogeo\0neogeomvs\0snk_neo_geo_mvs\0neogeoaes\0snk_neo_geo_aes\0"
-        "neogeocd\0snk_neo_geo_cd\0neocdz\0snk_neo_geo_cd\0"
-        "naomi\0sega_naomi\0naomi2\0sega_naomi\0naomigd\0sega_naomi\0seganaomi\0sega_naomi\0"
-        "atomiswave\0sammy_atomiswave\0sammyatomiswave\0sammy_atomiswave\0"
-        "model2\0sega_model_2\0segamodel2\0sega_model_2\0"
-        "stv\0sega_st-v\0segastv\0sega_st-v\0"
-        "triforce\0sega_triforce\0segatriforce\0sega_triforce\0"
-        "lindbergh\0teknoparrot\0segalindbergh\0teknoparrot\0"
-        "ringedge\0sega_ring\0ringwide\0sega_ring\0segaringedge\0sega_ring\0segaringwide\0sega_ring\0"
-        "taitotypex\0taito_type_x\0typex\0taito_type_x\0teknoparrot\0teknoparrot\0"
-        "zinc\0zinc\0aae\0aae\0daphne\0daphne\0hypseus\0daphne\0"
-        "singe\0daphne_singe\0daphnesinge\0daphne_singe\0actionmax\0wow_action_max\0"
-        "americanlasergames\0american_laser_games\0alg\0american_laser_games\0"
-        "lightgun\0gun_games\0gungames\0gun_games\0"
-        // Nintendo Consoles & Handhelds
-        "nes\0nes\0nintendoentertainmentsystem\0nes\0"
-        "famicom\0nintendo_famicom\0fc\0nintendo_famicom\0nintendofamicom\0nintendo_famicom\0"
-        "fds\0nintendo_famicom_disk_system\0famicomdisksystem\0nintendo_famicom_disk_system\0"
-        "snes\0snes\0supernintendo\0snes\0snesmsu1\0snes\0snesturbo\0snes\0"
-        "sfc\0nintendo_super_famicom\0superfamicom\0nintendo_super_famicom\0"
-        "satellaview\0nintendo_satellaview\0bsx\0nintendo_satellaview\0"
-        "sufami\0nintendo_sufami_turbo\0sufamiturbo\0nintendo_sufami_turbo\0"
-        "n64\0n64\0nintendo64\0n64\0n64dd\0n64\0"
-        "gc\0nintendo_gamecube\0gamecube\0nintendo_gamecube\0ngc\0nintendo_gamecube\0nintendogamecube\0nintendo_gamecube\0"
-        "wii\0nintendo_wii\0nintendowii\0nintendo_wii\0wiiware\0nintendo_wii\0"
-        "wiiu\0nintendo_wii_u\0nintendowiiu\0nintendo_wii_u\0"
-        "switch\0nintendo_switch\0nintendoswitch\0nintendo_switch\0"
-        "gb\0gb\0gameboy\0gb\0sgb\0gb\0supergameboy\0gb\0"
-        "gbc\0gbc\0gameboycolor\0gbc\0gba\0gba\0gameboyadvance\0gba\0"
-        "nds\0nintendo_ds\0ds\0nintendo_ds\0nintendods\0nintendo_ds\0"
-        "3ds\0nintendo_3ds\0n3ds\0nintendo_3ds\0nintendo3ds\0nintendo_3ds\0"
-        "virtualboy\0virtualboy\0vb\0virtualboy\0"
-        // SEGA Consoles & Handhelds
-        "sg1000\0sega_sg-1000\0segasg1000\0sega_sg-1000\0"
-        "mastersystem\0mastersystem\0sms\0mastersystem\0segamastersystem\0mastersystem\0"
-        "megadrive\0genesis\0genesis\0genesis\0segamegadrive\0genesis\0segagenesis\0genesis\0"
-        "megadrivejp\0megadrive\0segacd\0segacd\0megacd\0segacd\0mcd\0segacd\0"
-        "sega32x\0sega32x\0" "32x\0sega32x\0mega32x\0sega32x\0"
-        "saturn\0sega_saturn\0segasaturn\0sega_saturn\0"
-        "dreamcast\0dreamcast\0dc\0dreamcast\0segadreamcast\0dreamcast\0"
-        "gamegear\0gamegear\0gg\0gamegear\0segagamegear\0gamegear\0"
-        // Sony PlayStation & Microsoft
-        "psx\0psx\0ps1\0psx\0playstation\0psx\0sonyplaystation\0psx\0"
-        "ps2\0ps2\0playstation2\0ps2\0sonyplaystation2\0ps2\0"
-        "ps3\0sony_playstation_3\0playstation3\0sony_playstation_3\0sonyplaystation3\0sony_playstation_3\0"
-        "psp\0psp\0playstationportable\0psp\0"
-        "pspminis\0sony_playstation_minis\0psminis\0sony_playstation_minis\0"
-        "xbox\0microsoft_xbox\0microsoftxbox\0microsoft_xbox\0"
-        // NEC
-        "pcengine\0pcengine\0pce\0pcengine\0"
-        "tg16\0nec_turbografx-16\0turbografx16\0nec_turbografx-16\0turbografx\0nec_turbografx-16\0"
-        "pcenginecd\0nec_pc_engine-cd\0pcecd\0nec_pc_engine-cd\0"
-        "tg16cd\0nec_turbografx_cd\0turbografxcd\0nec_turbografx_cd\0cdrom2\0nec_turbografx_cd\0"
-        "supergrafx\0supergrafx\0sgx\0supergrafx\0necsupergrafx\0nec_supergrafx\0"
-        "pcfx\0nec_pc_fx\0necpcfx\0nec_pc_fx\0"
-        // SNK / Bandai / Other Handhelds
-        "ngp\0ngpc\0ngpc\0ngpc\0neogeopocket\0ngpc\0neogeopocketcolor\0ngpc\0"
-        "wswan\0wonderswan\0wonderswan\0wonderswan\0ws\0wonderswan\0"
-        "wswanc\0wonderswancolor\0wonderswancolor\0wonderswancolor\0wsc\0wonderswancolor\0"
-        "supervision\0watara_supervision\0watarasupervision\0watara_supervision\0"
-        "megaduck\0megaduck\0casio\0casio_pv-1000\0pv1000\0casio_pv-1000\0casiopv1000\0casio_pv-1000\0"
-        "adventurevision\0entex_adventure_vision\0"
-        // Atari / Classic Consoles / Computers / Pinball
-        "atari2600\0atari2600\0a2600\0atari2600\0atari5200\0atari5200\0a5200\0atari5200\0"
-        "atari7800\0atari7800\0a7800\0atari7800\0"
-        "atari800\0atari800\0atarixe\0atari800\0xegs\0atari800\0"
-        "atarist\0atari_st\0atariste\0atari_st\0atarilynx\0atarilynx\0lynx\0atarilynx\0"
-        "atarijaguar\0atarijaguar\0jaguar\0atarijaguar\0atarijaguarcd\0atarijaguar\0"
-        "colecovision\0coleco\0coleco\0coleco\0intellivision\0intellivision\0intv\0intellivision\0"
-        "vectrex\0vectrex\0odyssey2\0odyssey\0videopac\0odyssey\0odyssey\0odyssey\0"
-        "astrocade\0bally_astrocade\0ballyastrocade\0bally_astrocade\0"
-        "arcadia\0emerson_arcadia_2001\0arcadia2001\0emerson_arcadia_2001\0"
-        "3do\0" "3do\0panasonic3do\0" "3do\0"
-        "amiga\0amiga\0amiga500\0amiga\0amiga600\0amiga\0amiga1200\0amiga\0amigacd32\0amiga\0cd32\0amiga\0"
-        "c64\0c64\0commodore64\0c64\0amstradcpc\0amstradcpc\0cpc\0amstradcpc\0"
-        "gx4000\0amstrad_gx4000\0amstradgx4000\0amstrad_gx4000\0"
-        "dos\0dos\0pc\0pc\0msdos\0dos\0scummvm\0scummvm\0"
-        "ports\0ports\0windows\0windows\0openbor\0openbor\0mugen\0mugen\0ikemen\0mugen\0"
-        "vpinball\0visualpinball\0visualpinball\0visualpinball\0"
-        "fpinball\0futurepinball\0futurepinball\0futurepinball\0"
-        "pinballfx\0pinball_fx\0pinballfx2\0pinball_fx2\0pinballfx3\0pinball_fx3\0zaccaria\0zaccaria\0";
-
-    if (const char* hit = findInPackedPairs(kPrimaryPairs, key)) {
+    if (const char* hit = findInPackedGroups(kPrimaryGroups, key, false)) {
         return String(hit);
     }
     return cleaned.length() > 0 ? cleaned : systemId;
@@ -873,34 +866,32 @@ String PixelcadeArtResolver::getSecondaryPixelcadeFolder(const String& systemId)
     compactNormalizedSystemKey(cleaned.c_str(), key, sizeof(key));
     if (key[0] == '\0') return "";
 
-    static const char kSecondaryMameKeys[] =
-        "neogeo\0neogeomvs\0neogeoaes\0cave\0cave3rd\0"
-        "naomi\0naomi2\0naomigd\0seganaomi\0atomiswave\0sammyatomiswave\0"
-        "model2\0segamodel2\0stv\0segastv\0zinc\0aae\0nintendoarcade\0nintendo\0";
-    if (findInPackedList(kSecondaryMameKeys, key)) {
-        return String("mame");
-    }
+    static const char kSecondaryGroups[] =
+        "mame\0neogeo\0neogeomvs\0neogeoaes\0cave\0cave3rd\0naomi\0naomi2\0naomigd\0seganaomi\0atomiswave\0sammyatomiswave\0model2\0segamodel2\0stv\0segastv\0zinc\0aae\0nintendoarcade\0nintendo\0\0"
+        "neogeo\0neogeocd\0neocdz\0\0"
+        "capcom_play_system\0cps1\0capcomcps1\0capcomplaysystem\0capcomplaysystem1\0capcomplaysystemi\0\0"
+        "capcom_play_system_ii\0cps2\0capcomcps2\0capcomplaysystem2\0capcomplaysystemii\0\0"
+        "capcom_play_system_iii\0cps3\0capcomcps3\0capcomplaysystem3\0capcomplaysystemiii\0\0"
+        "triforce\0triforce\0segatriforce\0\0"
+        "daphne\0singe\0daphnesinge\0\0"
+        "snes\0sfc\0superfamicom\0\0"
+        "nintendo_super_famicom\0snes\0supernintendo\0\0"
+        "nes\0famicom\0fc\0nintendofamicom\0fds\0famicomdisksystem\0\0"
+        "nintendo_famicom\0nes\0\0"
+        "megadrive\0megadrive\0genesis\0\0"
+        "genesis\0megadrivejp\0\0"
+        "pcengine\0tg16\0turbografx16\0\0"
+        "nec_turbografx-16\0pcengine\0pce\0\0"
+        "nec_turbografx_cd\0pcenginecd\0pcecd\0\0"
+        "nec_pc_engine-cd\0tg16cd\0turbografxcd\0\0"
+        "nec_supergrafx\0supergrafx\0\0"
+        "amstradcpc\0gx4000\0\0"
+        "pc\0dos\0windows\0\0"
+        "dos\0pc\0\0"
+        "windows\0ports\0\0"
+        "";
 
-    static const char kSecondaryPairs[] =
-        "neogeocd\0neogeo\0neocdz\0neogeo\0"
-        "cps1\0capcom_play_system\0capcomcps1\0capcom_play_system\0"
-        "capcomplaysystem\0capcom_play_system\0capcomplaysystem1\0capcom_play_system\0capcomplaysystemi\0capcom_play_system\0"
-        "cps2\0capcom_play_system_ii\0capcomcps2\0capcom_play_system_ii\0"
-        "capcomplaysystem2\0capcom_play_system_ii\0capcomplaysystemii\0capcom_play_system_ii\0"
-        "cps3\0capcom_play_system_iii\0capcomcps3\0capcom_play_system_iii\0"
-        "capcomplaysystem3\0capcom_play_system_iii\0capcomplaysystemiii\0capcom_play_system_iii\0"
-        "triforce\0triforce\0segatriforce\0triforce\0"
-        "singe\0daphne\0daphnesinge\0daphne\0"
-        "sfc\0snes\0superfamicom\0snes\0snes\0nintendo_super_famicom\0supernintendo\0nintendo_super_famicom\0"
-        "famicom\0nes\0fc\0nes\0nintendofamicom\0nes\0nes\0nintendo_famicom\0fds\0nes\0famicomdisksystem\0nes\0"
-        "megadrive\0megadrive\0genesis\0megadrive\0megadrivejp\0genesis\0"
-        "tg16\0pcengine\0turbografx16\0pcengine\0pcengine\0nec_turbografx-16\0pce\0nec_turbografx-16\0"
-        "pcenginecd\0nec_turbografx_cd\0pcecd\0nec_turbografx_cd\0"
-        "tg16cd\0nec_pc_engine-cd\0turbografxcd\0nec_pc_engine-cd\0"
-        "supergrafx\0nec_supergrafx\0gx4000\0amstradcpc\0"
-        "dos\0pc\0pc\0dos\0ports\0windows\0windows\0pc\0";
-
-    if (const char* hit = findInPackedPairs(kSecondaryPairs, key)) {
+    if (const char* hit = findInPackedGroups(kSecondaryGroups, key, false)) {
         return String(hit);
     }
     return "";
