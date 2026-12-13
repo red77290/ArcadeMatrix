@@ -2191,9 +2191,10 @@ select.input option {
                         <label data-i18n="fsync_card_layout">Card Layout</label>
                         <select id="hw-mqtt-card-layout" class="input">
                           <option value="classic_split" data-i18n="fsync_layout_classic_split">Classic Split</option>
-                          <option value="full_bleed" data-i18n="fsync_layout_full_bleed">Full Bleed</option>
-                          <option value="minimal_banner" data-i18n="fsync_layout_minimal_banner">Minimal Banner</option>
-                          <option value="arcade_cabinet" data-i18n="fsync_layout_arcade_cabinet">Arcade Cabinet</option>
+                          <option value="poster_right" data-i18n="fsync_layout_poster_right">Poster Right</option>
+                          <option value="badge_header" data-i18n="fsync_layout_badge_header">Badge Header</option>
+                          <option value="hero_banner" data-i18n="fsync_layout_hero_banner">Hero Banner</option>
+                          <option value="minimal_arcade" data-i18n="fsync_layout_minimal_arcade">Minimal Arcade</option>
                         </select>
                       </div>
                     </div>
@@ -2202,8 +2203,10 @@ select.input option {
                         <label data-i18n="fsync_card_theme">Card Visual Theme</label>
                         <select id="hw-mqtt-card-theme" class="input">
                           <option value="tinted" data-i18n="fsync_theme_tinted">Tinted</option>
-                          <option value="dark_oled" data-i18n="fsync_theme_dark_oled">Dark OLED</option>
+                          <option value="poster_wash" data-i18n="fsync_theme_poster_wash">Poster Wash</option>
                           <option value="neon_border" data-i18n="fsync_theme_neon_border">Neon Border</option>
+                          <option value="amber_dmd" data-i18n="fsync_theme_amber_dmd">CRT Amber</option>
+                          <option value="pure_black" data-i18n="fsync_theme_pure_black">Pure Black OLED</option>
                         </select>
                       </div>
                       <div class="form-group">
@@ -2263,7 +2266,7 @@ select.input option {
                       </div>
                       <div class="form-group">
                         <label data-i18n="fsync_video_fps">Video FPS</label>
-                        <input type="number" id="hw-mqtt-video-fps" class="input" min="8" max="60" value="20">
+                        <input type="number" id="hw-mqtt-video-fps" class="input" min="6" max="60" value="15">
                       </div>
                     </div>
                     <div class="form-grid" style="margin-top: 0.75rem;">
@@ -3595,13 +3598,16 @@ const translations = {
     fsync_card_intro: "Show Game Info Card",
     fsync_card_layout: "Card Layout",
     fsync_layout_classic_split: "Classic Split",
-    fsync_layout_full_bleed: "Full Bleed",
-    fsync_layout_minimal_banner: "Minimal Banner",
-    fsync_layout_arcade_cabinet: "Arcade Cabinet",
+    fsync_layout_poster_right: "Poster Right",
+    fsync_layout_badge_header: "Badge Header",
+    fsync_layout_hero_banner: "Hero Banner",
+    fsync_layout_minimal_arcade: "Minimal Arcade",
     fsync_card_theme: "Card Visual Theme",
     fsync_theme_tinted: "Tinted",
-    fsync_theme_dark_oled: "Dark OLED",
+    fsync_theme_poster_wash: "Poster Color Wash",
     fsync_theme_neon_border: "Neon Border",
+    fsync_theme_amber_dmd: "CRT Amber",
+    fsync_theme_pure_black: "Pure Black OLED",
     fsync_scroll_speed: "Synopsis Scroll Speed",
     fsync_include_poster: "Mini-Jacket Poster",
     fsync_include_synopsis: "Scrolling Synopsis",
@@ -4753,13 +4759,16 @@ const translations = {
     fsync_card_intro: "Afficher la Carte d'Infos",
     fsync_card_layout: "Disposition de la Carte",
     fsync_layout_classic_split: "Classique Divisé",
-    fsync_layout_full_bleed: "Plein Écran",
-    fsync_layout_minimal_banner: "Bannière Minimale",
-    fsync_layout_arcade_cabinet: "Borne d'Arcade",
+    fsync_layout_poster_right: "Jaquette à Droite",
+    fsync_layout_badge_header: "En-tête Badge",
+    fsync_layout_hero_banner: "Bannière Héroïque",
+    fsync_layout_minimal_arcade: "Arcade Minimaliste",
     fsync_card_theme: "Thème Visuel de la Carte",
     fsync_theme_tinted: "Teinté",
-    fsync_theme_dark_oled: "OLED Sombre",
+    fsync_theme_poster_wash: "Halo Couleur Jaquette",
     fsync_theme_neon_border: "Bordure Néon",
+    fsync_theme_amber_dmd: "Ambre CRT",
+    fsync_theme_pure_black: "Noir Pur OLED",
     fsync_scroll_speed: "Vitesse du Synopsis",
     fsync_include_poster: "Mini-Jaquette (Poster)",
     fsync_include_synopsis: "Synopsis Défilant",
@@ -5911,13 +5920,16 @@ const translations = {
     fsync_card_intro: "Mostrar Tarjeta de Información",
     fsync_card_layout: "Diseño de Tarjeta",
     fsync_layout_classic_split: "División Clásica",
-    fsync_layout_full_bleed: "Pantalla Completa",
-    fsync_layout_minimal_banner: "Banner Minimalista",
-    fsync_layout_arcade_cabinet: "Cabina Arcade",
+    fsync_layout_poster_right: "Póster Derecha",
+    fsync_layout_badge_header: "Encabezado con Insignia",
+    fsync_layout_hero_banner: "Banner Heroico",
+    fsync_layout_minimal_arcade: "Arcade Minimalista",
     fsync_card_theme: "Tema Visual de Tarjeta",
     fsync_theme_tinted: "Tintado",
-    fsync_theme_dark_oled: "OLED Oscuro",
+    fsync_theme_poster_wash: "Bañado de Color del Póster",
     fsync_theme_neon_border: "Borde Neón",
+    fsync_theme_amber_dmd: "Ámbar CRT",
+    fsync_theme_pure_black: "Negro Puro OLED",
     fsync_scroll_speed: "Velocidad del Sinopsis",
     fsync_include_poster: "Mini-Carátula (Póster)",
     fsync_include_synopsis: "Sinopsis Deslizante",
@@ -11171,7 +11183,7 @@ function initNetworkSettings() {
         snapshot_panorama_count: clampInt(document.getElementById('hw-mqtt-snap-pano-count')?.value, 2, 0, 5),
         show_video: document.getElementById('hw-mqtt-show-video')?.value !== '0',
         video_max_duration_s: clampInt(document.getElementById('hw-mqtt-video-duration')?.value, 15, 2, 120),
-        video_fps: clampInt(document.getElementById('hw-mqtt-video-fps')?.value, 20, 8, 60),
+        video_fps: clampInt(document.getElementById('hw-mqtt-video-fps')?.value, 15, 6, 60),
         video_mode: document.getElementById('hw-mqtt-video-mode')?.value || 'auto_action',
         color_boost: document.getElementById('hw-mqtt-color-boost')?.value || 'auto',
         sync_show_hiscores: document.getElementById('hw-mqtt-sync-hiscores')?.value !== '0',
@@ -11718,8 +11730,10 @@ async function initSettings() {
     setVal('hw-mqtt-marquee-interval', mqtt.ingame_marquee_interval_sec ?? 45);
     setVal('hw-mqtt-card-style-source', mqtt.card_style_source || 'showcase_profile');
     setVal('hw-mqtt-card-intro', mqtt.include_card_intro !== false ? '1' : '0');
-    setVal('hw-mqtt-card-layout', mqtt.card_layout || 'classic_split');
-    setVal('hw-mqtt-card-theme', mqtt.card_theme || 'tinted');
+    const layoutMap = { full_bleed: 'hero_banner', minimal_banner: 'minimal_arcade', arcade_cabinet: 'badge_header' };
+    const themeMap = { dark_oled: 'pure_black', crt_amber: 'amber_dmd' };
+    setVal('hw-mqtt-card-layout', layoutMap[mqtt.card_layout] || mqtt.card_layout || 'classic_split');
+    setVal('hw-mqtt-card-theme', themeMap[mqtt.card_theme] || mqtt.card_theme || 'tinted');
     setVal('hw-mqtt-show-poster', mqtt.show_poster !== false ? '1' : '0');
     setVal('hw-mqtt-show-synopsis', mqtt.show_synopsis !== false ? '1' : '0');
     setVal('hw-mqtt-scroll-speed', mqtt.text_scroll_speed ?? 4);
@@ -11728,7 +11742,7 @@ async function initSettings() {
     setVal('hw-mqtt-snap-pano-count', mqtt.snapshot_panorama_count ?? 2);
     setVal('hw-mqtt-show-video', mqtt.show_video !== false ? '1' : '0');
     setVal('hw-mqtt-video-duration', mqtt.video_max_duration_s ?? 15);
-    setVal('hw-mqtt-video-fps', mqtt.video_fps ?? 20);
+    setVal('hw-mqtt-video-fps', mqtt.video_fps ?? 15);
     setVal('hw-mqtt-video-mode', mqtt.video_mode || 'auto_action');
     setVal('hw-mqtt-color-boost', mqtt.color_boost || 'auto');
     setVal('hw-mqtt-sync-hiscores', mqtt.sync_show_hiscores !== false ? '1' : '0');

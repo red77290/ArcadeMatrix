@@ -363,13 +363,33 @@ void ConfigSanitizer::sanitizeMqtt(MqttConfig& mqtt, SanitizeResult& result) {
         result.values_fallback++;
         result.modified = true;
     }
-    if (mqtt.card_layout != "classic_split" && mqtt.card_layout != "full_bleed" &&
-        mqtt.card_layout != "minimal_banner" && mqtt.card_layout != "arcade_cabinet") {
+    if (mqtt.card_layout == "full_bleed") {
+        mqtt.card_layout = "hero_banner";
+        result.modified = true;
+    } else if (mqtt.card_layout == "minimal_banner") {
+        mqtt.card_layout = "minimal_arcade";
+        result.modified = true;
+    } else if (mqtt.card_layout == "arcade_cabinet") {
+        mqtt.card_layout = "badge_header";
+        result.modified = true;
+    }
+    if (mqtt.card_layout != "classic_split" && mqtt.card_layout != "poster_right" &&
+        mqtt.card_layout != "badge_header" && mqtt.card_layout != "hero_banner" &&
+        mqtt.card_layout != "minimal_arcade") {
         mqtt.card_layout = "classic_split";
         result.values_fallback++;
         result.modified = true;
     }
-    if (mqtt.card_theme != "tinted" && mqtt.card_theme != "dark_oled" && mqtt.card_theme != "neon_border") {
+    if (mqtt.card_theme == "dark_oled") {
+        mqtt.card_theme = "pure_black";
+        result.modified = true;
+    } else if (mqtt.card_theme == "crt_amber") {
+        mqtt.card_theme = "amber_dmd";
+        result.modified = true;
+    }
+    if (mqtt.card_theme != "tinted" && mqtt.card_theme != "poster_wash" &&
+        mqtt.card_theme != "neon_border" && mqtt.card_theme != "amber_dmd" &&
+        mqtt.card_theme != "pure_black") {
         mqtt.card_theme = "tinted";
         result.values_fallback++;
         result.modified = true;
@@ -389,8 +409,8 @@ void ConfigSanitizer::sanitizeMqtt(MqttConfig& mqtt, SanitizeResult& result) {
         result.values_clamped++;
         result.modified = true;
     }
-    if (mqtt.video_fps < 8 || mqtt.video_fps > 60) {
-        mqtt.video_fps = constrain(mqtt.video_fps, 8, 60);
+    if (mqtt.video_fps < 6 || mqtt.video_fps > 60) {
+        mqtt.video_fps = constrain(mqtt.video_fps, 6, 60);
         result.values_clamped++;
         result.modified = true;
     }

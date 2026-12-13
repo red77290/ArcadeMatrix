@@ -800,7 +800,7 @@ void FrontendSyncEngine::syncWorkerConfigSlot() {
     m_workerCfg.marqueeIntervalSec = static_cast<uint16_t>(constrain(mqttConfig.ingame_marquee_interval_sec, 5, 600));
     m_workerCfg.snapshotPanoramaCount = static_cast<uint8_t>(constrain(mqttConfig.snapshot_panorama_count, 0, 5));
     m_workerCfg.videoMaxDurationS = static_cast<uint8_t>(constrain(mqttConfig.video_max_duration_s, 2, 120));
-    m_workerCfg.videoFps = static_cast<uint8_t>(constrain(mqttConfig.video_fps, 8, 60));
+    m_workerCfg.videoFps = static_cast<uint8_t>(constrain(mqttConfig.video_fps, 6, 60));
     m_workerCfg.mqttEnabled = mqttConfig.enabled;
     m_workerCfg.showcaseEnabled = showcaseConfig.enabled;
     m_workerCfg.useShowcaseBroker = mqttConfig.use_showcase_broker;
@@ -1120,7 +1120,7 @@ String FrontendSyncEngine::buildShowcaseQueueRequestJson(
         doc["snapshot_panorama_count"] = constrain(mqttCfg.snapshot_panorama_count, 0, 5);
         doc["include_video"] = mqttCfg.show_video;
         doc["video_max_duration_s"] = constrain(mqttCfg.video_max_duration_s, 2, 120);
-        doc["video_fps"] = constrain(mqttCfg.video_fps, 8, 60);
+        doc["video_fps"] = constrain(mqttCfg.video_fps, 6, 60);
         doc["video_mode"] = mqttCfg.video_mode.length() > 0 ? mqttCfg.video_mode : "auto_action";
         doc["color_boost"] = mqttCfg.color_boost.length() > 0 ? mqttCfg.color_boost : "auto";
     }
