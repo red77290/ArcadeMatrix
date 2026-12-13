@@ -91,11 +91,14 @@ bool Esp32DevProfile::beginStorage() {
     digitalWrite(SD_CS_PIN, HIGH);
     delay(10);
 
-    // 5. Auto-fallback frequency ladder: 25 -> 16 -> 10 -> 4 MHz with DEDICATED_SPI | USER_SPI_BEGIN
-    //    (VSPI is dedicated exclusively to the SD slot on esp32dev -> enables multi-block CMD18 transfers)
+    // 5. Auto-fallback frequency ladder: 25 -> 16 -> 10 -> 4 MHz with SHARED_SPI | USER_SPI_BEGIN.
+    //    CRITICAL (greiman/SdFat#349): NEVER use DEDICATED_SPI on ESP32 Arduino 2.x with FreeRTOS
+    //    multi-task SD access (Core 0 ArtWorker/WebServer + Core 1 GifEngine/AppRuntime): DEDICATED_SPI
+    //    holds ESP32 HAL `SPI.beginTransaction()` (`spi->lock`) across calls, causing an immediate
+    //    `SPI_MUTEX_UNLOCK()` FreeRTOS panic / reboot loop when another task accesses the SD card.
     const uint8_t freqs[] = {25, 16, 10, 4};
     for (uint8_t f : freqs) {
-        SdSpiConfig spiConfig(SD_CS_PIN, DEDICATED_SPI | USER_SPI_BEGIN, SD_SCK_MHZ(f), &SPI);
+        SdSpiConfig spiConfig(SD_CS_PIN, SHARED_SPI | USER_SPI_BEGIN, SD_SCK_MHZ(f), &SPI);
         if (sd.begin(spiConfig)) {
             m_storage.sdMounted = true;
             m_storage.defaultSckMhz = f;

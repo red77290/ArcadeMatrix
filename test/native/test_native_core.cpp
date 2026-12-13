@@ -7107,15 +7107,24 @@ void test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade(void) {
     TEST_ASSERT_EQUAL_UINT32(0U, found[0]);
     TEST_ASSERT_EQUAL_UINT32(17321U, found[1]);
 
-    // 3. Structural guards: DEDICATED_SPI on esp32dev, strict !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC gating for .fidx
+    // 3. Structural guards: SHARED_SPI on esp32dev (NEVER DEDICATED_SPI — greiman/SdFat#349 multi-task crash),
+    //    strict !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC gating and Core 0 vTaskDelay(1) yielding for .fidx.
     const std::string esp32Prof = readRepoFileForNativeTest("src/hal/profiles/Esp32DevProfile.cpp");
-    TEST_ASSERT_TRUE(esp32Prof.find("DEDICATED_SPI | USER_SPI_BEGIN") != std::string::npos);
+    TEST_ASSERT_TRUE(esp32Prof.find("SHARED_SPI | USER_SPI_BEGIN") != std::string::npos);
+    TEST_ASSERT_TRUE(esp32Prof.find("SdSpiConfig spiConfig(SD_CS_PIN, DEDICATED_SPI") == std::string::npos);
 
     const std::string syncSrc = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(syncSrc.find("openArtViaDirIndexOnWorker(") != std::string::npos);
     TEST_ASSERT_TRUE(syncSrc.find("#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC") != std::string::npos);
     TEST_ASSERT_TRUE(syncSrc.find("candFile.open(&parentDir, matches[mi], FILE_OPEN_READ)") != std::string::npos);
     TEST_ASSERT_TRUE(syncSrc.find("sd.open(fidxPath, FILE_OPEN_APPEND)") != std::string::npos);
+    const size_t fidxFnPos = syncSrc.find("bool FrontendSyncEngine::openArtViaDirIndexOnWorker(");
+    TEST_ASSERT_TRUE(fidxFnPos != std::string::npos);
+    const size_t fidxFnEnd = syncSrc.find("bool FrontendSyncEngine::binarySearchCatalogForGameJob(", fidxFnPos);
+    TEST_ASSERT_TRUE(fidxFnEnd != std::string::npos);
+    const std::string fidxBody = syncSrc.substr(fidxFnPos, fidxFnEnd - fidxFnPos);
+    TEST_ASSERT_TRUE(fidxBody.find("vTaskDelay(1);") != std::string::npos);
+    TEST_ASSERT_TRUE(fidxBody.find("esp_task_wdt_reset()") == std::string::npos);
 }
 
 #include "engines/clocks/MarioAssets.h"
@@ -7419,6 +7428,80 @@ void test_mqttdata_raw_mqtt_stream_parser_retained_truncated_and_keepalive(void)
     session.destroy();
 }
 
+void test_v4329_ingame_showcase_records_unified_lifecycle() {
+    // 1. DisplayRuntime invariants: RESUME consumes stale pipeline reeval flags and
+    //    `hasEngineDepthOverride` is evaluated AFTER `refineDynamicRequirements()` so flat text
+    //    Records/RA cards can clear `preferredColorDepth = 0` without triggering 8-bit DMA teardowns.
+    const std::string rtSrc = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    TEST_ASSERT_TRUE(rtSrc.find("(void)resumeEngine->consumePipelineReevalRequest();") != std::string::npos);
+    const size_t refinePos = rtSrc.find("targetEngine->refineDynamicRequirements(reqs);");
+    const size_t overridePos = rtSrc.find("const bool hasEngineDepthOverride = (reqs.preferredColorDepth > 0);");
+    TEST_ASSERT_TRUE(refinePos != std::string::npos);
+    TEST_ASSERT_TRUE(overridePos != std::string::npos);
+    TEST_ASSERT_TRUE(overridePos > refinePos);
+
+    // 2. GifEngine warm decoder pinning invariants: keeps the single 22.6 KB AnimatedGIF pinned
+    //    across Marquee PNG restores & Records pause() during an offline Showcase GIF game on esp32dev,
+    //    while always releasing on full deactivate() (WEBUI_SYNC / OTA / game exit) or OOM retry.
+    const std::string gifSrc = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    TEST_ASSERT_TRUE(gifSrc.find("if (!m_keepDecoderWarm) {\n            freeGifDecoder();\n        }") != std::string::npos);
+    TEST_ASSERT_TRUE(gifSrc.find("if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm)") != std::string::npos);
+    TEST_ASSERT_TRUE(gifSrc.find("if (!m_hasPsram && wasAnimGif && !m_keepDecoderWarm)") != std::string::npos);
+    TEST_ASSERT_TRUE(gifSrc.find("if (!decodedOk && !m_hasPsram && m_keepDecoderWarm && gif != nullptr)") != std::string::npos);
+
+    // 3. FrontendSyncEngine unified Showcase -> Records -> RA -> Marquee lifecycle & resilience guards:
+    const std::string syncSrc = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncSrc.find("void InGameShowcaseEngine::refineDynamicRequirements(EngineRequirements& reqs) const") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("m_preserveGifDmaBudget.load(std::memory_order_acquire)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("void FrontendSyncEngine::setOfflineGifPinning(bool enabled)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("m_pendingCardsAfterShowcase.exchange(false, std::memory_order_acq_rel)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("waitBetweenShowcaseCycles(job.token, pauseMs, hasPsram, yieldedForWebUi)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("(m_inGameEngine && m_inGameEngine->isDisplayEngaged())") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("m_webUiResumeRetryAtMs") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("staleReadyItem") != std::string::npos);
+
+    // 4. Verify PipelineSelectionPolicy keeps 4-bit DMA without teardown (never upgrades to 8-bit,
+    //    never drops to 2-bit) when a flat text Records card preserves warm AnimatedGIF's post-alloc
+    //    12 KB / 8 KB headroom on esp32dev (128x32, 0 KB PSRAM) across 28..38 KB remaining SRAM.
+    EngineRequirements cardWithGifBudget;
+    cardWithGifBudget.preferredColorDepth = 0;
+    cardWithGifBudget.needsNetwork = false;
+    cardWithGifBudget.internalPersistentBytes = 12288;
+    cardWithGifBudget.internalContiguousBytes = 8192;
+    const uint8_t keptDepthNominal = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/0,
+        /*dynamicColorDepth=*/true,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        cardWithGifBudget,
+        /*currentDepth=*/4,
+        /*currentLargestBlock=*/15000,
+        /*currentFreeInternalHeap=*/38000,
+        /*currentFreeDma=*/32000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    const uint8_t keptDepthTight = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/0,
+        /*dynamicColorDepth=*/true,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        cardWithGifBudget,
+        /*currentDepth=*/4,
+        /*currentLargestBlock=*/12000,
+        /*currentFreeInternalHeap=*/28000,
+        /*currentFreeDma=*/22000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    TEST_ASSERT_EQUAL_UINT8(4, keptDepthNominal);
+    TEST_ASSERT_EQUAL_UINT8(4, keptDepthTight);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -7555,6 +7638,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_frontend_sync_presenter_self_heal_and_webui_yield_resume);
     RUN_TEST(test_console_presence_policy_60s_cadence_and_confirm_retry);
     RUN_TEST(test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade);
+    RUN_TEST(test_v4329_ingame_showcase_records_unified_lifecycle);
 
     return UNITY_END();
 }

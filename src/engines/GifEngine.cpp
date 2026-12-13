@@ -368,7 +368,9 @@ void GifEngine::pause() {
                 }
             }
         }
-        freeGifDecoder();
+        if (!m_keepDecoderWarm) {
+            freeGifDecoder();
+        }
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
         delete png;
         png = nullptr;
@@ -419,6 +421,7 @@ void GifEngine::deactivate() {
     stop();
     freeShadows();
     freeCanvasBuffer();
+    m_keepDecoderWarm = false;
     freeGifDecoder();
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
     if (png) {
@@ -687,9 +690,14 @@ void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
     // Reserve ~18 KB engine headroom (plus 12 KB OS floor = ~30 KB free SRAM) so `128x32` (~75 KB free)
     // stays at 8-bit with zero DMA teardowns, while extreme low-RAM configurations step down cleanly
     // so the next `LitePngDecoder` pass and LwIP TCP RX never starve.
-    if (isPlaying && !playlistMode && isPng) {
+    if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm) {
         reqs.minFreeInternalHeapBytes = 18432;
         reqs.internalContiguousBytes = 10240;
+    } else if (m_keepDecoderWarm && gif != nullptr) {
+        // AnimatedGIF (22.6 KB) is already deducted from free internal heap: keep 4-bit DMA
+        // locked in place (reject 8-bit upgrade, avoid 2-bit downgrade) with zero teardowns.
+        reqs.minFreeInternalHeapBytes = 12288;
+        reqs.internalContiguousBytes = 8192;
     }
 }
 
@@ -760,7 +768,7 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
             isPng = true;
             isPlaying = true;
             m_pngFreshInSurfaceCanvas = (matrix && matrix->hasCanvas() && matrix->getRotation() == 0);
-            if (!m_hasPsram && wasAnimGif) {
+            if (!m_hasPsram && wasAnimGif && !m_keepDecoderWarm) {
                 m_needsPipelineReeval = true;
             }
             pngShowStartTime = millis();
@@ -1073,7 +1081,9 @@ bool GifEngine::decodePng(const char* filepath, FsFile* preopenedFile) {
                 s_sharedGifDecoderOwner = nullptr;
             }
         }
-        freeGifDecoder();
+        if (!m_keepDecoderWarm) {
+            freeGifDecoder();
+        }
     }
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
     static const uint16_t kMaxPngDecodeDim = 512U;
@@ -1175,6 +1185,10 @@ bool GifEngine::decodePng(const char* filepath, FsFile* preopenedFile) {
                  static_cast<unsigned>(ESP.getFreeHeap()),
                  static_cast<unsigned>(ESP.getMaxAllocHeap()));
         }
+    }
+    if (!decodedOk && !m_hasPsram && m_keepDecoderWarm && gif != nullptr) {
+        freeGifDecoder();
+        return decodePng(filepath, nullptr);
     }
     return decodedOk;
 #else

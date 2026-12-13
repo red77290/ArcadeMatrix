@@ -255,6 +255,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
         PreemptionEntry parent = m_preemptionStack[parentIdx];
         m_preemptionDepth = (uint8_t)parentIdx; // Secure unwinding
 
+        (void)resumeEngine->consumePipelineReevalRequest();
         maybeReconfigurePipelineFor(resumeEngine, parent.handle, parent.sourceId);
         resumeEngine->resume();
 
@@ -505,7 +506,6 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
 
     const bool hasPsram = hardwareHAL.capabilities().hasPsram;
     const bool forceMinimalWebUiSyncDepth = (!hasPsram && sourceId == DisplaySourceId::WEBUI_SYNC);
-    const bool hasEngineDepthOverride = (reqs.preferredColorDepth > 0);
     uint8_t currentDepth = m_matrixEngine ? m_matrixEngine->getActiveColorDepth() : 0;
 
     // Dynamic TLS requirement refinement BEFORE early return so manual color depth
@@ -516,6 +516,7 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     if (targetEngine) {
         targetEngine->refineDynamicRequirements(reqs);
     }
+    const bool hasEngineDepthOverride = (reqs.preferredColorDepth > 0);
     const bool tlsNeedsCleanWindow = reqs.needsTls && !hasPsram;
 
     if (!matrixCfg.dynamicColorDepth && !hasEngineDepthOverride && !forceMinimalWebUiSyncDepth && !tlsNeedsCleanWindow) {

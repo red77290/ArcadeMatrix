@@ -2024,8 +2024,57 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.28",
+      latest_version: "v4.4.0",
       posts: [
+        {
+          version: "v4.4.0",
+          date: "2026-12-13",
+          tags: ["NEW", "PERF", "FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.4.0",
+          title: {
+            en: "MiSTer FPGA Sync, ~70 KB esp32dev Flash Reclamation, Unified Showcase+Records Cycle & v4.3.28 SD Hotfix",
+            fr: "Sync MiSTer FPGA, ~70 Ko Flash Gagnés sur esp32dev, Cycle Unifié Showcase+Records & Correctif SD v4.3.28",
+            es: "Sync MiSTer FPGA, ~70 KB Flash Ganados en esp32dev, Ciclo Unificado Showcase+Récords y Hotfix SD v4.3.28"
+          },
+          summary: {
+            en: "Adds zero-config MiSTer FPGA FrontendSync with live .nvm/.sav High-Score celebrations, reclaims ~70 KB lossless Dual-OTA Flash on esp32dev without removing a single engine, fixes the v4.3.28 DEDICATED_SPI / .fidx Core 0 watchdog regression, and unifies Showcase + Records + RetroAchievements into one fragmentation-free cycle.",
+            fr: "Ajoute la synchronisation MiSTer FPGA zéro-config avec célébrations de records .nvm/.sav en direct, récupère ~70 Ko de Flash Dual-OTA sur esp32dev sans rien supprimer, corrige la régression critique v4.3.28 (DEDICATED_SPI + watchdog .fidx Core 0) et unifie Showcase + Records + RetroAchievements sans fragmentation.",
+            es: "Añade sincronización MiSTer FPGA cero-config con celebraciones de récords .nvm/.sav en vivo, recupera ~70 KB de Flash Dual-OTA en esp32dev sin eliminar motores, corrige la regresión crítica de v4.3.28 (DEDICATED_SPI + watchdog .fidx Core 0) y unifica Showcase + Récords + RetroAchievements sin fragmentación."
+          },
+          before_after: {
+            before: {
+              en: "v4.3.28 DEDICATED_SPI triggered multi-task SPI mutex panics and .fidx builds starved Core 0 TWDT; esp32dev was within bytes of its 4 MB Dual-OTA ceiling; and Records cards fragmented SRAM after 5–6 Showcase loops.",
+              fr: "En v4.3.28, DEDICATED_SPI provoquait des panics mutex SPI multi-tâches et la construction .fidx affamait le watchdog Core 0 ; l'esp32dev touchait le plafond Dual-OTA 4 Mo ; et les cartes Records fragmentaient la SRAM après 5–6 boucles Showcase.",
+              es: "En v4.3.28, DEDICATED_SPI provocaba pánicos mutex SPI multitarea y la creación de .fidx bloqueaba el watchdog Core 0; esp32dev rozaba el límite Dual-OTA de 4 MB; y los Récords fragmentaban la SRAM tras 5–6 vueltas de Showcase."
+            },
+            after: {
+              en: "SHARED_SPI + Core 0 yielding restores rock-solid SD access, esp32dev gains +77 KB Dual-OTA Flash headroom with MiSTer FPGA included, and Showcase -> Records -> RA -> Marquee run indefinitely in lockstep with zero DMA thrash.",
+              fr: "SHARED_SPI + yield Core 0 restaurent un accès SD irréprochable, esp32dev gagne +77 Ko de marge Flash Dual-OTA avec MiSTer FPGA intégré, et Showcase → Records → RA → Marquee tournent à l'infini sans aucun teardown DMA.",
+              es: "SHARED_SPI + cesión en Core 0 restauran un acceso SD impecable, esp32dev gana +77 KB de margen Flash Dual-OTA con MiSTer FPGA incluido, y Showcase → Récords → RA → Marquee giran indefinidamente sin reinicios DMA."
+            }
+          },
+          highlights: {
+            en: [
+              "NEW — MiSTer FPGA Zero-Config FrontendSync (`DE10-Nano` / `DE25-Nano`): Event-driven `inotify` daemon (`0%` idle CPU), `--setup-mister` installer, Zaparoo/SAM handling, and live `.nvm` / Neo-Geo `.sav` High-Score celebrations + RetroAchievements.",
+              "PERF — ~70 KB Lossless Dual-OTA Flash Reclaimed on `esp32dev` (0 Removed Features): `AM_CAP_JPEGDEC=0` on `LitePngDecoder`, columnar lossless `WebUI.h` packing, zero-SRAM 4-bpp `PROGMEM` clock sprites, and `MqttDataEngine` migrated off `PubSubClient` to `RawMqttSocket`.",
+              "FIX — Critical `v4.3.28` SD & Watchdog Hotfix (`Esp32DevProfile` + `FrontendSyncEngine`): Reverts `DEDICATED_SPI` to `SHARED_SPI | USER_SPI_BEGIN` (`greiman/SdFat#349`) and adds `vTaskDelay(1)` + scroll abort to `.fidx` reads/builds.",
+              "FIX — Unified Showcase + Records / RA Cycle (`FrontendSyncEngine` + `GifEngine` + `DisplayRuntime`): Deterministic `Marquee → Showcase → Records → RA → Marquee` sequence with zero 8-bit/4-bit DMA thrash and warm `AnimatedGIF` pinning across loops."
+            ],
+            fr: [
+              "NEW — Synchronisation MiSTer FPGA Zéro-Config (`DE10-Nano` / `DE25-Nano`) : Démon événementiel `inotify` (`0%` CPU au repos), installeur `--setup-mister`, support Zaparoo/SAM, célébrations de records `.nvm` / Neo-Geo `.sav` en direct et RetroAchievements.",
+              "PERF — ~70 Ko de Flash Dual-OTA Récupérés sans Perte sur `esp32dev` (0 moteur supprimé) : `AM_CAP_JPEGDEC=0` sur `LitePngDecoder`, compaction lossless `WebUI.h`, sprites horloges 4-bpp `PROGMEM` zéro-SRAM, et migration `MqttDataEngine` de `PubSubClient` vers `RawMqttSocket`.",
+              "FIX — Correctif Critique SD & Watchdog `v4.3.28` (`Esp32DevProfile` + `FrontendSyncEngine`) : Retour à `SHARED_SPI | USER_SPI_BEGIN` (bug `greiman/SdFat#349` en `DEDICATED_SPI`) et ajout de `vTaskDelay(1)` + annulation au scroll dans la lecture/construction `.fidx`.",
+              "FIX — Cycle Unifié Showcase + Records / RA (`FrontendSyncEngine` + `GifEngine` + `DisplayRuntime`) : Séquence déterministe `Marquee → Showcase → Records → RA → Marquee` sans yoyo DMA 8/4 bits et avec maintien stable du bloc `AnimatedGIF` de 22,6 Ko."
+            ],
+            es: [
+              "NEW — Sincronización MiSTer FPGA Cero-Config (`DE10-Nano` / `DE25-Nano`): Demonio `inotify` (`0%` CPU en reposo), instalador `--setup-mister`, soporte Zaparoo/SAM, celebraciones de récords `.nvm` / Neo-Geo `.sav` en vivo y RetroAchievements.",
+              "PERF — ~70 KB de Flash Dual-OTA Recuperados sin Pérdidas en `esp32dev` (0 motores eliminados): `AM_CAP_JPEGDEC=0` en `LitePngDecoder`, empaquetado lossless `WebUI.h`, sprites de relojes 4-bpp `PROGMEM` cero-SRAM y migración de `MqttDataEngine` a `RawMqttSocket`.",
+              "FIX — Hotfix Crítico SD y Watchdog `v4.3.28` (`Esp32DevProfile` + `FrontendSyncEngine`): Vuelve a `SHARED_SPI | USER_SPI_BEGIN` (`greiman/SdFat#349`) y añade `vTaskDelay(1)` + cancelación al navegar en lectura/construcción `.fidx`.",
+              "FIX — Ciclo Unificado Showcase + Récords / RA (`FrontendSyncEngine` + `GifEngine` + `DisplayRuntime`): Secuencia determinista `Marquee → Showcase → Récords → RA → Marquee` sin oscilación DMA 8/4 bits y con `AnimatedGIF` estable."
+            ]
+          }
+        },
         {
           version: "v4.3.28",
           date: "2026-12-13",
