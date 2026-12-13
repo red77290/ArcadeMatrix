@@ -429,6 +429,17 @@ void ConfigSanitizer::sanitizeMqtt(MqttConfig& mqtt, SanitizeResult& result) {
         result.values_clamped++;
         result.modified = true;
     }
+    String trimmedConsoleHost = mqtt.console_host;
+    trimmedConsoleHost.trim();
+    if (trimmedConsoleHost != mqtt.console_host) {
+        mqtt.console_host = trimmedConsoleHost;
+        result.modified = true;
+    }
+    if (mqtt.console_host.length() > 63) {
+        mqtt.console_host = mqtt.console_host.substring(0, 63);
+        result.values_clamped++;
+        result.modified = true;
+    }
 }
 
 void ConfigSanitizer::sanitizeDataMqtt(DataMqttConfig& dm, SanitizeResult& result) {

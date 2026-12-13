@@ -2134,6 +2134,19 @@ select.input option {
                   </select>
                 </div>
               </div>
+              <div class="form-grid" style="margin-top: 1rem;">
+                <div class="form-group">
+                  <label><span data-i18n="fsync_auto_power">Auto-Switch on Console Power (60s)</span> <span class="tooltip-icon" data-i18n-tooltip="tt_fsync_auto_power">?</span></label>
+                  <select id="hw-mqtt-auto-power" class="input">
+                    <option value="0" data-i18n="mqtt_opt_disabled">Disabled</option>
+                    <option value="1" data-i18n="mqtt_opt_enabled">Enabled</option>
+                  </select>
+                </div>
+                <div class="form-group" id="group-mqtt-console-host">
+                  <label><span data-i18n="fsync_console_host">Console IP / Hostname</span> <span class="tooltip-icon" data-i18n-tooltip="tt_fsync_console_host">?</span></label>
+                  <input type="text" id="hw-mqtt-console-host" class="input" placeholder="192.168.1.133">
+                </div>
+              </div>
 
               <div id="mqtt-ingame-showcase-panel" style="margin-top: 1.25rem; padding: 1rem; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
@@ -3579,6 +3592,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "When DMD Media Showcase is enabled and reachable, connect FrontendSync and console scripts to Showcase's MQTT broker and stop the local ESP32 broker to free internal SRAM.",
     fsync_ingame_showcase: "In-Game Showcase (Card + Gameplay Video)",
     tt_fsync_ingame_showcase: "Immediately displays the local Pixelcade marquee on game launch, prepares the game's Info Card + Panoramas + Gameplay Video asynchronously on Showcase, and preempts smoothly once ready.",
+    fsync_auto_power: "Auto-Switch on Console Power (60s)",
+    tt_fsync_auto_power: "Checks every 60s (via lightweight TCP probe, zero MQTT) whether your arcade cabinet is powered ON or OFF: automatically switches to Console Sync / Showcase when ON, and returns to Clock / Rotation when OFF (even on hard power cut).",
+    fsync_console_host: "Console IP / Hostname",
+    tt_fsync_console_host: "IP address or hostname of your Recalbox / Batocera / RetroPie cabinet (e.g. 192.168.1.133) probed every 60s when Auto-Switch is enabled.",
     fsync_pres_title: "🎬 In-Game Showcase & Card Presentation",
     fsync_evict_cache_btn: "🗑️ Evict Showcase Cache",
     fsync_cache_evicted: "Showcase conversion cache evicted",
@@ -4740,6 +4757,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "Lorsque DMD Media Showcase est actif et joignable, utilise le broker MQTT de Showcase pour FrontendSync et les scripts consoles, et arrête le broker local ESP32 pour libérer la SRAM interne.",
     fsync_ingame_showcase: "Showcase en Jeu (Carte + Vidéo Gameplay)",
     tt_fsync_ingame_showcase: "Affiche instantanément le marquee Pixelcade au lancement d'un jeu, prépare en arrière-plan la Carte d'infos + Panoramas + Vidéo sur Showcase, et prend le relais uniquement lorsque la séquence est prête.",
+    fsync_auto_power: "Bascule Auto Borne Allumée/Éteinte (60 s)",
+    tt_fsync_auto_power: "Vérifie toutes les 60 s (sonde TCP ultra-légère, sans MQTT) si la borne est allumée ou éteinte : passe automatiquement en Synchro / Showcase à l'allumage et revient sur l'Horloge / Rotation à l'extinction (même sur coupure électrique).",
+    fsync_console_host: "IP / Nom de la Borne",
+    tt_fsync_console_host: "Adresse IP ou nom réseau de votre borne Recalbox / Batocera / RetroPie (ex. 192.168.1.133) vérifié toutes les 60 s lorsque la bascule auto est activée.",
     fsync_pres_title: "🎬 Présentation Showcase & Carte en Jeu",
     fsync_evict_cache_btn: "🗑️ Vider le Cache Showcase",
     fsync_cache_evicted: "Cache de conversion Showcase vidé",
@@ -5901,6 +5922,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "Cuando DMD Media Showcase está activo y accesible, conecta FrontendSync y los scripts de consola al broker MQTT de Showcase y detiene el broker local del ESP32 para liberar SRAM interna.",
     fsync_ingame_showcase: "Showcase en Juego (Tarjeta + Vídeo Gameplay)",
     tt_fsync_ingame_showcase: "Muestra al instante la marquesina local Pixelcade al iniciar un juego, prepara en segundo plano la Tarjeta + Panoramas + Vídeo en Showcase y conmuta suavemente cuando está listo.",
+    fsync_auto_power: "Cambio Automático por Estado de Consola (60 s)",
+    tt_fsync_auto_power: "Comprueba cada 60 s (sonda TCP ligera, sin MQTT) si la consola está encendida o apagada: activa Sincronización / Showcase al encender y vuelve al Reloj / Rotación al apagar (incluso ante corte eléctrico).",
+    fsync_console_host: "IP / Host de la Consola",
+    tt_fsync_console_host: "Dirección IP o nombre de red de tu consola Recalbox / Batocera / RetroPie (ej. 192.168.1.133) comprobado cada 60 s cuando el cambio automático está activado.",
     fsync_pres_title: "🎬 Presentación de Showcase y Tarjeta en Juego",
     fsync_evict_cache_btn: "🗑️ Vaciar Caché de Showcase",
     fsync_cache_evicted: "Caché de conversión de Showcase vaciada",
@@ -11191,6 +11216,8 @@ function initNetworkSettings() {
         sync_celebrate_events: document.getElementById('hw-mqtt-sync-celebrate')?.value !== '0',
         sync_card_duration_sec: clampInt(document.getElementById('hw-mqtt-sync-card-duration')?.value, 8, 5, 20),
         ra_web_api_key: document.getElementById('hw-mqtt-ra-api-key')?.value || '',
+        auto_sync_console_power: document.getElementById('hw-mqtt-auto-power')?.value === '1',
+        console_host: (document.getElementById('hw-mqtt-console-host')?.value || document.getElementById('hw-mqtt-ip')?.value || '').trim(),
       };
       try {
         const res = await API.post('/api/system', { mqtt });
@@ -11750,6 +11777,12 @@ async function initSettings() {
     setVal('hw-mqtt-sync-celebrate', mqtt.sync_celebrate_events !== false ? '1' : '0');
     setVal('hw-mqtt-sync-card-duration', mqtt.sync_card_duration_sec ?? 8);
     setVal('hw-mqtt-ra-api-key', mqtt.ra_web_api_key || '');
+    setVal('hw-mqtt-auto-power', mqtt.auto_sync_console_power ? '1' : '0');
+    setVal('hw-mqtt-console-host', mqtt.console_host || '');
+    const sshIpEl = document.getElementById('hw-mqtt-ip');
+    if (sshIpEl && !sshIpEl.value && mqtt.console_host) {
+      sshIpEl.value = mqtt.console_host;
+    }
     const otaChkEl = document.getElementById('ota-auto-check');
     if (otaChkEl && sys.ota_auto_check !== undefined) otaChkEl.checked = !!sys.ota_auto_check;
 

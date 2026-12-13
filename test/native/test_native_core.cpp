@@ -6891,6 +6891,47 @@ void test_frontend_sync_presenter_self_heal_and_webui_yield_resume(void) {
     TEST_ASSERT_TRUE(syncCpp.find("const uint32_t yieldedTok = m_webUiYieldedJobToken.load(std::memory_order_acquire);") != std::string::npos);
 }
 
+#include "../../src/core/ConsolePresencePolicy.h"
+
+void test_console_presence_policy_60s_cadence_and_confirm_retry(void) {
+    using core::ConsolePresencePolicy;
+
+    // 1. Disabled by default -> manual sync behavior unchanged
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isGatingActive(true, false, "192.168.1.133"));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, false, "192.168.1.133", false));
+    // Empty host -> safe fallback to active
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, true, "", false));
+    // Host validation
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("192.168.1.133"));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("recalbox.local"));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isValidHostString("192.168.1.133; rm -rf /"));
+
+    // 2. Active auto-power state machine: 3s boot probe -> 60s steady -> 3s offline confirm retry
+    ConsolePresencePolicy p;
+    p.reset(1000U);
+    TEST_ASSERT_FALSE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(3500U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(4000U));
+
+    // Console turns ON -> immediate online transition, next probe in 60s
+    TEST_ASSERT_TRUE(p.recordProbeResult(true, 4000U));
+    TEST_ASSERT_TRUE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(63999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(64000U));
+
+    // Single transient miss -> remains online, retries after 3s
+    TEST_ASSERT_FALSE(p.recordProbeResult(false, 64000U));
+    TEST_ASSERT_TRUE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(66999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(67000U));
+
+    // 2nd consecutive miss -> transitions offline -> clock/rotation resumes, next probe in 60s
+    TEST_ASSERT_TRUE(p.recordProbeResult(false, 67000U));
+    TEST_ASSERT_FALSE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(126999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(127000U));
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -7022,6 +7063,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache);
     RUN_TEST(test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract);
     RUN_TEST(test_frontend_sync_presenter_self_heal_and_webui_yield_resume);
+    RUN_TEST(test_console_presence_policy_60s_cadence_and_confirm_retry);
 
     return UNITY_END();
 }

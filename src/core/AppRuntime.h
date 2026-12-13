@@ -18,7 +18,9 @@
 #include "../engines/WebUiSyncEngine.h"
 #include "../services/AudioSessionManager.h"
 
+#include "ConsolePresencePolicy.h"
 #include "drawing/IDrawingSurface.h"
+#include <atomic>
 #include <memory>
 
 struct MatrixRecoveryStatus {
@@ -72,10 +74,18 @@ private:
     uint32_t m_lastCelebrationSeq = 0;
 
     bool m_lastMqttEnabled = false;
+    bool m_lastConsoleAutoPower = false;
+    String m_lastConsoleHost = "";
     String m_lastMqttBroker = "";
     int m_lastMqttPort = 0;
     String m_lastMqttUser = "";
     String m_lastMqttPass = "";
+
+    core::ConsolePresencePolicy m_consolePresence;
+    std::atomic<bool> m_consoleProbeInFlight{false};
+    std::atomic<bool> m_consoleProbeResultReady{false};
+    std::atomic<bool> m_consoleProbeReachable{false};
+    char m_consoleProbeHostBuf[64] = "";
 
     struct ProducerSyncState {
         bool active = false;
@@ -92,6 +102,8 @@ private:
     MatrixRecoveryStatus m_matrixRecovery;
 
     bool handleNightMode(const ConfigSnapshot& snapshot);
+    void tickConsolePresenceProbe(const ConfigSnapshot& snapshot);
+    static void consolePresenceProbeTaskFunc(void* param);
     void syncMqtt(const ConfigSnapshot& snapshot);
     void evaluateDisplayRequests(const ConfigSnapshot& snapshot);
 };
