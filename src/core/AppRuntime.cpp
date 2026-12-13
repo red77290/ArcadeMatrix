@@ -807,12 +807,21 @@ void AppRuntime::initialize() {
     m_webServer->setVisualizerEngine(visualizerEngine);
     m_webServer->setMarqueeEngine(m_marqueeEngine);
 
-    m_lastMqttEnabled = snapshot.mqtt.enabled;
+    m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
+    m_lastConsoleHost = snapshot.mqtt.console_host;
+    m_consolePresence.reset(millis());
+    const bool bootEffectiveMqtt = core::ConsolePresencePolicy::resolveEffectiveSyncEnabled(
+        snapshot.mqtt.enabled,
+        snapshot.mqtt.auto_sync_console_power,
+        snapshot.mqtt.console_host.c_str(),
+        m_consolePresence.consoleOnline
+    );
+    m_lastMqttEnabled = bootEffectiveMqtt;
     m_lastMqttBroker = snapshot.mqtt.broker;
     m_lastMqttPort = snapshot.mqtt.port;
     m_lastMqttUser = snapshot.mqtt.user;
     m_lastMqttPass = snapshot.mqtt.pass;
-    if (snapshot.mqtt.enabled) {
+    if (bootEffectiveMqtt) {
         m_frontendListener = new FrontendSyncEngine(snapshot.mqtt, gifEngine, m_messageEngine, m_inGameShowcaseEngine, m_syncCelebrationEngine);
         m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
         m_frontendListener->begin();
@@ -916,20 +925,125 @@ bool AppRuntime::handleNightMode(const ConfigSnapshot& snapshot) {
     return true;
 }
 
+void AppRuntime::consolePresenceProbeTaskFunc(void* param) {
+    AppRuntime* self = static_cast<AppRuntime*>(param);
+    bool reachable = false;
+    if (self && self->m_consoleProbeHostBuf[0] != '\0') {
+        WiFiClient probeClient;
+        const uint16_t ports[2] = {
+            core::ConsolePresencePolicy::PRIMARY_PROBE_PORT,
+            core::ConsolePresencePolicy::FALLBACK_PROBE_PORT,
+        };
+        for (uint16_t port : ports) {
+            if (probeClient.connect(
+                    self->m_consoleProbeHostBuf,
+                    port,
+                    core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
+                probeClient.stop();
+                reachable = true;
+                break;
+            }
+        }
+    }
+    if (self) {
+        self->m_consoleProbeReachable.store(reachable, std::memory_order_release);
+        self->m_consoleProbeResultReady.store(true, std::memory_order_release);
+        self->m_consoleProbeInFlight.store(false, std::memory_order_release);
+    }
+    vTaskDelete(nullptr);
+}
+
+void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
+    const uint32_t nowMs = millis();
+    if (snapshot.mqtt.auto_sync_console_power != m_lastConsoleAutoPower ||
+        snapshot.mqtt.console_host != m_lastConsoleHost) {
+        m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
+        m_lastConsoleHost = snapshot.mqtt.console_host;
+        m_consolePresence.reset(nowMs);
+        m_consoleProbeResultReady.store(false, std::memory_order_release);
+    }
+
+    if (!core::ConsolePresencePolicy::isGatingActive(
+            snapshot.mqtt.enabled,
+            snapshot.mqtt.auto_sync_console_power,
+            snapshot.mqtt.console_host.c_str())) {
+        return;
+    }
+
+    if (m_consoleProbeResultReady.exchange(false, std::memory_order_acq_rel)) {
+        const bool reachable = m_consoleProbeReachable.load(std::memory_order_acquire);
+        if (m_consolePresence.recordProbeResult(reachable, nowMs)) {
+            LOGI(
+                "RetroFrontend",
+                "Console '%s' %s -> sync %s",
+                snapshot.mqtt.console_host.c_str(),
+                reachable ? "ONLINE" : "OFFLINE",
+                reachable ? "ON" : "PAUSED"
+            );
+            syncMqtt(snapshot);
+        }
+    }
+
+    if (WiFi.status() != WL_CONNECTED ||
+        m_consoleProbeInFlight.load(std::memory_order_acquire) ||
+        !m_consolePresence.shouldProbeNow(nowMs)) {
+        return;
+    }
+
+    if (WebUiSyncEngine::isRequested() ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 16384U) {
+        // Defer gently by 5 s during WebUI sync or tight heap without altering online state
+        m_consolePresence.lastEventMs = nowMs;
+        m_consolePresence.nextDelayMs = 5000U;
+        return;
+    }
+
+    const char* hostSrc = snapshot.mqtt.console_host.c_str();
+    if (!core::ConsolePresencePolicy::isValidHostString(hostSrc)) {
+        return;
+    }
+
+    strncpy(m_consoleProbeHostBuf, hostSrc, sizeof(m_consoleProbeHostBuf) - 1U);
+    m_consoleProbeHostBuf[sizeof(m_consoleProbeHostBuf) - 1U] = '\0';
+    m_consoleProbeInFlight.store(true, std::memory_order_release);
+    m_consolePresence.lastEventMs = nowMs;
+
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        consolePresenceProbeTaskFunc,
+        "ConProbe",
+        3072,
+        this,
+        1,
+        nullptr,
+        0
+    );
+    if (ok != pdPASS) {
+        m_consoleProbeInFlight.store(false, std::memory_order_release);
+        m_consolePresence.nextDelayMs = 10000U;
+    }
+}
+
 void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
-    bool needsInit = (snapshot.mqtt.enabled && m_frontendListener == nullptr);
-    if (needsInit || snapshot.mqtt.enabled != m_lastMqttEnabled || 
-        (snapshot.mqtt.enabled && (snapshot.mqtt.broker != m_lastMqttBroker || 
-                                   snapshot.mqtt.port != m_lastMqttPort || 
-                                   snapshot.mqtt.user != m_lastMqttUser || 
-                                   snapshot.mqtt.pass != m_lastMqttPass))) {
-        m_lastMqttEnabled = snapshot.mqtt.enabled;
+    const bool effectiveMqttEnabled = core::ConsolePresencePolicy::resolveEffectiveSyncEnabled(
+        snapshot.mqtt.enabled,
+        snapshot.mqtt.auto_sync_console_power,
+        snapshot.mqtt.console_host.c_str(),
+        m_consolePresence.consoleOnline
+    );
+    bool needsInit = (effectiveMqttEnabled && m_frontendListener == nullptr);
+    bool needsStop = (!effectiveMqttEnabled && m_frontendListener != nullptr);
+    if (needsInit || needsStop || effectiveMqttEnabled != m_lastMqttEnabled ||
+        (effectiveMqttEnabled && (snapshot.mqtt.broker != m_lastMqttBroker ||
+                                  snapshot.mqtt.port != m_lastMqttPort ||
+                                  snapshot.mqtt.user != m_lastMqttUser ||
+                                  snapshot.mqtt.pass != m_lastMqttPass))) {
+        m_lastMqttEnabled = effectiveMqttEnabled;
         m_lastMqttBroker = snapshot.mqtt.broker;
         m_lastMqttPort = snapshot.mqtt.port;
         m_lastMqttUser = snapshot.mqtt.user;
         m_lastMqttPass = snapshot.mqtt.pass;
 
-        if (snapshot.mqtt.enabled) {
+        if (effectiveMqttEnabled) {
             if (m_frontendListener) {
                 delete m_frontendListener;
                 m_frontendListener = nullptr;
@@ -955,7 +1069,7 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
             }
             m_displayArbiter.cancelRequest(DisplaySourceId::SYNC_CELEBRATION);
         }
-    } else if (m_frontendListener && snapshot.mqtt.enabled) {
+    } else if (m_frontendListener && effectiveMqttEnabled) {
         uint16_t curW = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->width()) : 128;
         uint16_t curH = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->height()) : 32;
         m_frontendListener->updateRuntimeConfig(snapshot.mqtt, snapshot.showcase, snapshot.system.lang, curW, curH);
@@ -1139,7 +1253,16 @@ void AppRuntime::update() {
         return;
     }
 
-    if (snapshot.version != m_lastReconciledVersion || (snapshot.mqtt.enabled && !m_frontendListener)) {
+    tickConsolePresenceProbe(snapshot);
+    const bool effectiveMqtt = core::ConsolePresencePolicy::resolveEffectiveSyncEnabled(
+        snapshot.mqtt.enabled,
+        snapshot.mqtt.auto_sync_console_power,
+        snapshot.mqtt.console_host.c_str(),
+        m_consolePresence.consoleOnline
+    );
+    if (snapshot.version != m_lastReconciledVersion ||
+        (effectiveMqtt && !m_frontendListener) ||
+        (!effectiveMqtt && m_frontendListener)) {
         m_lastReconciledVersion = snapshot.version;
         syncMqtt(snapshot);
     }

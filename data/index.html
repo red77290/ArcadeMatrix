@@ -2134,6 +2134,19 @@ select.input option {
                   </select>
                 </div>
               </div>
+              <div class="form-grid" style="margin-top: 1rem;">
+                <div class="form-group">
+                  <label><span data-i18n="fsync_auto_power">Auto-Switch on Console Power (60s)</span> <span class="tooltip-icon" data-i18n-tooltip="tt_fsync_auto_power">?</span></label>
+                  <select id="hw-mqtt-auto-power" class="input">
+                    <option value="0" data-i18n="mqtt_opt_disabled">Disabled</option>
+                    <option value="1" data-i18n="mqtt_opt_enabled">Enabled</option>
+                  </select>
+                </div>
+                <div class="form-group" id="group-mqtt-console-host">
+                  <label><span data-i18n="fsync_console_host">Console IP / Hostname</span> <span class="tooltip-icon" data-i18n-tooltip="tt_fsync_console_host">?</span></label>
+                  <input type="text" id="hw-mqtt-console-host" class="input" placeholder="192.168.1.133">
+                </div>
+              </div>
 
               <div id="mqtt-ingame-showcase-panel" style="margin-top: 1.25rem; padding: 1rem; border-radius: 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem;">
@@ -2191,9 +2204,10 @@ select.input option {
                         <label data-i18n="fsync_card_layout">Card Layout</label>
                         <select id="hw-mqtt-card-layout" class="input">
                           <option value="classic_split" data-i18n="fsync_layout_classic_split">Classic Split</option>
-                          <option value="full_bleed" data-i18n="fsync_layout_full_bleed">Full Bleed</option>
-                          <option value="minimal_banner" data-i18n="fsync_layout_minimal_banner">Minimal Banner</option>
-                          <option value="arcade_cabinet" data-i18n="fsync_layout_arcade_cabinet">Arcade Cabinet</option>
+                          <option value="poster_right" data-i18n="fsync_layout_poster_right">Poster Right</option>
+                          <option value="badge_header" data-i18n="fsync_layout_badge_header">Badge Header</option>
+                          <option value="hero_banner" data-i18n="fsync_layout_hero_banner">Hero Banner</option>
+                          <option value="minimal_arcade" data-i18n="fsync_layout_minimal_arcade">Minimal Arcade</option>
                         </select>
                       </div>
                     </div>
@@ -2202,8 +2216,10 @@ select.input option {
                         <label data-i18n="fsync_card_theme">Card Visual Theme</label>
                         <select id="hw-mqtt-card-theme" class="input">
                           <option value="tinted" data-i18n="fsync_theme_tinted">Tinted</option>
-                          <option value="dark_oled" data-i18n="fsync_theme_dark_oled">Dark OLED</option>
+                          <option value="poster_wash" data-i18n="fsync_theme_poster_wash">Poster Wash</option>
                           <option value="neon_border" data-i18n="fsync_theme_neon_border">Neon Border</option>
+                          <option value="amber_dmd" data-i18n="fsync_theme_amber_dmd">CRT Amber</option>
+                          <option value="pure_black" data-i18n="fsync_theme_pure_black">Pure Black OLED</option>
                         </select>
                       </div>
                       <div class="form-group">
@@ -2263,7 +2279,7 @@ select.input option {
                       </div>
                       <div class="form-group">
                         <label data-i18n="fsync_video_fps">Video FPS</label>
-                        <input type="number" id="hw-mqtt-video-fps" class="input" min="8" max="60" value="20">
+                        <input type="number" id="hw-mqtt-video-fps" class="input" min="6" max="60" value="15">
                       </div>
                     </div>
                     <div class="form-grid" style="margin-top: 0.75rem;">
@@ -3577,6 +3593,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "When DMD Media Showcase is enabled and reachable, connect FrontendSync and console scripts to Showcase's MQTT broker and stop the local ESP32 broker to free internal SRAM.",
     fsync_ingame_showcase: "In-Game Showcase (Card + Gameplay Video)",
     tt_fsync_ingame_showcase: "Immediately displays the local Pixelcade marquee on game launch, prepares the game's Info Card + Panoramas + Gameplay Video asynchronously on Showcase, and preempts smoothly once ready.",
+    fsync_auto_power: "Auto-Switch on Console Power (60s)",
+    tt_fsync_auto_power: "Checks every 60s (via lightweight TCP probe, zero MQTT) whether your arcade cabinet is powered ON or OFF: automatically switches to Console Sync / Showcase when ON, and returns to Clock / Rotation when OFF (even on hard power cut).",
+    fsync_console_host: "Console IP / Hostname",
+    tt_fsync_console_host: "IP address or hostname of your Recalbox / Batocera / RetroPie cabinet (e.g. 192.168.1.133) probed every 60s when Auto-Switch is enabled.",
     fsync_pres_title: "🎬 In-Game Showcase & Card Presentation",
     fsync_evict_cache_btn: "🗑️ Evict Showcase Cache",
     fsync_cache_evicted: "Showcase conversion cache evicted",
@@ -3596,13 +3616,16 @@ const translations = {
     fsync_card_intro: "Show Game Info Card",
     fsync_card_layout: "Card Layout",
     fsync_layout_classic_split: "Classic Split",
-    fsync_layout_full_bleed: "Full Bleed",
-    fsync_layout_minimal_banner: "Minimal Banner",
-    fsync_layout_arcade_cabinet: "Arcade Cabinet",
+    fsync_layout_poster_right: "Poster Right",
+    fsync_layout_badge_header: "Badge Header",
+    fsync_layout_hero_banner: "Hero Banner",
+    fsync_layout_minimal_arcade: "Minimal Arcade",
     fsync_card_theme: "Card Visual Theme",
     fsync_theme_tinted: "Tinted",
-    fsync_theme_dark_oled: "Dark OLED",
+    fsync_theme_poster_wash: "Poster Color Wash",
     fsync_theme_neon_border: "Neon Border",
+    fsync_theme_amber_dmd: "CRT Amber",
+    fsync_theme_pure_black: "Pure Black OLED",
     fsync_scroll_speed: "Synopsis Scroll Speed",
     fsync_include_poster: "Mini-Jacket Poster",
     fsync_include_synopsis: "Scrolling Synopsis",
@@ -4735,6 +4758,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "Lorsque DMD Media Showcase est actif et joignable, utilise le broker MQTT de Showcase pour FrontendSync et les scripts consoles, et arrête le broker local ESP32 pour libérer la SRAM interne.",
     fsync_ingame_showcase: "Showcase en Jeu (Carte + Vidéo Gameplay)",
     tt_fsync_ingame_showcase: "Affiche instantanément le marquee Pixelcade au lancement d'un jeu, prépare en arrière-plan la Carte d'infos + Panoramas + Vidéo sur Showcase, et prend le relais uniquement lorsque la séquence est prête.",
+    fsync_auto_power: "Bascule Auto Borne Allumée/Éteinte (60 s)",
+    tt_fsync_auto_power: "Vérifie toutes les 60 s (sonde TCP ultra-légère, sans MQTT) si la borne est allumée ou éteinte : passe automatiquement en Synchro / Showcase à l'allumage et revient sur l'Horloge / Rotation à l'extinction (même sur coupure électrique).",
+    fsync_console_host: "IP / Nom de la Borne",
+    tt_fsync_console_host: "Adresse IP ou nom réseau de votre borne Recalbox / Batocera / RetroPie (ex. 192.168.1.133) vérifié toutes les 60 s lorsque la bascule auto est activée.",
     fsync_pres_title: "🎬 Présentation Showcase & Carte en Jeu",
     fsync_evict_cache_btn: "🗑️ Vider le Cache Showcase",
     fsync_cache_evicted: "Cache de conversion Showcase vidé",
@@ -4754,13 +4781,16 @@ const translations = {
     fsync_card_intro: "Afficher la Carte d'Infos",
     fsync_card_layout: "Disposition de la Carte",
     fsync_layout_classic_split: "Classique Divisé",
-    fsync_layout_full_bleed: "Plein Écran",
-    fsync_layout_minimal_banner: "Bannière Minimale",
-    fsync_layout_arcade_cabinet: "Borne d'Arcade",
+    fsync_layout_poster_right: "Jaquette à Droite",
+    fsync_layout_badge_header: "En-tête Badge",
+    fsync_layout_hero_banner: "Bannière Héroïque",
+    fsync_layout_minimal_arcade: "Arcade Minimaliste",
     fsync_card_theme: "Thème Visuel de la Carte",
     fsync_theme_tinted: "Teinté",
-    fsync_theme_dark_oled: "OLED Sombre",
+    fsync_theme_poster_wash: "Halo Couleur Jaquette",
     fsync_theme_neon_border: "Bordure Néon",
+    fsync_theme_amber_dmd: "Ambre CRT",
+    fsync_theme_pure_black: "Noir Pur OLED",
     fsync_scroll_speed: "Vitesse du Synopsis",
     fsync_include_poster: "Mini-Jaquette (Poster)",
     fsync_include_synopsis: "Synopsis Défilant",
@@ -5893,6 +5923,10 @@ const translations = {
     tt_fsync_use_showcase_broker: "Cuando DMD Media Showcase está activo y accesible, conecta FrontendSync y los scripts de consola al broker MQTT de Showcase y detiene el broker local del ESP32 para liberar SRAM interna.",
     fsync_ingame_showcase: "Showcase en Juego (Tarjeta + Vídeo Gameplay)",
     tt_fsync_ingame_showcase: "Muestra al instante la marquesina local Pixelcade al iniciar un juego, prepara en segundo plano la Tarjeta + Panoramas + Vídeo en Showcase y conmuta suavemente cuando está listo.",
+    fsync_auto_power: "Cambio Automático por Estado de Consola (60 s)",
+    tt_fsync_auto_power: "Comprueba cada 60 s (sonda TCP ligera, sin MQTT) si la consola está encendida o apagada: activa Sincronización / Showcase al encender y vuelve al Reloj / Rotación al apagar (incluso ante corte eléctrico).",
+    fsync_console_host: "IP / Host de la Consola",
+    tt_fsync_console_host: "Dirección IP o nombre de red de tu consola Recalbox / Batocera / RetroPie (ej. 192.168.1.133) comprobado cada 60 s cuando el cambio automático está activado.",
     fsync_pres_title: "🎬 Presentación de Showcase y Tarjeta en Juego",
     fsync_evict_cache_btn: "🗑️ Vaciar Caché de Showcase",
     fsync_cache_evicted: "Caché de conversión de Showcase vaciada",
@@ -5912,13 +5946,16 @@ const translations = {
     fsync_card_intro: "Mostrar Tarjeta de Información",
     fsync_card_layout: "Diseño de Tarjeta",
     fsync_layout_classic_split: "División Clásica",
-    fsync_layout_full_bleed: "Pantalla Completa",
-    fsync_layout_minimal_banner: "Banner Minimalista",
-    fsync_layout_arcade_cabinet: "Cabina Arcade",
+    fsync_layout_poster_right: "Póster Derecha",
+    fsync_layout_badge_header: "Encabezado con Insignia",
+    fsync_layout_hero_banner: "Banner Heroico",
+    fsync_layout_minimal_arcade: "Arcade Minimalista",
     fsync_card_theme: "Tema Visual de Tarjeta",
     fsync_theme_tinted: "Tintado",
-    fsync_theme_dark_oled: "OLED Oscuro",
+    fsync_theme_poster_wash: "Bañado de Color del Póster",
     fsync_theme_neon_border: "Borde Neón",
+    fsync_theme_amber_dmd: "Ámbar CRT",
+    fsync_theme_pure_black: "Negro Puro OLED",
     fsync_scroll_speed: "Velocidad del Sinopsis",
     fsync_include_poster: "Mini-Carátula (Póster)",
     fsync_include_synopsis: "Sinopsis Deslizante",
@@ -11179,7 +11216,7 @@ function initNetworkSettings() {
         snapshot_panorama_count: clampInt(document.getElementById('hw-mqtt-snap-pano-count')?.value, 2, 0, 5),
         show_video: document.getElementById('hw-mqtt-show-video')?.value !== '0',
         video_max_duration_s: clampInt(document.getElementById('hw-mqtt-video-duration')?.value, 15, 2, 120),
-        video_fps: clampInt(document.getElementById('hw-mqtt-video-fps')?.value, 20, 8, 60),
+        video_fps: clampInt(document.getElementById('hw-mqtt-video-fps')?.value, 15, 6, 60),
         video_mode: document.getElementById('hw-mqtt-video-mode')?.value || 'auto_action',
         color_boost: document.getElementById('hw-mqtt-color-boost')?.value || 'auto',
         sync_show_hiscores: document.getElementById('hw-mqtt-sync-hiscores')?.value !== '0',
@@ -11187,6 +11224,8 @@ function initNetworkSettings() {
         sync_celebrate_events: document.getElementById('hw-mqtt-sync-celebrate')?.value !== '0',
         sync_card_duration_sec: clampInt(document.getElementById('hw-mqtt-sync-card-duration')?.value, 8, 5, 20),
         ra_web_api_key: document.getElementById('hw-mqtt-ra-api-key')?.value || '',
+        auto_sync_console_power: document.getElementById('hw-mqtt-auto-power')?.value === '1',
+        console_host: (document.getElementById('hw-mqtt-console-host')?.value || document.getElementById('hw-mqtt-ip')?.value || '').trim(),
       };
       try {
         const res = await API.post('/api/system', { mqtt });
@@ -11726,8 +11765,10 @@ async function initSettings() {
     setVal('hw-mqtt-marquee-interval', mqtt.ingame_marquee_interval_sec ?? 45);
     setVal('hw-mqtt-card-style-source', mqtt.card_style_source || 'showcase_profile');
     setVal('hw-mqtt-card-intro', mqtt.include_card_intro !== false ? '1' : '0');
-    setVal('hw-mqtt-card-layout', mqtt.card_layout || 'classic_split');
-    setVal('hw-mqtt-card-theme', mqtt.card_theme || 'tinted');
+    const layoutMap = { full_bleed: 'hero_banner', minimal_banner: 'minimal_arcade', arcade_cabinet: 'badge_header' };
+    const themeMap = { dark_oled: 'pure_black', crt_amber: 'amber_dmd' };
+    setVal('hw-mqtt-card-layout', layoutMap[mqtt.card_layout] || mqtt.card_layout || 'classic_split');
+    setVal('hw-mqtt-card-theme', themeMap[mqtt.card_theme] || mqtt.card_theme || 'tinted');
     setVal('hw-mqtt-show-poster', mqtt.show_poster !== false ? '1' : '0');
     setVal('hw-mqtt-show-synopsis', mqtt.show_synopsis !== false ? '1' : '0');
     setVal('hw-mqtt-scroll-speed', mqtt.text_scroll_speed ?? 4);
@@ -11736,7 +11777,7 @@ async function initSettings() {
     setVal('hw-mqtt-snap-pano-count', mqtt.snapshot_panorama_count ?? 2);
     setVal('hw-mqtt-show-video', mqtt.show_video !== false ? '1' : '0');
     setVal('hw-mqtt-video-duration', mqtt.video_max_duration_s ?? 15);
-    setVal('hw-mqtt-video-fps', mqtt.video_fps ?? 20);
+    setVal('hw-mqtt-video-fps', mqtt.video_fps ?? 15);
     setVal('hw-mqtt-video-mode', mqtt.video_mode || 'auto_action');
     setVal('hw-mqtt-color-boost', mqtt.color_boost || 'auto');
     setVal('hw-mqtt-sync-hiscores', mqtt.sync_show_hiscores !== false ? '1' : '0');
@@ -11744,6 +11785,12 @@ async function initSettings() {
     setVal('hw-mqtt-sync-celebrate', mqtt.sync_celebrate_events !== false ? '1' : '0');
     setVal('hw-mqtt-sync-card-duration', mqtt.sync_card_duration_sec ?? 8);
     setVal('hw-mqtt-ra-api-key', mqtt.ra_web_api_key || '');
+    setVal('hw-mqtt-auto-power', mqtt.auto_sync_console_power ? '1' : '0');
+    setVal('hw-mqtt-console-host', mqtt.console_host || '');
+    const sshIpEl = document.getElementById('hw-mqtt-ip');
+    if (sshIpEl && !sshIpEl.value && mqtt.console_host) {
+      sshIpEl.value = mqtt.console_host;
+    }
     const otaChkEl = document.getElementById('ota-auto-check');
     if (otaChkEl && sys.ota_auto_check !== undefined) otaChkEl.checked = !!sys.ota_auto_check;
 

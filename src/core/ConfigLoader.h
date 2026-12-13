@@ -103,6 +103,8 @@ struct MqttConfig {
     bool sync_celebrate_events = true;
     int sync_card_duration_sec = 8;
     String ra_web_api_key = "";
+    bool auto_sync_console_power = false;
+    String console_host = "";
 };
 
 /// Broker the MQTT Data engine connects to while it is on screen (credentials only: nothing runs

@@ -5765,9 +5765,9 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     state.onMarqueeDisplayed();
     TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(27U, 4000U, false, false, true, false));
 
-    // 7. Single-hop safety guard (`650 ms`): if SPI SD ever stalls > 650 ms on a single hop, fallback banner still reveals
-    TEST_ASSERT_FALSE(state.shouldRevealOnTick(27U, true, 4640U));
-    TEST_ASSERT_TRUE(state.shouldRevealOnTick(27U, true, 4655U));
+    // 7. Single-hop safety guard (`1500 ms`): if SPI SD ever stalls > 1500 ms on a single hop, fallback banner still reveals
+    TEST_ASSERT_FALSE(state.shouldRevealOnTick(27U, true, 5490U));
+    TEST_ASSERT_TRUE(state.shouldRevealOnTick(27U, true, 5505U));
     // And when Core 0 later finishes `!downloaded` after banner was already revealed, it does not re-trigger/reset scroll
     TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(27U, false));
 
@@ -5777,6 +5777,13 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     TEST_ASSERT_TRUE(syncCpp.find("prepareOrDeferCyanTitleBanner(nullptr, systemId.c_str(), reqId, /*forceImmediate=*/knownNoArt);") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.shouldRevealOnTick(currentRequestId, isGamePlaying, millis())") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.onWorkerResultForCurrentReq(") != std::string::npos);
+    // Art jobs must run BEFORE periodic Showcase HTTP /api/v1/health probes so local SD wheel navigation never blocks 1.2s+
+    const size_t artPos = syncCpp.find("const bool ranArtJob = [&]()");
+    const size_t probePos = syncCpp.find("bool needProbe = (curCfgGen != lastCheckedCfgGen)");
+    TEST_ASSERT_TRUE(artPos != std::string::npos && probePos != std::string::npos && artPos < probePos);
+    // Catalog-first SD lookup on esp32dev: skip blind pre-scans when _catalog/<cleanSystem>.txt or _catalog/console.txt exists
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasLocalConsoleCatalog) {") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasCleanSysCatalog && probeDirectGameFolderOnSd(job.cleanSystem))") != std::string::npos);
 }
 
 void test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract(void) {
@@ -6666,7 +6673,8 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
 
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(syncCpp.find("bool hasLocalConsoleCatalog = false;") != std::string::npos);
-    TEST_ASSERT_TRUE(syncCpp.find("if (!downloaded && !hasLocalConsoleCatalog && !isCancelled())") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasLocalConsoleCatalog) {") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("probeDirectConsoleFolderOnSd(/*includeAllVariants=*/true);") != std::string::npos);
 
     // 3. Rotation, Showcase, Fighter, Gif & SdSpace stability hardening
     const std::string showcaseH = readRepoFileForNativeTest("src/engines/MediaShowcaseEngines.h");
@@ -6859,6 +6867,255 @@ void test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract(void) {
     TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::displayArcadeMarquee(") != std::string::npos);
     TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::renderArcade3dMarquee(") != std::string::npos);
     TEST_ASSERT_TRUE(msgCpp.find("m_arcade3dStyle = false;") != std::string::npos);
+    // Regression guard: MessageEngine::activate() must preserve m_arcade3dStyle across GifEngine -> MessageEngine handoffs
+    const size_t actStart = msgCpp.find("void MessageEngine::activate()");
+    const size_t actEnd = msgCpp.find("void MessageEngine::deactivate()");
+    TEST_ASSERT_TRUE(actStart != std::string::npos && actEnd != std::string::npos && actEnd > actStart);
+    const std::string actFn = msgCpp.substr(actStart, actEnd - actStart);
+    TEST_ASSERT_TRUE(actFn.find("if (m_arcade3dStyle)") != std::string::npos);
+    // Regression guard: ESP32 High-Score vs Showcase cycle recovery & 10s celebration stall tolerance
+    const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("runOpts.onBeforeLiveStream = [](void* rawCtx)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!playedOk && !anyCycleSucceeded)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!playedOk && !anyOnlineCycleSucceeded)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_offlineShowcaseState.isPlayingOfflineGif") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("(nowMs - lastProgressMs) >= 10000U") != std::string::npos);
+    // Regression guard: Core 1 must move m_preopenedArtFile into stack-local FsFile under SdLockGuard (0 dual-core SdFat race)
+    TEST_ASSERT_TRUE(syncCpp.find("moveFsFile(localPreopened, m_preopenedArtFile);") != std::string::npos);
+}
+
+void test_frontend_sync_presenter_self_heal_and_webui_yield_resume(void) {
+    using engines::OfflineShowcaseCycleAction;
+    using engines::OfflineShowcaseCycleState;
+    using engines::PixelcadeArtResolver;
+    using engines::SyncPresenterRecoveryAction;
+    using engines::SyncPresenterRecoveryState;
+
+    SyncPresenterRecoveryState rec{};
+
+    // 1. Zero-overhead no-op while idle, during wheel browsing, while WEBUI_SYNC/OTA holds panel,
+    //    while InGameShowcase is busy, or while a presenter is already active.
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, false, false, false, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, true, false, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, true, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, false, true, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, false, false, true, true))
+    );
+
+    // 2. Immediate self-heal when WEBUI_SYNC or a failed resume leaves both GifEngine and MessageEngine inactive
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RestoreMarqueeOrBanner),
+        static_cast<uint8_t>(rec.evaluateTick(3500U, true, false, false, false, false, true))
+    );
+
+    // 3. Transient marquee reopen failure falls back to 3D banner (hasActivePresenter == true) and retries up to 3x
+    rec.armRetry(3500U);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(4999U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(5000U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(6500U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(8000U, true, false, false, false, true, true))
+    );
+    // Exhausted retries stop hammering SD while keeping 3D banner active
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(12000U, true, false, false, false, true, true))
+    );
+
+    // 4. Success or new navigation event immediately clears pending retries (zero interference with wheel browsing)
+    rec.armRetry(12000U);
+    rec.onMarqueeDisplayed();
+    TEST_ASSERT_EQUAL_UINT8(0U, rec.retriesRemaining);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(20000U, true, false, false, false, true, true))
+    );
+    rec.armRetry(20000U);
+    rec.reset();
+    TEST_ASSERT_EQUAL_UINT8(0U, rec.retriesRemaining);
+
+    // 5. Orphaned offline Showcase GIF recovery after WEBUI_SYNC eviction lets alternating/loop cycles resume
+    OfflineShowcaseCycleState off{};
+    off.hasOfflineGif = true;
+    off.gameStartedAtMs = 1000U;
+    off.isPlayingOfflineGif = true;
+    off.completedOnce = true;
+    TEST_ASSERT_FALSE(SyncPresenterRecoveryState::recoverOrphanedOfflineGif(off, true, 15000U));
+    TEST_ASSERT_TRUE(off.isPlayingOfflineGif);
+    TEST_ASSERT_TRUE(SyncPresenterRecoveryState::recoverOrphanedOfflineGif(off, false, 15000U));
+    TEST_ASSERT_FALSE(off.isPlayingOfflineGif);
+    TEST_ASSERT_EQUAL_UINT32(15000U, off.lastCycleEndedMs);
+    // After alternating marquee interval (10 s), offline Showcase GIF resumes cleanly!
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(off, 24999U, 0U, true, false, "alternating", 10U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(off, 25000U, 0U, true, false, "alternating", 10U))
+    );
+
+    // 6. Structural wiring in FrontendSyncEngine.cpp: zero unchecked `(void)gif->playGif(m_activeMarqueePath)`,
+    //    disengaged InGameShowcase check, self-healing loop guard, and WebUiYield Showcase resume token.
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("(void)gif->playGif(m_activeMarqueePath)") == std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_inGameEngine->isDisplayEngaged()") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_presenterRecovery.evaluateTick(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("SyncPresenterRecoveryState::recoverOrphanedOfflineGif(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("restoreActivePresenterOrFallback(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_webUiYieldedJobToken.store(job.token, std::memory_order_release)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t yieldedTok = m_webUiYieldedJobToken.load(std::memory_order_acquire);") != std::string::npos);
+}
+
+#include "../../src/core/ConsolePresencePolicy.h"
+
+void test_console_presence_policy_60s_cadence_and_confirm_retry(void) {
+    using core::ConsolePresencePolicy;
+
+    // 1. Disabled by default -> manual sync behavior unchanged
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isGatingActive(true, false, "192.168.1.133"));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, false, "192.168.1.133", false));
+    // Empty host -> safe fallback to active
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, true, "", false));
+    // Host validation
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("192.168.1.133"));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("recalbox.local"));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isValidHostString("192.168.1.133; rm -rf /"));
+
+    // 2. Active auto-power state machine: 3s boot probe -> 60s steady -> 3s offline confirm retry
+    ConsolePresencePolicy p;
+    p.reset(1000U);
+    TEST_ASSERT_FALSE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(3500U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(4000U));
+
+    // Console turns ON -> immediate online transition, next probe in 60s
+    TEST_ASSERT_TRUE(p.recordProbeResult(true, 4000U));
+    TEST_ASSERT_TRUE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(63999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(64000U));
+
+    // Single transient miss -> remains online, retries after 3s
+    TEST_ASSERT_FALSE(p.recordProbeResult(false, 64000U));
+    TEST_ASSERT_TRUE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(66999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(67000U));
+
+    // 2nd consecutive miss -> transitions offline -> clock/rotation resumes, next probe in 60s
+    TEST_ASSERT_TRUE(p.recordProbeResult(false, 67000U));
+    TEST_ASSERT_FALSE(p.consoleOnline);
+    TEST_ASSERT_FALSE(p.shouldProbeNow(126999U));
+    TEST_ASSERT_TRUE(p.shouldProbeNow(127000U));
+}
+
+void test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade(void) {
+    using engines::PixelcadeArtResolver;
+
+    // 1. Recalbox 10.1 virtual arcade systems (`auto-arcade-*`) keep their concrete hardware identity
+    //    instead of being downgraded to generic `/roms/fbneo/` -> `mame`!
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps1"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps2"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-capcom-cps3"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-cave"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-neogeo"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-sega-stv"));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-arcade-nintendo"));
+
+    // Generic collections STILL extract real system from ROM path
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-favorites"));
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("auto-allgames"));
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isVirtualCollectionSystem("custom-sega"));
+    TEST_ASSERT_EQUAL_STRING(
+        "snes",
+        PixelcadeArtResolver::extractSystemFromRomPath("auto-favorites", "/recalbox/share/roms/snes/mario.sfc").c_str()
+    );
+    TEST_ASSERT_EQUAL_STRING(
+        "auto-arcade-capcom-cps1",
+        PixelcadeArtResolver::extractSystemFromRomPath("auto-arcade-capcom-cps1", "/recalbox/share/roms/fbneo/sf2.zip").c_str()
+    );
+
+    // Folder mappings for Recalbox 10.1 virtual boards -> compact Pixelcade folders before giant `mame`
+    TEST_ASSERT_EQUAL_STRING("capcom-cps1", PixelcadeArtResolver::cleanSystemName("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("mame", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps1").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system_ii", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps2").c_str());
+    TEST_ASSERT_EQUAL_STRING("capcom_play_system_iii", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-capcom-cps3").c_str());
+    TEST_ASSERT_EQUAL_STRING("cave", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-cave").c_str());
+    TEST_ASSERT_EQUAL_STRING("neogeo", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-neogeo").c_str());
+    TEST_ASSERT_EQUAL_STRING("sega_st-v", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-sega-stv").c_str());
+    TEST_ASSERT_EQUAL_STRING("nintendo_arcade_systems", PixelcadeArtResolver::mapSystemToPixelcadeFolder("auto-arcade-nintendo").c_str());
+    TEST_ASSERT_EQUAL_STRING("mame", PixelcadeArtResolver::getSecondaryPixelcadeFolder("auto-arcade-nintendo").c_str());
+
+    // 2. `.fidx` binary format helpers (path derivation, header check, hash-collision & dirIndex==0 handling)
+    char fidxPath[96] = "";
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildDirIndexSiblingPath("/pixelcade/_catalog/mame.txt", fidxPath, sizeof(fidxPath)));
+    TEST_ASSERT_EQUAL_STRING("/pixelcade/_catalog/mame.fidx", fidxPath);
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::buildDirIndexSiblingPath("/_catalog/snes.txt", fidxPath, sizeof(fidxPath)));
+    TEST_ASSERT_EQUAL_STRING("/_catalog/snes.fidx", fidxPath);
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::buildDirIndexSiblingPath("/pixelcade/_catalog/mame.json", fidxPath, sizeof(fidxPath)));
+
+    const PixelcadeArtResolver::DirIndexHeader goodHdr{
+        PixelcadeArtResolver::kDirIndexMagic,
+        PixelcadeArtResolver::kDirIndexVersion
+    };
+    const PixelcadeArtResolver::DirIndexHeader badHdr{ 0x12345678U, 1U };
+    const PixelcadeArtResolver::DirIndexHeader badVer{ PixelcadeArtResolver::kDirIndexMagic, 2U };
+    TEST_ASSERT_TRUE(PixelcadeArtResolver::isValidDirIndexHeader(goodHdr));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isValidDirIndexHeader(badHdr));
+    TEST_ASSERT_FALSE(PixelcadeArtResolver::isValidDirIndexHeader(badVer));
+
+    const uint32_t sf2Hash = PixelcadeArtResolver::hashArtKey("", "sf2.png");
+    const uint32_t sf2UpperHash = PixelcadeArtResolver::hashArtKey("", "SF2.PNG");
+    TEST_ASSERT_EQUAL_UINT32(sf2Hash, sf2UpperHash);
+
+    const PixelcadeArtResolver::DirIndexEntry entries[4] = {
+        { sf2Hash, 0U }, // dirIndex == 0 must be preserved (valid first entry!)
+        { PixelcadeArtResolver::hashArtKey("", "dino.png"), 42U },
+        { sf2Hash, 17321U }, // simulated hash collision -> both indices returned
+        { PixelcadeArtResolver::hashArtKey("", "wof.png"), 25999U }
+    };
+    uint8_t rawChunk[sizeof(entries) + 3U] = {};
+    memcpy(rawChunk, entries, sizeof(entries));
+
+    uint32_t found[4] = {};
+    const size_t nFound = PixelcadeArtResolver::collectDirIndexMatches(rawChunk, sizeof(rawChunk), sf2Hash, found, 4U);
+    TEST_ASSERT_EQUAL_UINT32(2U, static_cast<uint32_t>(nFound));
+    TEST_ASSERT_EQUAL_UINT32(0U, found[0]);
+    TEST_ASSERT_EQUAL_UINT32(17321U, found[1]);
+
+    // 3. Structural guards: DEDICATED_SPI on esp32dev, strict !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC gating for .fidx
+    const std::string esp32Prof = readRepoFileForNativeTest("src/hal/profiles/Esp32DevProfile.cpp");
+    TEST_ASSERT_TRUE(esp32Prof.find("DEDICATED_SPI | USER_SPI_BEGIN") != std::string::npos);
+
+    const std::string syncSrc = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncSrc.find("openArtViaDirIndexOnWorker(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("candFile.open(&parentDir, matches[mi], FILE_OPEN_READ)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncSrc.find("sd.open(fidxPath, FILE_OPEN_APPEND)") != std::string::npos);
 }
 
 #include "engines/clocks/MarioAssets.h"
@@ -7295,6 +7552,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache);
     RUN_TEST(test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract);
     RUN_TEST(test_palettized_clock_sprites_bit_exact_and_zero_sram);
+    RUN_TEST(test_frontend_sync_presenter_self_heal_and_webui_yield_resume);
+    RUN_TEST(test_console_presence_policy_60s_cadence_and_confirm_retry);
+    RUN_TEST(test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade);
 
     return UNITY_END();
 }

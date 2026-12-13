@@ -4,6 +4,50 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.28] - 2026-12-13
+
+### Performance & Fixed
+- **Instant O(1) Game Marquees on `esp32dev` via Auto-Built FAT32 `.fidx` Directory Index & `DEDICATED_SPI` (`Esp32DevProfile` + `FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Switches `esp32dev` VSPI microSD mount from `SHARED_SPI` to `DEDICATED_SPI | USER_SPI_BEGIN` (VSPI is dedicated exclusively to the SD slot on `esp32dev`), enabling continuous multi-block `CMD18`/`CMD25` SD reads (2×–3× faster across catalogs, PNG/GIF/DMDZ playback, and FAT32 walks).
+  - Adds a zero-config, zero-retained-RAM binary FAT32 `dirIndex` cache (`_catalog/<folder>.fidx`) strictly on `esp32dev` (`!AM_CAP_PSRAM_FEATURES && !USE_SD_MMC`, zero impact on ESP32-S3 on-demand downloads) for large folders (`>= 16 KB` catalog, e.g., `mame` 11k+ files, `nintendo_ds`, `psx`, `snes`, `console`): builds once in a single sequential pass (~2–4 s, persisted on SD across reboots), then opens any game marquee in **~40–60 ms** via `SdFat` direct `open(&dir, dirIndex)` with name verification, automatic 8-byte incremental append for newly added files, and self-healing rebuild if files are deleted/reorganized on PC.
+- **Recalbox 10.1 Virtual Arcade Board Preservation (`PixelcadeArtResolver` + `arcadematrix_daemon.py`)**:
+  - Preserves Recalbox 10.1 manufacturer/board virtual systems (`auto-arcade-capcom-cps1/2/3`, `auto-arcade-cave`, `auto-arcade-neogeo`, `auto-arcade-sega-stv`, `auto-arcade-nintendo`) instead of downgrading them to generic `fbneo`/`mame`, routing CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V directly to their compact dedicated Pixelcade folders first.
+  - Compacts `PixelcadeArtResolver` primary/secondary folder lookup tables into zero-pointer NUL-packed `.rodata` strings (~1.7 KB Flash reclaimed on `esp32dev`).
+
+## [4.3.27] - 2026-12-13
+
+### Fixed
+- **3D Arcade Fallback Marquee Always Preserved (`MessageEngine::activate`)**:
+  - Fixes a regression where switching from `GifEngine` to `MessageEngine` called `displayMessage(currentMsg)` inside `activate()`, resetting `m_arcade3dStyle = false` and randomly downgrading the full-panel bi-color 3D gold/red arcade banner to thin 1px default 5×7 text.
+- **Instant `esp32dev` Marquee Browsing for Publisher Systems & Newly Scraped Games (`FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Prioritizes local Pixelcade marquee lookups ahead of periodic Showcase HTTP `/api/v1/health` probes in `SyncShowcaseWkr` so SD wheel browsing never stalls for 1.2s+ behind a network health timeout on wakeup or when the Showcase PC is offline.
+  - Skips blind FAT32 pre-scans of `/pixelcade/console/` and indexed `/pixelcade/<system>/` folders on `esp32dev` whenever `_catalog/*.txt` exists on SD (keeping direct SD probes as fallback for unindexed/custom packs), and raises `kSingleHopSafetyMs` (`650 ms` → `1500 ms`) to absorb tail-of-FAT32 opens on 11k+ `mame/` directories with zero intermediate text flash.
+- **High-Score / RetroAchievements vs In-Game Showcase Cycle Stability on `esp32dev` (`FrontendSyncEngine` + `ShowcaseStreamPlayer`)**:
+  - Pauses `GifEngine` via `onBeforeLiveStream` on non-PSRAM `esp32dev` before allocating the 9 KB SPSC ring (freeing ~22–30 KB internal SRAM cleanly), retries transient `!playedOk` cycles in `alternating`/`loop` mode instead of permanently stopping Showcase while High-Score cards keep looping, raises stream progress stall tolerance from `5 s` to `10 s` to survive `7.5 s` celebration preemptions, and prevents `updateSyncCardCycle()` from cutting off active Offline Showcase GIFs.
+- **Zero Dual-Core `SdFat::FsFile` Crash on `esp32dev` Game Launch (`FrontendSyncEngine::tryPlayMarqueePath`)**:
+  - Fixes a dual-core data race where Core 1 passed `&m_preopenedArtFile` into `GifEngine::playGif()` / `decodePng()` without holding `sdMutex` while Core 0 `SyncShowcaseWkr` closed/overwrote `m_preopenedArtFile` on the next `playing` event, causing a `SdFat` double-free panic/reboot and leaving the SPI SD bus wedged. `m_preopenedArtFile` is now atomically moved into a Core-1 stack-local `FsFile` strictly inside `SdLockGuard`.
+
+## [4.3.26] - 2026-12-13
+
+### Added
+- **Opt-In 60s Console Power Auto-Switch (`ConsolePresencePolicy` + `AppRuntime` + WebUI)**:
+  - Adds a disabled-by-default `auto_sync_console_power` toggle and `console_host` IP/hostname setting under *System → Console Sync* (EN/FR/ES with `?` tooltips).
+  - Runs a lightweight, zero-MQTT ephemeral Core 0 TCP probe (`port 22` SSH / `port 80` HTTP, `350 ms` timeout, `0 B` retained RAM between probes) every `60 s` (with 1 fast `3 s` confirmation retry on offline miss): automatically activates Console Sync / Showcase when the cabinet powers ON, and cleanly stops `FrontendSyncEngine` (freeing full SRAM) to resume the Clock / Rotation when the cabinet powers OFF (even on hard power switch cut).
+
+### Fixed
+- **Full Showcase Card Layout, Theme & 6–60 FPS Alignment (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`)**:
+  - Replaces legacy incompatible ESP32 layout/theme values (`full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`) with canonical Showcase layouts (`classic_split`, `poster_right`, `badge_header`, `hero_banner`, `minimal_arcade`) and themes (`tinted`, `poster_wash`, `neon_border`, `amber_dmd`, `pure_black`), with automatic transparent migration of existing configs.
+  - Aligns `video_fps` range to `6..60` in parity with `ArcadeMatrix_RPI` and `dmd_media_showcase`.
+
+## [4.3.25] - 2026-12-13
+
+### Fixed
+- **Zero-Clock-Fallback Self-Healing in Console Sync (`FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Eliminated unexpected fallback to idle Rotation/Clock when staying on a game for an extended period on `esp32dev` (non-PSRAM) and ESP32-S3:
+    1. Waits until `InGameShowcaseEngine` has genuinely disengaged (`!isDisplayEngaged()`) before restoring a static `.png` marquee, and routes every post-Showcase / Offline-Showcase marquee restore through `restoreActivePresenterOrFallback()` instead of unchecked `(void)gif->playGif()` calls.
+    2. Adds a zero-allocation `SyncPresenterRecoveryState` guard in `FrontendSyncEngine::loop()` (`O(1)` stack booleans with zero wheel-browsing latency impact): if both `GifEngine` and `MessageEngine` become inactive while a game/system is active (e.g. non-preemptive `WEBUI_SYNC` eviction on `esp32dev` or transient SD/RAM reopen contention after Showcase/Celebration), immediately restores the active marquee or falls back to the 3D arcade banner while scheduling up to 3 bounded marquee reopen retries (`1.5 s` interval).
+    3. Recovers orphaned Offline Showcase GIF cycles (`recoverOrphanedOfflineGif`) and resumes `WebUiYield`-interrupted `.dmdz`/live In-Game Showcase sessions (`m_webUiYieldedJobToken`) once `WEBUI_SYNC` completes, so High-Score/RetroAchievements cards and Showcase cycles continue normally in `alternating` / `loop` modes.
+
 ## [4.3.24] - 2026-12-12
 
 ### Fixed

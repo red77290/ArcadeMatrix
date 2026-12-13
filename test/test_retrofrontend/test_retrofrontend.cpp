@@ -180,8 +180,8 @@ void test_build_showcase_queue_request_json(void) {
     // Custom presentation overrides on DMD
     cfg.card_style_source = "custom";
     cfg.include_card_intro = true;
-    cfg.card_layout = "arcade_cabinet";
-    cfg.card_theme = "neon_border";
+    cfg.card_layout = "badge_header";
+    cfg.card_theme = "amber_dmd";
     cfg.show_poster = true;
     cfg.show_synopsis = false;
     cfg.text_scroll_speed = "6";
@@ -190,7 +190,7 @@ void test_build_showcase_queue_request_json(void) {
     cfg.snapshot_panorama_count = 3;
     cfg.show_video = true;
     cfg.video_max_duration_s = 25;
-    cfg.video_fps = 24;
+    cfg.video_fps = 30;
     cfg.video_mode = "panorama";
     cfg.color_boost = "pixel_art";
 
@@ -199,13 +199,13 @@ void test_build_showcase_queue_request_json(void) {
     );
     StaticJsonDocument<1024> docCustom;
     TEST_ASSERT_FALSE(deserializeJson(docCustom, customPayload));
-    TEST_ASSERT_EQUAL_STRING("arcade_cabinet", docCustom["card_layout"] | "");
-    TEST_ASSERT_EQUAL_STRING("neon_border", docCustom["card_theme"] | "");
+    TEST_ASSERT_EQUAL_STRING("badge_header", docCustom["card_layout"] | "");
+    TEST_ASSERT_EQUAL_STRING("amber_dmd", docCustom["card_theme"] | "");
     TEST_ASSERT_FALSE(docCustom["include_synopsis"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("6", docCustom["text_scroll_speed"] | "");
     TEST_ASSERT_EQUAL_UINT8(3, docCustom["snapshot_panorama_count"].as<uint8_t>());
     TEST_ASSERT_EQUAL_UINT16(25, docCustom["video_max_duration_s"].as<uint16_t>());
-    TEST_ASSERT_EQUAL_UINT8(24, docCustom["video_fps"].as<uint8_t>());
+    TEST_ASSERT_EQUAL_UINT8(30, docCustom["video_fps"].as<uint8_t>());
     TEST_ASSERT_EQUAL_STRING("panorama", docCustom["video_mode"] | "");
     TEST_ASSERT_EQUAL_STRING("pixel_art", docCustom["color_boost"] | "");
 }
@@ -250,6 +250,22 @@ void test_mqtt_config_sanitization_and_roundtrip(void) {
     TEST_ASSERT_EQUAL_INT(60, m.video_fps);
     TEST_ASSERT_EQUAL_STRING("auto_action", m.video_mode.c_str());
     TEST_ASSERT_EQUAL_STRING("auto", m.color_boost.c_str());
+
+    // Legacy layout/theme aliases migrate transparently to canonical Showcase values
+    ConfigLoader legacyLoader;
+    const char* legacyJson = R"JSON({
+        "mqtt": {
+            "card_style_source": "custom",
+            "card_layout": "full_bleed",
+            "card_theme": "dark_oled",
+            "video_fps": 6
+        }
+    })JSON";
+    TEST_ASSERT_TRUE(legacyLoader.parseFromJson(legacyJson));
+    ConfigSanitizer::sanitize(legacyLoader, false);
+    TEST_ASSERT_EQUAL_STRING("hero_banner", legacyLoader.mqtt.card_layout.c_str());
+    TEST_ASSERT_EQUAL_STRING("pure_black", legacyLoader.mqtt.card_theme.c_str());
+    TEST_ASSERT_EQUAL_INT(6, legacyLoader.mqtt.video_fps);
 
     String serialized = loader.serializeToJson(false);
     ConfigLoader reloaded;

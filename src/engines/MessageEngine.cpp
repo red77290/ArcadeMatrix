@@ -29,6 +29,18 @@ void MessageEngine::activate() {
             customFont = fontLoader.getFont();
         }
     }
+    if (m_arcade3dStyle) {
+        active = true;
+        startTime = millis();
+        lastUpdate = millis();
+        int matrixW = matrixDisplay ? matrixDisplay->width() : 128;
+        int matrixH = matrixDisplay ? matrixDisplay->height() : 32;
+        m_lastSurfaceW = matrixW;
+        m_lastSurfaceH = matrixH;
+        m_configuredDir = ScrollDir::STATIC;
+        measureCurrentMessage(matrixW, matrixH);
+        return;
+    }
     active = true;
     startTime = millis();
     lastUpdate = millis();

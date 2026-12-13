@@ -387,6 +387,8 @@ bool ModularConfigManager::loadNetwork(WifiConfig& outWifi, MqttConfig& outMqtt,
         if (m.containsKey("sync_celebrate_events")) outMqtt.sync_celebrate_events = m["sync_celebrate_events"].as<bool>();
         if (m.containsKey("sync_card_duration_sec")) outMqtt.sync_card_duration_sec = m["sync_card_duration_sec"].as<int>();
         if (m.containsKey("ra_web_api_key")) outMqtt.ra_web_api_key = m["ra_web_api_key"].as<String>();
+        if (m.containsKey("auto_sync_console_power")) outMqtt.auto_sync_console_power = m["auto_sync_console_power"].as<bool>();
+        if (m.containsKey("console_host")) outMqtt.console_host = m["console_host"].as<String>();
     }
     // Data MQTT (MQTT Data engine broker), same "data_mqtt" object as the legacy /config.json.
     if (doc.containsKey("data_mqtt")) {
@@ -457,6 +459,8 @@ bool ModularConfigManager::saveNetwork(const WifiConfig& wifi, const MqttConfig&
     m["sync_celebrate_events"] = mqtt.sync_celebrate_events;
     m["sync_card_duration_sec"] = mqtt.sync_card_duration_sec;
     m["ra_web_api_key"] = mqtt.ra_web_api_key;
+    m["auto_sync_console_power"] = mqtt.auto_sync_console_power;
+    m["console_host"] = mqtt.console_host;
 
     JsonObject d = doc.createNestedObject("data_mqtt");
     d["broker"] = dataMqtt.broker;

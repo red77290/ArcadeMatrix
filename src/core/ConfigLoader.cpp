@@ -351,6 +351,8 @@ bool ConfigLoader::parseFromJsonDoc(const JsonDocument& doc) {
         if (m.containsKey("sync_celebrate_events")) mqtt.sync_celebrate_events = m["sync_celebrate_events"].as<bool>();
         if (m.containsKey("sync_card_duration_sec")) mqtt.sync_card_duration_sec = m["sync_card_duration_sec"].as<int>();
         if (m.containsKey("ra_web_api_key")) mqtt.ra_web_api_key = m["ra_web_api_key"].as<String>();
+        if (m.containsKey("auto_sync_console_power")) mqtt.auto_sync_console_power = m["auto_sync_console_power"].as<bool>();
+        if (m.containsKey("console_host")) mqtt.console_host = m["console_host"].as<String>();
     }
 
     // Older builds also stored "enabled" and "topic_prefix" here; they are no longer used and are
@@ -565,6 +567,8 @@ void ConfigLoader::buildJsonScratch(SpiRamJsonDocument& doc) const {
     mObj["sync_celebrate_events"] = mqtt.sync_celebrate_events;
     mObj["sync_card_duration_sec"] = mqtt.sync_card_duration_sec;
     mObj["ra_web_api_key"] = mqtt.ra_web_api_key;
+    mObj["auto_sync_console_power"] = mqtt.auto_sync_console_power;
+    mObj["console_host"] = mqtt.console_host;
 
     JsonObject dObj = doc.createNestedObject("data_mqtt");
     dObj["broker"] = dataMqtt.broker;

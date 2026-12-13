@@ -1984,6 +1984,8 @@ void WebServerAPI::setupRoutes() {
         doc["mqtt_sync_celebrate_events"] = snap.mqtt.sync_celebrate_events;
         doc["mqtt_sync_card_duration_sec"] = snap.mqtt.sync_card_duration_sec;
         doc["mqtt_ra_web_api_key"] = snap.mqtt.ra_web_api_key;
+        doc["mqtt_auto_sync_console_power"] = snap.mqtt.auto_sync_console_power;
+        doc["mqtt_console_host"] = snap.mqtt.console_host;
 
         // MQTT Data broker (used only while the mqttdata engine is on screen)
         doc["data_mqtt_broker"] = snap.dataMqtt.broker;
@@ -2255,6 +2257,8 @@ void WebServerAPI::setupRoutes() {
             if (!doc["mqtt_sync_celebrate_events"].isNull()) cfg.mqtt.sync_celebrate_events = doc["mqtt_sync_celebrate_events"].as<bool>();
             if (!doc["mqtt_sync_card_duration_sec"].isNull()) cfg.mqtt.sync_card_duration_sec = doc["mqtt_sync_card_duration_sec"].as<int>();
             if (!doc["mqtt_ra_web_api_key"].isNull()) cfg.mqtt.ra_web_api_key = doc["mqtt_ra_web_api_key"].as<String>();
+            if (!doc["mqtt_auto_sync_console_power"].isNull()) cfg.mqtt.auto_sync_console_power = doc["mqtt_auto_sync_console_power"].as<bool>();
+            if (!doc["mqtt_console_host"].isNull()) cfg.mqtt.console_host = doc["mqtt_console_host"].as<String>();
             if (!doc["ota_auto_check"].isNull()) cfg.system.ota_auto_check = doc["ota_auto_check"].as<bool>();
             ConfigSanitizer::sanitize(cfg);
             // Read when the mqttdata engine next connects: no reboot.
@@ -2630,6 +2634,8 @@ void WebServerAPI::setupRoutes() {
             mqtt["sync_celebrate_events"] = snap.mqtt.sync_celebrate_events;
             mqtt["sync_card_duration_sec"] = snap.mqtt.sync_card_duration_sec;
             mqtt["ra_web_api_key"] = snap.mqtt.ra_web_api_key;
+            mqtt["auto_sync_console_power"] = snap.mqtt.auto_sync_console_power;
+            mqtt["console_host"] = snap.mqtt.console_host;
         }
 
         if (section.isEmpty() || section == "data_mqtt") {
@@ -2986,6 +2992,8 @@ void WebServerAPI::setupRoutes() {
                 if (!mq["sync_celebrate_events"].isNull()) cfg.mqtt.sync_celebrate_events = mq["sync_celebrate_events"].as<bool>();
                 if (!mq["sync_card_duration_sec"].isNull()) cfg.mqtt.sync_card_duration_sec = mq["sync_card_duration_sec"].as<int>();
                 if (!mq["ra_web_api_key"].isNull()) cfg.mqtt.ra_web_api_key = mq["ra_web_api_key"].as<String>();
+                if (!mq["auto_sync_console_power"].isNull()) cfg.mqtt.auto_sync_console_power = mq["auto_sync_console_power"].as<bool>();
+                if (!mq["console_host"].isNull()) cfg.mqtt.console_host = mq["console_host"].as<String>();
                 changed = true;
                 domainMask |= CONFIG_DOMAIN_NETWORK;
                 if (prevBroker != cfg.mqtt.broker || prevPort != cfg.mqtt.port) {

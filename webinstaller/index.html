@@ -2024,8 +2024,192 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.24",
+      latest_version: "v4.3.28",
       posts: [
+        {
+          version: "v4.3.28",
+          date: "2026-12-13",
+          tags: ["PERF", "FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.28",
+          title: {
+            en: "Instant O(1) Game Marquees on esp32dev (DEDICATED_SPI + Auto FAT32 .fidx Cache & Recalbox Virtual Arcade)",
+            fr: "Marquees Jeux Instantanés sur esp32dev (DEDICATED_SPI + Index FAT32 Auto .fidx & Arcade Virtuel Recalbox)",
+            es: "Marquees de Juegos Instantáneos en esp32dev (DEDICATED_SPI + Índice FAT32 Auto .fidx y Arcade Virtual Recalbox)"
+          },
+          summary: {
+            en: "Eliminates the 1.5–3.5s game marquee delay on esp32dev when browsing 11,000+ file FAT32 folders like /pixelcade/mame/: enables DEDICATED_SPI multi-block SD reads, auto-builds a self-healing O(1) FAT32 dirIndex cache (.fidx) strictly on esp32dev (zero impact on ESP32-S3), and preserves Recalbox 10.1 auto-arcade-* board systems (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V).",
+            fr: "Supprime définitivement la lenteur de 1,5 à 3,5 s sur les marquees de jeux sur esp32dev (ex. /pixelcade/mame/ et ses 11 000+ fichiers) : active DEDICATED_SPI en multi-blocs sur la SD, maintient automatiquement un mini-index FAT32 O(1) (.fidx) auto-réparant uniquement sur esp32dev (0 impact sur ESP32-S3), et préserve les systèmes virtuels arcade Recalbox 10.1 (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V).",
+            es: "Elimina la demora de 1,5–3,5 s en marquees de juegos en esp32dev al navegar carpetas FAT32 con más de 11.000 archivos como /pixelcade/mame/: activa lecturas SD multi-bloque DEDICATED_SPI, construye automáticamente un índice FAT32 O(1) autoreparable (.fidx) solo en esp32dev (cero impacto en ESP32-S3) y conserva los sistemas virtuales arcade de Recalbox 10.1 (CPS1/CPS2/CPS3/Cave/NeoGeo/ST-V)."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev, Recalbox auto-arcade-capcom-cps1 was downgraded to fbneo -> /pixelcade/mame/ (11,308 flat FAT32 files) and SHARED_SPI single-sector sd.open() took 1.5–3.5s, flashing the 3D text banner before every arcade marquee.",
+              fr: "Sur esp32dev, les systèmes virtuels Recalbox (auto-arcade-capcom-cps1…) basculaient sur fbneo -> /pixelcade/mame/ (11 308 fichiers plats en FAT32) et un simple sd.open() en SHARED_SPI prenait 1,5 à 3,5 s, affichant le texte 3D avant chaque marquee de jeu.",
+              es: "En esp32dev, los sistemas virtuales de Recalbox (auto-arcade-capcom-cps1…) caían en fbneo -> /pixelcade/mame/ (11.308 archivos FAT32 planos) y sd.open() en SHARED_SPI tardaba 1,5–3,5 s, mostrando el texto 3D antes de cada marquee."
+            },
+            after: {
+              en: "DEDICATED_SPI multi-block reads plus the zero-config .fidx dirIndex cache open any marquee in /pixelcade/mame/ in ~40–60 ms (with automatic 8-byte append on new files and self-healing verification), and Recalbox virtual boards route directly to their compact folders first.",
+              fr: "Les lectures multi-blocs DEDICATED_SPI et le cache zéro-config .fidx ouvrent n'importe quel jeu de /pixelcade/mame/ en ~40–60 ms (avec ajout incrémental de 8 octets sur les nouveaux fichiers et auto-vérification), et les plaques arcade Recalbox tapent en priorité dans leurs petits dossiers dédiés.",
+              es: "Las lecturas multi-bloque DEDICATED_SPI y la caché .fidx abren cualquier marquee de /pixelcade/mame/ en ~40–60 ms (con anexión incremental de 8 bytes para archivos nuevos y autoverificación), y las placas arcade de Recalbox apuntan primero a sus carpetas compactas."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF — O(1) FAT32 `.fidx` Directory Index Cache on `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Builds a compact binary `(hash, dirIndex)` index once per large folder (`>= 16 KB` catalog) and opens marquees directly by FAT32 sector index in ~40–60 ms (0 B retained RAM, 8-byte incremental append for added files, automatic invalidation on PC edits, 0 impact on ESP32-S3).",
+              "PERF — `DEDICATED_SPI` Multi-Block SD Bus on `esp32dev` (`Esp32DevProfile`): Enables continuous `CMD18`/`CMD25` SPI transfers on the dedicated VSPI microSD bus for 2×–3× faster reads across the entire firmware.",
+              "FIX — Recalbox 10.1 Virtual Arcade Board Preservation (`PixelcadeArtResolver` + `arcadematrix_daemon.py`): Keeps `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv`, and `nintendo` hardware identities instead of downgrading them to generic `fbneo`/`mame`, while reclaiming ~1.7 KB Flash via zero-pointer packed lookup tables."
+            ],
+            fr: [
+              "PERF — Index FAT32 O(1) `.fidx` Auto-Géré sur `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`) : Construit un mini-index binaire `(hash, dirIndex)` une seule fois par gros dossier (catalogue `>= 16 Ko`) puis ouvre les marquees directement par secteur FAT32 en ~40–60 ms (0 o de RAM permanente, ajout incrémental de 8 o pour tout nouveau fichier, auto-réparation si la SD change sur PC, 0 impact sur ESP32-S3).",
+              "PERF — Bus SD `DEDICATED_SPI` Multi-Blocs sur `esp32dev` (`Esp32DevProfile`) : Active les transferts SPI continus `CMD18`/`CMD25` sur le bus VSPI dédié à la microSD (lectures 2× à 3× plus rapides partout).",
+              "FIX — Préservation des Systèmes Virtuels Arcade Recalbox 10.1 (`PixelcadeArtResolver` + `arcadematrix_daemon.py`) : Conserve l'identité matérielle de `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv` et `nintendo` au lieu de les écraser en `fbneo`/`mame`, tout en récupérant ~1,7 Ko de Flash via des tables compactées sans pointeurs."
+            ],
+            es: [
+              "PERF — Índice FAT32 O(1) `.fidx` Automático en `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Genera un índice binario `(hash, dirIndex)` una sola vez por carpeta grande (catálogo `>= 16 KB`) y abre marquees en ~40–60 ms (0 B RAM retenida, anexión de 8 B para archivos nuevos, autoreparación automática, 0 impacto en ESP32-S3).",
+              "PERF — Bus SD `DEDICATED_SPI` Multi-Bloque en `esp32dev` (`Esp32DevProfile`): Activa transferencias SPI continuas `CMD18`/`CMD25` en el bus VSPI dedicado a la microSD (2×–3× más rápido).",
+              "FIX — Preservación de Sistemas Virtuales Arcade Recalbox 10.1 (`PixelcadeArtResolver` + `arcadematrix_daemon.py`): Conserva `auto-arcade-capcom-cps1/2/3`, `cave`, `neogeo`, `sega-stv` y `nintendo` en lugar de degradarlos a `fbneo`/`mame`, recuperando además ~1,7 KB de Flash con tablas empaquetadas sin punteros."
+            ]
+          }
+        },
+        {
+          version: "v4.3.27",
+          date: "2026-12-13",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.27",
+          title: {
+            en: "Instant esp32dev Marquee Lookup, Consistent 3D Arcade Fallback & High-Score/Showcase Resilience",
+            fr: "Marquees Instantanés sur esp32dev, Texte 3D Arcade Fiable & Stabilité Records / Showcase",
+            es: "Marquees Instantáneos en esp32dev, Texto 3D Arcade Fiable y Estabilidad Récords / Showcase"
+          },
+          summary: {
+            en: "Fixes three real-world esp32dev Console Sync issues: preserves the full-panel bi-color 3D arcade fallback font across GifEngine -> MessageEngine transitions, eliminates 1-3s marquee stalls by prioritizing SD art lookups ahead of Showcase HTTP health probes and going catalog-first on SD, and prevents High-Score cycles from permanently stopping In-Game Showcase on non-PSRAM ESP32.",
+            fr: "Corrige trois bugs terrain sur esp32dev en Synchro Borne : conserve systématiquement la police 3D arcade bicolore lors des transitions GifEngine -> MessageEngine (fini le texte fin 1 px), supprime les lenteurs de 1 à 3 s sur les marquees éditeurs/jeux en passant les lookups SD devant les probes HTTP et en lisant _catalog/*.txt en priorité, et empêche les cartes Records de bloquer définitivement le Showcase en jeu.",
+            es: "Corrige tres fallos reales en esp32dev en Sincro Consola: conserva siempre la fuente 3D arcade bicolor en transiciones GifEngine -> MessageEngine, elimina pausas de 1-3 s en marquees priorizando la SD sobre sondas HTTP y usando _catalog/*.txt primero, y evita que las tarjetas de Récords detengan permanentemente el Showcase en juego."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev, switching from a marquee to a fallback title wiped the 3D style to thin 1px text; Showcase health probes and blind FAT32 pre-scans delayed publisher/new-game marquees past 650 ms; and a single transient SRAM/SD miss between High-Score cards could permanently halt In-Game Showcase.",
+              fr: "Sur esp32dev, basculer d'un marquee image vers un titre texte écrasait le style 3D en police fine 1 px ; les probes HTTP Showcase et scans FAT32 à vide retardaient les marquees éditeurs/nouveaux jeux au-delà de 650 ms ; et un échec SRAM/SD ponctuel entre deux cartes Records stoppait définitivement le Showcase.",
+              es: "En esp32dev, pasar de un marquee a texto degradaba el estilo 3D a texto fino de 1 px; las sondas HTTP y escaneos FAT32 retrasaban los marquees más allá de 650 ms; y un fallo puntual entre tarjetas de Récords detenía el Showcase permanentemente."
+            },
+            after: {
+              en: "Fallback titles always render in full-panel 3D arcade style; SD marquees preempt HTTP probes and open via _catalog/*.txt in 1 exact SD open (with 1500 ms tail-FAT32 deferral); and In-Game Showcase frees GifEngine SRAM before SPSC allocation, survives 7.5s celebrations, and auto-recovers across alternating/loop cycles.",
+              fr: "Les titres de secours s'affichent 100 % du temps en style 3D arcade plein écran ; les marquees SD passent avant les probes HTTP et s'ouvrent via _catalog/*.txt en 1 seul accès exact (garde-fou 1500 ms) ; et le Showcase libère la SRAM de GifEngine avant le ring SPSC, survit aux célébrations de 7,5 s et reprend automatiquement après les Records.",
+              es: "Los títulos de respaldo se muestran siempre en estilo 3D arcade a pantalla completa; los marquees SD tienen prioridad absoluta sobre sondas HTTP y usan _catalog/*.txt en 1 apertura exacta; y el Showcase libera la SRAM de GifEngine, sobrevive a celebraciones de 7,5 s y se recupera automáticamente."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX — Zero Dual-Core `SdFat::FsFile` Crash on `esp32dev` Game Launch (`FrontendSyncEngine::tryPlayMarqueePath`): Moves `m_preopenedArtFile` into a Core-1 stack-local `FsFile` strictly inside `SdLockGuard` so rapid `browsing` -> `playing` transitions never corrupt or double-free the preopened PNG/GIF handle across cores.",
+              "FIX — Consistent 3D Arcade Fallback (`MessageEngine::activate`): Preserves `m_arcade3dStyle` across `GifEngine` -> `MessageEngine` transitions so fallback titles never downgrade to thin 1px text.",
+              "PERF — Art-Job-First & Catalog-First SD Lookup on `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Runs local SD marquee lookups before Showcase HTTP `/api/v1/health` probes, skips blind FAT32 pre-scans when `_catalog/*.txt` exists on SD, and raises `kSingleHopSafetyMs` to `1500 ms`.",
+              "FIX — High-Score vs In-Game Showcase Resilience (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pauses `GifEngine` via `onBeforeLiveStream` to reclaim ~30 KB SRAM on `esp32dev`, auto-retries transient `alternating`/`loop` Showcase failures, raises stall tolerance to `10 s` for `7.5 s` celebrations, and shields Offline Showcase GIFs."
+            ],
+            fr: [
+              "FIX — Zéro Crash/Reboot Dual-Core `SdFat::FsFile` au Lancement de Jeu sur `esp32dev` (`FrontendSyncEngine::tryPlayMarqueePath`) : Transfère `m_preopenedArtFile` dans un `FsFile` local sur la pile Core 1 sous `SdLockGuard` pour empêcher toute corruption/double-free inter-cœurs lors d'une transition rapide `browsing` -> `playing`.",
+              "FIX — Style 3D Arcade Systématique (`MessageEngine::activate`) : Préserve `m_arcade3dStyle` lors du passage `GifEngine` -> `MessageEngine` pour éliminer définitivement le texte fin sur 1 pixel.",
+              "PERF — Priorité Marquee SD & Catalogue d'Abord sur `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`) : Exécute la recherche marquee SD avant les probes HTTP `/api/v1/health`, supprime les scans FAT32 à vide quand `_catalog/*.txt` est présent sur SD et porte `kSingleHopSafetyMs` à `1500 ms`.",
+              "FIX — Stabilité Records / Showcase sur ESP32 Classique (`FrontendSyncEngine` + `ShowcaseStreamPlayer`) : Met `GifEngine` en pause via `onBeforeLiveStream` pour libérer ~30 Ko de SRAM avant le ring SPSC, relance automatiquement le Showcase après un échec transitoire en mode `alternating`/`loop`, porte le timeout à `10 s` (célébrations `7,5 s`) et protège les GIFs Showcase offline."
+            ],
+            es: [
+              "FIX — Cero Reinicios Dual-Core `SdFat::FsFile` al Lanzar Juego en `esp32dev` (`FrontendSyncEngine::tryPlayMarqueePath`): Mueve `m_preopenedArtFile` a un `FsFile` local en Core 1 bajo `SdLockGuard`, eliminando la condición de carrera inter-núcleos en transiciones rápidas `browsing` -> `playing`.",
+              "FIX — Estilo 3D Arcade Consistente (`MessageEngine::activate`): Preserva `m_arcade3dStyle` en transiciones `GifEngine` -> `MessageEngine` eliminando el texto fino de 1 px.",
+              "PERF — Prioridad Marquee SD y Catálogo Primero en `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Ejecuta búsquedas SD antes de sondas HTTP `/api/v1/health`, omite escaneos FAT32 ciegos cuando existe `_catalog/*.txt` y eleva `kSingleHopSafetyMs` a `1500 ms`.",
+              "FIX — Estabilidad Récords / Showcase en ESP32 Clásico (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pausa `GifEngine` vía `onBeforeLiveStream` para liberar ~30 KB de SRAM, reintenta ciclos `alternating`/`loop`, sube el timeout a `10 s` (celebraciones de `7,5 s`) y protege los GIFs Showcase offline."
+            ]
+          }
+        },
+        {
+          version: "v4.3.26",
+          date: "2026-12-13",
+          tags: ["NEW", "FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.26",
+          title: {
+            en: "Opt-In 60s Console Power Auto-Switch & Full Showcase Style / 60 FPS Alignment",
+            fr: "Bascule Auto Borne Allumée/Éteinte (60 s) & Alignement Complet Showcase / 60 FPS",
+            es: "Cambio Automático por Estado de Consola (60 s) y Alineación Completa Showcase / 60 FPS"
+          },
+          summary: {
+            en: "Adds an opt-in 60s zero-MQTT TCP console presence probe on Core 0 that automatically switches to Console Sync / Showcase when your arcade cabinet boots and frees SRAM to return to the Clock / Rotation when powered off (even on hard power cut), plus aligns all 5 Showcase card layouts, 5 themes, and 6–60 FPS bounds.",
+            fr: "Ajoute une option désactivable de détection réseau TCP toutes les 60 s sur Core 0 (sans MQTT, 0 octet retenu en RAM) qui active automatiquement la Synchro / Showcase à l'allumage de la borne et libère la RAM pour revenir sur l'Horloge / Rotation à l'extinction (même sur coupure électrique), tout en alignant 1:1 les 5 layouts, 5 thèmes et 6–60 FPS avec Showcase.",
+            es: "Añade una opción desactivable de sonda TCP cada 60 s en Core 0 (sin MQTT, 0 bytes retenidos en RAM) que activa Sincro / Showcase al encender la consola y libera SRAM para volver al Reloj / Rotación al apagarla (incluso ante corte eléctrico), además de alinear los 5 diseños, 5 temas y 6–60 FPS con Showcase."
+          },
+          before_after: {
+            before: {
+              en: "Console Sync held the screen indefinitely until toggled manually on a phone shortcut, and the ESP32 custom style selector exposed legacy layout/theme names (full_bleed, arcade_cabinet, dark_oled) that could never match Showcase DMDMETA signatures.",
+              fr: "La synchro console gardait l'écran jusqu'à bascule manuelle sur téléphone, et le mode style personnalisé ESP32 proposait d'anciens noms de layouts/thèmes (full_bleed, arcade_cabinet, dark_oled) impossibles à aligner avec la signature DMDMETA de Showcase.",
+              es: "La sincronización mantenía la pantalla hasta cambiarla manualmente, y el estilo personalizado ESP32 usaba nombres antiguos (full_bleed, arcade_cabinet, dark_oled) incompatibles con las firmas DMDMETA de Showcase."
+            },
+            after: {
+              en: "Opt-in 60s TCP presence auto-sync alternates automatically between Clock/Rotation and Console Sync with zero retained RAM overhead, and all 5 layouts, 5 themes, and 6–60 FPS align 1:1 with Showcase and RPi (with transparent legacy config migration).",
+              fr: "La bascule auto TCP 60 s (désactivable) alterne automatiquement entre Horloge/Rotation et Synchro Borne sans aucune RAM retenue, et les 5 layouts, 5 thèmes et 6–60 FPS s'alignent 1:1 avec Showcase et RPi (avec migration auto des anciennes configs).",
+              es: "El cambio automático TCP cada 60 s alterna entre Reloj/Rotación y Sincro Consola sin RAM retenida, y los 5 diseños, 5 temas y 6–60 FPS se alinean 1:1 con Showcase y RPi (con migración automática)."
+            }
+          },
+          highlights: {
+            en: [
+              "NEW — Opt-In 60s Console Power Auto-Switch (`ConsolePresencePolicy` + `AppRuntime` + WebUI): Ephemeral Core 0 TCP probe (ports 22/80, 350 ms timeout, 1 fast 3 s offline confirmation retry, zero MQTT) automatically starts/stops Console Sync so Clock/Rotation runs with full SRAM when the cabinet is OFF.",
+              "FIX — 1:1 Showcase Layout, Theme & 6–60 FPS Alignment (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`): Exposes all 5 canonical Showcase layouts & 5 themes (with automatic migration of `full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`, `crt_amber`) and aligns `video_fps` to `6..60`."
+            ],
+            fr: [
+              "NEW — Bascule Auto Borne Allumée/Éteinte 60 s (`ConsolePresencePolicy` + `AppRuntime` + WebUI) : Sonde TCP éphémère sur Core 0 (ports 22/80, timeout 350 ms, 1 confirmation rapide à 3 s, sans MQTT, désactivable) activant/arrêtant automatiquement la Synchro Console pour rendre 100 % de la SRAM à l'Horloge/Rotation borne éteinte.",
+              "FIX — Alignement 1:1 Layouts, Thèmes & 6–60 FPS Showcase (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`) : Expose les 5 vrais layouts et 5 vrais thèmes Showcase (avec migration transparente de `full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`, `crt_amber`) et aligne `video_fps` sur `6..60`."
+            ],
+            es: [
+              "NEW — Cambio Automático por Estado de Consola 60 s (`ConsolePresencePolicy` + `AppRuntime` + WebUI): Sonda TCP efímera en Core 0 (puertos 22/80, 350 ms, 1 reintento a 3 s, sin MQTT, desactivable) que inicia/detiene Sincro Consola liberando la SRAM para el Reloj/Rotación.",
+              "FIX — Alineación 1:1 Diseños, Temas y 6–60 FPS Showcase (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`): Expone los 5 diseños y 5 temas canónicos de Showcase (con migración automática de alias antiguos) y alinea `video_fps` a `6..60`."
+            ]
+          }
+        },
+        {
+          version: "v4.3.25",
+          date: "2026-12-13",
+          tags: ["FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.25",
+          title: {
+            en: "Console Sync Self-Healing Lock & Seamless Post-WebUI Showcase Resume",
+            fr: "Verrouillage Auto-Réparateur de la Synchro Console & Reprise Showcase Post-WebUI",
+            es: "Bloqueo Autorreparador de Sincronización de Consola y Reanudación Showcase Post-WebUI"
+          },
+          summary: {
+            en: "Prevents Console Sync from unexpectedly dropping back to the idle Clock when staying on a game (after In-Game Showcase / Offline Showcase / Celebration transitions or non-preemptive WEBUI_SYNC evictions on esp32dev), and cleanly resumes interrupted Showcase cycles with zero impact on rapid menu browsing latency.",
+            fr: "Empêche la synchro console de retomber inopinément sur l'horloge en restant sur un jeu (après une vidéo Showcase / carte High-Score / célébration ou une fenêtre WEBUI_SYNC sur esp32dev), et reprend proprement les cycles Showcase interrompus sans aucun impact sur la réactivité de navigation.",
+            es: "Evita que la sincronización de consola vuelva inesperadamente al reloj al permanecer en un juego (tras vídeos Showcase / tarjetas / celebraciones o ventanas WEBUI_SYNC en esp32dev) y reanuda los ciclos Showcase interrumpidos sin afectar a la reactividad de navegación."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev, a non-preemptive WEBUI_SYNC window or a transient SD/RAM reopen failure after an In-Game Showcase video/card could leave GifEngine stopped, causing DisplayArbiter to fall back to idle Rotation (Clock) until the next MQTT event and halting alternating Showcase cycles.",
+              fr: "Sur esp32dev, une fenêtre WEBUI_SYNC ou un échec ponctuel de réouverture SD/RAM après une vidéo/carte Showcase pouvait laisser GifEngine arrêté, faisant retomber l'écran sur l'horloge jusqu'au prochain événement MQTT et stoppant les cycles Showcase en cours de partie.",
+              es: "En esp32dev, una ventana WEBUI_SYNC o un fallo puntual al reabrir la SD/RAM tras un vídeo/tarjeta Showcase podía dejar GifEngine detenido, haciendo volver el panel al reloj hasta el siguiente evento MQTT y deteniendo los ciclos Showcase."
+            },
+            after: {
+              en: "FrontendSync now enforces a zero-allocation O(1) self-healing lock: any lost marquee is immediately restored (or held by the 3D arcade banner with automatic retries) with 0 ms clock flash and 0 ms browsing overhead, while High-Score/RA cards and Showcase cycles resume automatically after WEBUI_SYNC.",
+              fr: "FrontendSync garantit désormais un verrou auto-réparateur O(1) sans allocation : tout marquee perdu est restauré instantanément (ou remplacé par la bannière arcade 3D avec tentatives automatiques) avec 0 ms de flash horloge et 0 impact en navigation, tandis que les cartes High-Score/RA et cycles Showcase reprennent automatiquement après WEBUI_SYNC.",
+              es: "FrontendSync aplica ahora un bloqueo autorreparador O(1) sin asignaciones: cualquier marquesina perdida se restaura al instante (o se mantiene el banner arcade 3D con reintentos automáticos) sin volver al reloj ni frenar la navegación, y las tarjetas High-Score/RA y ciclos Showcase se reanudan tras WEBUI_SYNC."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Never Drop to Clock in Console Sync) — Adds `SyncPresenterRecoveryState` in `FrontendSyncEngine::loop()` and waits for `!InGameShowcaseEngine::isDisplayEngaged()` before restoring static PNG marquees, eliminating every unchecked `(void)gif->playGif()` path.",
+              "FIX (Seamless Post-`WEBUI_SYNC` Showcase & Offline GIF Resume) — Tracks `WebUiYield` interruptions (`m_webUiYieldedJobToken`) and recovers orphaned offline Showcase GIF states (`recoverOrphanedOfflineGif`) so `alternating`/`loop` Showcase videos and High-Score/RA cards resume cleanly.",
+              "PERF (Zero Browsing Latency Regression) — Recovery checks are `O(1)` stack booleans bypassed whenever a navigation event or artwork job is pending, preserving `< 45 ms` rapid wheel browsing reactivity on `esp32dev`."
+            ],
+            fr: [
+              "FIX (Zéro Retour Inopiné à l'Horloge en Synchro Console) — Ajoute `SyncPresenterRecoveryState` dans `FrontendSyncEngine::loop()` et attend `!InGameShowcaseEngine::isDisplayEngaged()` avant de restaurer les marquees PNG, en supprimant tous les appels `(void)gif->playGif()` non vérifiés.",
+              "FIX (Reprise Propre Showcase & GIF Offline après `WEBUI_SYNC`) — Suit les interruptions `WebUiYield` (`m_webUiYieldedJobToken`) et répare les états GIF offline orphelins (`recoverOrphanedOfflineGif`) afin que vidéos Showcase et cartes High-Score/RA reprennent normalement en mode `alternating`/`loop`.",
+              "PERF (Zéro Régression sur la Réactivité de Navigation) — Contrôle `O(1)` sans allocation court-circuité dès qu'un événement de navigation est en attente, préservant la navigation rapide `< 45 ms` sur `esp32dev`."
+            ],
+            es: [
+              "FIX (Sin Retorno Inesperado al Reloj en Modo Sincro) — Añade `SyncPresenterRecoveryState` en `FrontendSyncEngine::loop()` y espera a `!InGameShowcaseEngine::isDisplayEngaged()` antes de restaurar marquesinas PNG, eliminando llamadas `(void)gif->playGif()` sin comprobar.",
+              "FIX (Reanudación Showcase y GIF Offline tras `WEBUI_SYNC`) — Registra interrupciones `WebUiYield` (`m_webUiYieldedJobToken`) y recupera ciclos GIF offline huérfanos (`recoverOrphanedOfflineGif`) para que vídeos Showcase y tarjetas High-Score/RA continúen en modo `alternating`/`loop`.",
+              "PERF (Cero Regresión en Navegación) — Comprobaciones `O(1)` sin asignaciones desactivadas durante la navegación rápida, manteniendo `< 45 ms` de respuesta en `esp32dev`."
+            ]
+          }
+        },
         {
           version: "v4.3.24",
           date: "2026-12-12",

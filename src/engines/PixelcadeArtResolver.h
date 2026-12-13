@@ -48,6 +48,7 @@ enum class OfflineShowcaseCycleAction : uint8_t {
 struct OfflineShowcaseCycleState {
     uint32_t gameStartedAtMs = 0;
     uint32_t lastCycleEndedMs = 0;
+    uint8_t consecutiveOpenFailures = 0;
     bool hasOfflineGif = false;
     bool isPlayingOfflineGif = false;
     bool completedOnce = false;
@@ -110,6 +111,28 @@ public:
     static String urlEncodeSegment(const char* raw);
     static uint32_t hashArtKey(const char* folder, const char* name);
 
+    struct DirIndexHeader {
+        uint32_t magic;
+        uint32_t version;
+    };
+    struct DirIndexEntry {
+        uint32_t nameHash;
+        uint32_t dirIndex;
+    };
+    static constexpr uint32_t kDirIndexMagic = 0x58444946U; // "FIDX"
+    static constexpr uint32_t kDirIndexVersion = 1U;
+    static constexpr uint32_t kDirIndexMinCatalogBytes = 16384U;
+
+    static bool buildDirIndexSiblingPath(const char* catalogPath, char* outFidxPath, size_t outCap);
+    static bool isValidDirIndexHeader(const DirIndexHeader& hdr);
+    static size_t collectDirIndexMatches(
+        const uint8_t* rawBuf,
+        size_t rawLen,
+        uint32_t targetHash,
+        uint32_t* outIndices,
+        size_t maxIndices
+    );
+
     using CatalogReadAtFn = size_t (*)(void* ctx, uint32_t offset, uint8_t* dst, size_t len);
     static bool binarySearchExactCatalogLine(
         uint32_t fileSize,
@@ -170,7 +193,7 @@ struct SyncBannerDeferralState {
     enum : uint32_t {
         kRapidHopGapMaxMs = 250U,
         kBurstRevealAfterMs = 180U,
-        kSingleHopSafetyMs = 650U,
+        kSingleHopSafetyMs = 1500U,
         kBurstHopThreshold = 3U
     };
 
@@ -266,5 +289,87 @@ struct SyncBannerDeferralState {
     }
 };
 
+/**
+ * @enum SyncPresenterRecoveryAction
+ * @brief Self-healing action emitted by `SyncPresenterRecoveryState::evaluateTick()`.
+ */
+enum class SyncPresenterRecoveryAction : uint8_t {
+    None = 0,
+    RestoreMarqueeOrBanner = 1,
+    RetryMarqueeFromBanner = 2
+};
+
+/**
+ * @struct SyncPresenterRecoveryState
+ * @brief Zero-allocation self-healing guard ensuring FrontendSync never drops back to Rotation/Clock
+ *        when `GifEngine` or `MessageEngine` is deactivated (e.g. `WEBUI_SYNC` non-preemptive eviction
+ *        on `esp32dev`, or a transient SD/RAM reopen failure after In-Game Showcase / Celebration).
+ */
+struct SyncPresenterRecoveryState {
+    enum : uint32_t {
+        kRetryDelayMs = 1500U,
+        kMaxRetries = 3U
+    };
+
+    uint32_t nextRetryAtMs = 0U;
+    uint8_t retriesRemaining = 0U;
+
+    void reset() {
+        nextRetryAtMs = 0U;
+        retriesRemaining = 0U;
+    }
+
+    void onMarqueeDisplayed() {
+        nextRetryAtMs = 0U;
+        retriesRemaining = 0U;
+    }
+
+    void armRetry(uint32_t nowMs) {
+        const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+        nextRetryAtMs = effNow + kRetryDelayMs;
+        retriesRemaining = static_cast<uint8_t>(kMaxRetries);
+    }
+
+    SyncPresenterRecoveryAction evaluateTick(
+        uint32_t nowMs,
+        bool isGamePlaying,
+        bool hasPendingEvent,
+        bool blockedBySystemWindow,
+        bool inGameShowcaseBusy,
+        bool hasActivePresenter,
+        bool hasActiveMarqueePath
+    ) {
+        if (!isGamePlaying || hasPendingEvent || blockedBySystemWindow || inGameShowcaseBusy) {
+            return SyncPresenterRecoveryAction::None;
+        }
+        if (!hasActivePresenter) {
+            return SyncPresenterRecoveryAction::RestoreMarqueeOrBanner;
+        }
+        if (hasActiveMarqueePath && retriesRemaining > 0U && nextRetryAtMs != 0U) {
+            const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+            if (static_cast<int32_t>(effNow - nextRetryAtMs) >= 0) {
+                --retriesRemaining;
+                nextRetryAtMs = (retriesRemaining > 0U) ? (effNow + kRetryDelayMs) : 0U;
+                return SyncPresenterRecoveryAction::RetryMarqueeFromBanner;
+            }
+        }
+        return SyncPresenterRecoveryAction::None;
+    }
+
+    static bool recoverOrphanedOfflineGif(
+        OfflineShowcaseCycleState& offlineState,
+        bool gifActive,
+        uint32_t nowMs
+    ) {
+        if (offlineState.isPlayingOfflineGif && !gifActive) {
+            offlineState.isPlayingOfflineGif = false;
+            offlineState.lastCycleEndedMs = (nowMs == 0U) ? 1U : nowMs;
+            return true;
+        }
+        return false;
+    }
+};
+
 } // namespace engines
+
 

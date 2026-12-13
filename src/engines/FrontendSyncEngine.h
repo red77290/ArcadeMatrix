@@ -539,6 +539,7 @@ private:
     std::atomic<bool> m_wantsInGameDisplay{false};
     std::atomic<bool> m_wantsSyncCardDisplay{false};
     std::atomic<bool> m_readyWakeupHint{false};
+    std::atomic<uint32_t> m_webUiYieldedJobToken{0};
 
     std::atomic<uint32_t> m_offlineGifFallbackSeq{0};
     OfflineGifFallbackSlot m_offlineGifFallbackSlot{};
@@ -618,7 +619,8 @@ private:
         uint16_t expectedH,
         uint32_t configuredStreamMs,
         const char* persistSdTargetPath = nullptr,
-        bool* outPersistedToSd = nullptr
+        bool* outPersistedToSd = nullptr,
+        bool* outYieldedForWebUi = nullptr
     );
     bool playLocalSdDmdzOnce(
         const char* localSdPath,
@@ -627,7 +629,8 @@ private:
         uint16_t expectedH,
         uint32_t configuredStreamMs,
         uint32_t preDwellWaitMs,
-        uint32_t dwellStartedAtMs
+        uint32_t dwellStartedAtMs,
+        bool* outYieldedForWebUi = nullptr
     );
     static void deleteAllShowcaseQueueHttp(
         const char* resolvedServerUrl,
@@ -648,7 +651,7 @@ private:
     uint32_t m_pendingNetArtDueMs = 0;
     ArtDownloadJobSlot m_pendingNetArtJob{};
     FsFile m_preopenedArtFile{};
-    uint32_t m_preopenedArtReqId = 0U;
+    std::atomic<uint32_t> m_preopenedArtReqId{0U};
     void closePreopenedArtFile();
 
     void scheduleOrDispatchArtJob(
@@ -667,9 +670,11 @@ private:
     );
 
     engines::SyncBannerDeferralState m_bannerDeferral{};
+    engines::SyncPresenterRecoveryState m_presenterRecovery{};
 
     bool tryPlayMarqueePath(const char* path, uint32_t reqId = 0U);
-    void showCyanTitleBanner(const char* primaryTitle, const char* fallbackName);
+    void showCyanTitleBanner(const char* primaryTitle, const char* fallbackName, bool preserveActiveMarqueePath = false);
+    void restoreActivePresenterOrFallback(bool tryMarqueeFirst);
     void prepareOrDeferCyanTitleBanner(
         const char* primaryTitle,
         const char* fallbackName,
@@ -700,8 +705,20 @@ private:
         std::unique_ptr<net::SecureHttpSession>& session,
         bool& outDefinitive404,
         char* outCatalogPath = nullptr,
-        size_t outCatalogCap = 0
+        size_t outCatalogCap = 0,
+        uint32_t* outCatalogSize = nullptr
     );
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES && !USE_SD_MMC
+    bool openArtViaDirIndexOnWorker(
+        const char* dirPath,
+        const char* candFilename,
+        const char* fidxPath,
+        uint32_t reqId,
+        char* outSavedPath,
+        size_t outSavedCap,
+        bool& outIndexExistsAfter
+    );
+#endif
     bool binarySearchCatalogForGameJob(
         const char* catalogPath,
         const ArtDownloadJobSlot& job,
