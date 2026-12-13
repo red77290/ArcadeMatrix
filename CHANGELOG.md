@@ -4,6 +4,18 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.26] - 2026-12-13
+
+### Added
+- **Opt-In 60s Console Power Auto-Switch (`ConsolePresencePolicy` + `AppRuntime` + WebUI)**:
+  - Adds a disabled-by-default `auto_sync_console_power` toggle and `console_host` IP/hostname setting under *System → Console Sync* (EN/FR/ES with `?` tooltips).
+  - Runs a lightweight, zero-MQTT ephemeral Core 0 TCP probe (`port 22` SSH / `port 80` HTTP, `350 ms` timeout, `0 B` retained RAM between probes) every `60 s` (with 1 fast `3 s` confirmation retry on offline miss): automatically activates Console Sync / Showcase when the cabinet powers ON, and cleanly stops `FrontendSyncEngine` (freeing full SRAM) to resume the Clock / Rotation when the cabinet powers OFF (even on hard power switch cut).
+
+### Fixed
+- **Full Showcase Card Layout, Theme & 6–60 FPS Alignment (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`)**:
+  - Replaces legacy incompatible ESP32 layout/theme values (`full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`) with canonical Showcase layouts (`classic_split`, `poster_right`, `badge_header`, `hero_banner`, `minimal_arcade`) and themes (`tinted`, `poster_wash`, `neon_border`, `amber_dmd`, `pure_black`), with automatic transparent migration of existing configs.
+  - Aligns `video_fps` range to `6..60` in parity with `ArcadeMatrix_RPI` and `dmd_media_showcase`.
+
 ## [4.3.25] - 2026-12-13
 
 ### Fixed

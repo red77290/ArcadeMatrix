@@ -2024,8 +2024,51 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.25",
+      latest_version: "v4.3.26",
       posts: [
+        {
+          version: "v4.3.26",
+          date: "2026-12-13",
+          tags: ["NEW", "FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.26",
+          title: {
+            en: "Opt-In 60s Console Power Auto-Switch & Full Showcase Style / 60 FPS Alignment",
+            fr: "Bascule Auto Borne Allumée/Éteinte (60 s) & Alignement Complet Showcase / 60 FPS",
+            es: "Cambio Automático por Estado de Consola (60 s) y Alineación Completa Showcase / 60 FPS"
+          },
+          summary: {
+            en: "Adds an opt-in 60s zero-MQTT TCP console presence probe on Core 0 that automatically switches to Console Sync / Showcase when your arcade cabinet boots and frees SRAM to return to the Clock / Rotation when powered off (even on hard power cut), plus aligns all 5 Showcase card layouts, 5 themes, and 6–60 FPS bounds.",
+            fr: "Ajoute une option désactivable de détection réseau TCP toutes les 60 s sur Core 0 (sans MQTT, 0 octet retenu en RAM) qui active automatiquement la Synchro / Showcase à l'allumage de la borne et libère la RAM pour revenir sur l'Horloge / Rotation à l'extinction (même sur coupure électrique), tout en alignant 1:1 les 5 layouts, 5 thèmes et 6–60 FPS avec Showcase.",
+            es: "Añade una opción desactivable de sonda TCP cada 60 s en Core 0 (sin MQTT, 0 bytes retenidos en RAM) que activa Sincro / Showcase al encender la consola y libera SRAM para volver al Reloj / Rotación al apagarla (incluso ante corte eléctrico), además de alinear los 5 diseños, 5 temas y 6–60 FPS con Showcase."
+          },
+          before_after: {
+            before: {
+              en: "Console Sync held the screen indefinitely until toggled manually on a phone shortcut, and the ESP32 custom style selector exposed legacy layout/theme names (full_bleed, arcade_cabinet, dark_oled) that could never match Showcase DMDMETA signatures.",
+              fr: "La synchro console gardait l'écran jusqu'à bascule manuelle sur téléphone, et le mode style personnalisé ESP32 proposait d'anciens noms de layouts/thèmes (full_bleed, arcade_cabinet, dark_oled) impossibles à aligner avec la signature DMDMETA de Showcase.",
+              es: "La sincronización mantenía la pantalla hasta cambiarla manualmente, y el estilo personalizado ESP32 usaba nombres antiguos (full_bleed, arcade_cabinet, dark_oled) incompatibles con las firmas DMDMETA de Showcase."
+            },
+            after: {
+              en: "Opt-in 60s TCP presence auto-sync alternates automatically between Clock/Rotation and Console Sync with zero retained RAM overhead, and all 5 layouts, 5 themes, and 6–60 FPS align 1:1 with Showcase and RPi (with transparent legacy config migration).",
+              fr: "La bascule auto TCP 60 s (désactivable) alterne automatiquement entre Horloge/Rotation et Synchro Borne sans aucune RAM retenue, et les 5 layouts, 5 thèmes et 6–60 FPS s'alignent 1:1 avec Showcase et RPi (avec migration auto des anciennes configs).",
+              es: "El cambio automático TCP cada 60 s alterna entre Reloj/Rotación y Sincro Consola sin RAM retenida, y los 5 diseños, 5 temas y 6–60 FPS se alinean 1:1 con Showcase y RPi (con migración automática)."
+            }
+          },
+          highlights: {
+            en: [
+              "NEW — Opt-In 60s Console Power Auto-Switch (`ConsolePresencePolicy` + `AppRuntime` + WebUI): Ephemeral Core 0 TCP probe (ports 22/80, 350 ms timeout, 1 fast 3 s offline confirmation retry, zero MQTT) automatically starts/stops Console Sync so Clock/Rotation runs with full SRAM when the cabinet is OFF.",
+              "FIX — 1:1 Showcase Layout, Theme & 6–60 FPS Alignment (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`): Exposes all 5 canonical Showcase layouts & 5 themes (with automatic migration of `full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`, `crt_amber`) and aligns `video_fps` to `6..60`."
+            ],
+            fr: [
+              "NEW — Bascule Auto Borne Allumée/Éteinte 60 s (`ConsolePresencePolicy` + `AppRuntime` + WebUI) : Sonde TCP éphémère sur Core 0 (ports 22/80, timeout 350 ms, 1 confirmation rapide à 3 s, sans MQTT, désactivable) activant/arrêtant automatiquement la Synchro Console pour rendre 100 % de la SRAM à l'Horloge/Rotation borne éteinte.",
+              "FIX — Alignement 1:1 Layouts, Thèmes & 6–60 FPS Showcase (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`) : Expose les 5 vrais layouts et 5 vrais thèmes Showcase (avec migration transparente de `full_bleed`, `minimal_banner`, `arcade_cabinet`, `dark_oled`, `crt_amber`) et aligne `video_fps` sur `6..60`."
+            ],
+            es: [
+              "NEW — Cambio Automático por Estado de Consola 60 s (`ConsolePresencePolicy` + `AppRuntime` + WebUI): Sonda TCP efímera en Core 0 (puertos 22/80, 350 ms, 1 reintento a 3 s, sin MQTT, desactivable) que inicia/detiene Sincro Consola liberando la SRAM para el Reloj/Rotación.",
+              "FIX — Alineación 1:1 Diseños, Temas y 6–60 FPS Showcase (`data/index.html` + `ConfigSanitizer` + `FrontendSyncEngine`): Expone los 5 diseños y 5 temas canónicos de Showcase (con migración automática de alias antiguos) y alinea `video_fps` a `6..60`."
+            ]
+          }
+        },
         {
           version: "v4.3.25",
           date: "2026-12-13",
