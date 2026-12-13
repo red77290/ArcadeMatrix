@@ -276,16 +276,92 @@ def _pack_i18n_translations_lossless(content):
     if set(en_map.keys()) != set(fr_map.keys()) or set(en_map.keys()) != set(es_map.keys()):
         return content
 
-    rows = []
-    for k, en_lit in en_map.items():
-        fr_lit = '0' if fr_map[k] == en_lit else fr_map[k]
-        es_lit = '0' if es_map[k] == en_lit else es_map[k]
-        rows.append(f'[{json.dumps(k)},{en_lit},{fr_lit},{es_lit}]')
-    packed_stmt = (
-        'const translations=(()=>{const o={en:{},fr:{},es:{}};['
-        + ','.join(rows)
-        + '].forEach(r=>{const k=r[0],e=r[1];o.en[k]=e;o.fr[k]=r[2]===0?e:r[2];o.es[k]=r[3]===0?e:r[3]});return o})();'
-    )
+    def _decode_js_string_literal(lit):
+        if len(lit) < 2 or lit[0] != lit[-1] or lit[0] not in ('"', "'"):
+            return None
+        body = lit[1:-1]
+        out_chars = []
+        i, m = 0, len(body)
+        while i < m:
+            ch = body[i]
+            if ch != '\\':
+                out_chars.append(ch)
+                i += 1
+                continue
+            if i + 1 >= m:
+                return None
+            esc = body[i + 1]
+            if esc in ('"', "'", '\\', '/'):
+                out_chars.append(esc)
+                i += 2
+            elif esc == 'n':
+                out_chars.append('\n')
+                i += 2
+            elif esc == 'r':
+                out_chars.append('\r')
+                i += 2
+            elif esc == 't':
+                out_chars.append('\t')
+                i += 2
+            elif esc == 'u' and i + 6 <= m:
+                try:
+                    out_chars.append(chr(int(body[i + 2:i + 6], 16)))
+                except ValueError:
+                    return None
+                i += 6
+            else:
+                return None
+        return ''.join(out_chars)
+
+    def _encode_js_string_raw(s):
+        return '"' + (
+            s.replace('\\', '\\\\')
+             .replace('"', '\\"')
+             .replace('\n', '\\n')
+             .replace('\r', '\\r')
+             .replace('\u2028', '\\u2028')
+             .replace('\u2029', '\\u2029')
+             .replace('</', '<\\/')
+        ) + '"'
+
+    sorted_keys = sorted(en_map.keys())
+    ctrl_delims = ('\x1c', '\x1d', '\x1e', '\x1f')
+    decoded_rows = []
+    can_pack_delimited = True
+    for k in sorted_keys:
+        e_val = _decode_js_string_literal(en_map[k])
+        f_val = _decode_js_string_literal(fr_map[k])
+        s_val = _decode_js_string_literal(es_map[k])
+        if e_val is None or f_val is None or s_val is None:
+            can_pack_delimited = False
+            break
+        if any(d in field for field in (k, e_val, f_val, s_val) for d in ctrl_delims):
+            can_pack_delimited = False
+            break
+        f_tok = '\x1c' if f_val == e_val else f_val
+        s_tok = '\x1c' if s_val == e_val else ('\x1d' if s_val == f_val else s_val)
+        decoded_rows.append(f'{k}\x1f{e_val}\x1f{f_tok}\x1f{s_tok}')
+
+    if can_pack_delimited:
+        blob = '\x1e'.join(decoded_rows)
+        packed_stmt = (
+            'const translations=(()=>{const o={en:{},fr:{},es:{}};'
+            + _encode_js_string_raw(blob)
+            + '.split("\\x1e").forEach(l=>{const r=l.split("\\x1f"),k=r[0],e=r[1],f=r[2]==="\\x1c"?e:r[2];'
+            + 'o.en[k]=e;o.fr[k]=f;o.es[k]=r[3]==="\\x1c"?e:r[3]==="\\x1d"?f:r[3]});return o})();'
+        )
+    else:
+        rows = []
+        for k in sorted_keys:
+            en_lit = en_map[k]
+            fr_lit = '0' if fr_map[k] == en_lit else fr_map[k]
+            es_lit = '0' if es_map[k] == en_lit else es_map[k]
+            rows.append(f'[{json.dumps(k)},{en_lit},{fr_lit},{es_lit}]')
+        packed_stmt = (
+            'const translations=(()=>{const o={en:{},fr:{},es:{}};['
+            + ','.join(rows)
+            + '].forEach(r=>{const k=r[0],e=r[1];o.en[k]=e;o.fr[k]=r[2]===0?e:r[2];o.es[k]=r[3]===0?e:r[3]});return o})();'
+        )
 
     try:
         verify_js = (

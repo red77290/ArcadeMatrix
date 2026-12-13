@@ -930,18 +930,19 @@ void AppRuntime::consolePresenceProbeTaskFunc(void* param) {
     bool reachable = false;
     if (self && self->m_consoleProbeHostBuf[0] != '\0') {
         WiFiClient probeClient;
-        if (probeClient.connect(
-                self->m_consoleProbeHostBuf,
-                core::ConsolePresencePolicy::PRIMARY_PROBE_PORT,
-                core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
-            probeClient.stop();
-            reachable = true;
-        } else if (probeClient.connect(
-                self->m_consoleProbeHostBuf,
-                core::ConsolePresencePolicy::FALLBACK_PROBE_PORT,
-                core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
-            probeClient.stop();
-            reachable = true;
+        const uint16_t ports[2] = {
+            core::ConsolePresencePolicy::PRIMARY_PROBE_PORT,
+            core::ConsolePresencePolicy::FALLBACK_PROBE_PORT,
+        };
+        for (uint16_t port : ports) {
+            if (probeClient.connect(
+                    self->m_consoleProbeHostBuf,
+                    port,
+                    core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
+                probeClient.stop();
+                reachable = true;
+                break;
+            }
         }
     }
     if (self) {
@@ -974,10 +975,10 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
         if (m_consolePresence.recordProbeResult(reachable, nowMs)) {
             LOGI(
                 "RetroFrontend",
-                "Console '%s' detected %s -> %s Console Sync",
+                "Console '%s' %s -> sync %s",
                 snapshot.mqtt.console_host.c_str(),
                 reachable ? "ONLINE" : "OFFLINE",
-                reachable ? "enabling" : "pausing (resuming clock/rotation)"
+                reachable ? "ON" : "PAUSED"
             );
             syncMqtt(snapshot);
         }

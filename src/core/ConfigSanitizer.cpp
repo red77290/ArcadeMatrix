@@ -348,52 +348,55 @@ void ConfigSanitizer::sanitizeMqtt(MqttConfig& mqtt, SanitizeResult& result) {
         result.defaults_injected++;
         result.modified = true;
     }
-    if (mqtt.ingame_cycle_mode != "once" && mqtt.ingame_cycle_mode != "loop" && mqtt.ingame_cycle_mode != "alternating") {
-        mqtt.ingame_cycle_mode = "once";
+    auto applyAliases = [&](String& value, const char* const aliases[][2], size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            if (value == aliases[i][0]) {
+                value = aliases[i][1];
+                result.modified = true;
+                return;
+            }
+        }
+    };
+    auto enforceAllowlist = [&](String& value, const char* const* allowed, size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            if (value == allowed[i]) return;
+        }
+        value = allowed[0];
         result.values_fallback++;
         result.modified = true;
-    }
+    };
+
+    static const char* const kCycleModes[] = {"once", "loop", "alternating"};
+    enforceAllowlist(mqtt.ingame_cycle_mode, kCycleModes, 3);
     if (mqtt.ingame_marquee_interval_sec < 5 || mqtt.ingame_marquee_interval_sec > 600) {
         mqtt.ingame_marquee_interval_sec = constrain(mqtt.ingame_marquee_interval_sec, 5, 600);
         result.values_clamped++;
         result.modified = true;
     }
-    if (mqtt.card_style_source != "showcase_profile" && mqtt.card_style_source != "custom") {
-        mqtt.card_style_source = "showcase_profile";
-        result.values_fallback++;
-        result.modified = true;
-    }
-    if (mqtt.card_layout == "full_bleed") {
-        mqtt.card_layout = "hero_banner";
-        result.modified = true;
-    } else if (mqtt.card_layout == "minimal_banner") {
-        mqtt.card_layout = "minimal_arcade";
-        result.modified = true;
-    } else if (mqtt.card_layout == "arcade_cabinet") {
-        mqtt.card_layout = "badge_header";
-        result.modified = true;
-    }
-    if (mqtt.card_layout != "classic_split" && mqtt.card_layout != "poster_right" &&
-        mqtt.card_layout != "badge_header" && mqtt.card_layout != "hero_banner" &&
-        mqtt.card_layout != "minimal_arcade") {
-        mqtt.card_layout = "classic_split";
-        result.values_fallback++;
-        result.modified = true;
-    }
-    if (mqtt.card_theme == "dark_oled") {
-        mqtt.card_theme = "pure_black";
-        result.modified = true;
-    } else if (mqtt.card_theme == "crt_amber") {
-        mqtt.card_theme = "amber_dmd";
-        result.modified = true;
-    }
-    if (mqtt.card_theme != "tinted" && mqtt.card_theme != "poster_wash" &&
-        mqtt.card_theme != "neon_border" && mqtt.card_theme != "amber_dmd" &&
-        mqtt.card_theme != "pure_black") {
-        mqtt.card_theme = "tinted";
-        result.values_fallback++;
-        result.modified = true;
-    }
+    static const char* const kStyleSources[] = {"showcase_profile", "custom"};
+    enforceAllowlist(mqtt.card_style_source, kStyleSources, 2);
+
+    static const char* const kLayoutAliases[][2] = {
+        {"full_bleed", "hero_banner"},
+        {"minimal_banner", "minimal_arcade"},
+        {"arcade_cabinet", "badge_header"},
+    };
+    applyAliases(mqtt.card_layout, kLayoutAliases, 3);
+    static const char* const kCardLayouts[] = {
+        "classic_split", "poster_right", "badge_header", "hero_banner", "minimal_arcade"
+    };
+    enforceAllowlist(mqtt.card_layout, kCardLayouts, 5);
+
+    static const char* const kThemeAliases[][2] = {
+        {"dark_oled", "pure_black"},
+        {"crt_amber", "amber_dmd"},
+    };
+    applyAliases(mqtt.card_theme, kThemeAliases, 2);
+    static const char* const kCardThemes[] = {
+        "tinted", "poster_wash", "neon_border", "amber_dmd", "pure_black"
+    };
+    enforceAllowlist(mqtt.card_theme, kCardThemes, 5);
+
     if (mqtt.text_scroll_speed.length() == 0) {
         mqtt.text_scroll_speed = "4";
         result.defaults_injected++;
@@ -414,16 +417,10 @@ void ConfigSanitizer::sanitizeMqtt(MqttConfig& mqtt, SanitizeResult& result) {
         result.values_clamped++;
         result.modified = true;
     }
-    if (mqtt.video_mode != "auto_action" && mqtt.video_mode != "panorama" && mqtt.video_mode != "center_crop") {
-        mqtt.video_mode = "auto_action";
-        result.values_fallback++;
-        result.modified = true;
-    }
-    if (mqtt.color_boost != "auto" && mqtt.color_boost != "pixel_art" && mqtt.color_boost != "anime" && mqtt.color_boost != "cinema") {
-        mqtt.color_boost = "auto";
-        result.values_fallback++;
-        result.modified = true;
-    }
+    static const char* const kVideoModes[] = {"auto_action", "panorama", "center_crop"};
+    enforceAllowlist(mqtt.video_mode, kVideoModes, 3);
+    static const char* const kColorBoosts[] = {"auto", "pixel_art", "anime", "cinema"};
+    enforceAllowlist(mqtt.color_boost, kColorBoosts, 4);
     if (mqtt.sync_card_duration_sec < 5 || mqtt.sync_card_duration_sec > 20) {
         mqtt.sync_card_duration_sec = constrain(mqtt.sync_card_duration_sec, 5, 20);
         result.values_clamped++;
