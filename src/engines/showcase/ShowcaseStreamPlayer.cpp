@@ -1147,8 +1147,8 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 lastPresented = curPresented;
                 lastProgressMs = nowMs;
                 eofStallSinceMs = 0U;
-            } else if ((nowMs - lastProgressMs) >= 5000U) {
-                LOGW(tag, "Stream progress stalled for 5000 ms (presented=%u, sd=%u/%u); ending stream early",
+            } else if ((nowMs - lastProgressMs) >= 10000U) {
+                LOGW(tag, "Stream progress stalled for 10000 ms (presented=%u, sd=%u/%u); ending stream early",
                      static_cast<unsigned>(curPresented),
                      static_cast<unsigned>(sdReadPos),
                      static_cast<unsigned>(sdWritePos));
@@ -1858,7 +1858,7 @@ bool ShowcaseStreamPlayer::runLocalSdSession(
                         if (curPresented != lastPresented) {
                             lastPresented = curPresented;
                             lastProgressMs = nowMs;
-                        } else if ((nowMs - lastProgressMs) >= 5000U) {
+                        } else if ((nowMs - lastProgressMs) >= 10000U) {
                             break;
                         }
                     }
@@ -1980,7 +1980,7 @@ bool ShowcaseStreamPlayer::runLocalSdSession(
             lastPresented = curPresented;
             lastProgressMs = nowMs;
             eofStallSinceMs = 0U;
-        } else if ((nowMs - lastProgressMs) >= 5000U) {
+        } else if ((nowMs - lastProgressMs) >= 10000U) {
             break;
         }
 

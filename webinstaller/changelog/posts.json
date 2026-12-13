@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.3.26",
+  "latest_version": "v4.3.27",
   "posts": [
+    {
+      "version": "v4.3.27",
+      "date": "2026-12-13",
+      "channel": "stable",
+      "tags": ["FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.27",
+      "title": {
+        "en": "Instant esp32dev Marquee Lookup, Consistent 3D Arcade Fallback & High-Score/Showcase Resilience",
+        "fr": "Marquees Instantanés sur esp32dev, Texte 3D Arcade Fiable & Stabilité Records / Showcase",
+        "es": "Marquees Instantáneos en esp32dev, Texto 3D Arcade Fiable y Estabilidad Récords / Showcase"
+      },
+      "summary": {
+        "en": "Fixes three real-world esp32dev Console Sync issues: preserves the full-panel bi-color 3D arcade fallback font across GifEngine -> MessageEngine transitions, eliminates 1-3s marquee stalls by prioritizing SD art lookups ahead of Showcase HTTP health probes and going catalog-first on SD, and prevents High-Score cycles from permanently stopping In-Game Showcase on non-PSRAM ESP32.",
+        "fr": "Corrige trois bugs terrain sur esp32dev en Synchro Borne : conserve systématiquement la police 3D arcade bicolore lors des transitions GifEngine -> MessageEngine (fini le texte fin 1 px), supprime les lenteurs de 1 à 3 s sur les marquees éditeurs/jeux en passant les lookups SD devant les probes HTTP et en lisant _catalog/*.txt en priorité, et empêche les cartes Records de bloquer définitivement le Showcase en jeu.",
+        "es": "Corrige tres fallos reales en esp32dev en Sincro Consola: conserva siempre la fuente 3D arcade bicolor en transiciones GifEngine -> MessageEngine, elimina pausas de 1-3 s en marquees priorizando la SD sobre sondas HTTP y usando _catalog/*.txt primero, y evita que las tarjetas de Récords detengan permanentemente el Showcase en juego."
+      },
+      "before_after": {
+        "before": {
+          "en": "On esp32dev, switching from a marquee to a fallback title wiped the 3D style to thin 1px text; Showcase health probes and blind FAT32 pre-scans delayed publisher/new-game marquees past 650 ms; and a single transient SRAM/SD miss between High-Score cards could permanently halt In-Game Showcase.",
+          "fr": "Sur esp32dev, basculer d'un marquee image vers un titre texte écrasait le style 3D en police fine 1 px ; les probes HTTP Showcase et scans FAT32 à vide retardaient les marquees éditeurs/nouveaux jeux au-delà de 650 ms ; et un échec SRAM/SD ponctuel entre deux cartes Records stoppait définitivement le Showcase.",
+          "es": "En esp32dev, pasar de un marquee a texto degradaba el estilo 3D a texto fino de 1 px; las sondas HTTP y escaneos FAT32 retrasaban los marquees más allá de 650 ms; y un fallo puntual entre tarjetas de Récords detenía el Showcase permanentemente."
+        },
+        "after": {
+          "en": "Fallback titles always render in full-panel 3D arcade style; SD marquees preempt HTTP probes and open via _catalog/*.txt in 1 exact SD open (with 1500 ms tail-FAT32 deferral); and In-Game Showcase frees GifEngine SRAM before SPSC allocation, survives 7.5s celebrations, and auto-recovers across alternating/loop cycles.",
+          "fr": "Les titres de secours s'affichent 100 % du temps en style 3D arcade plein écran ; les marquees SD passent avant les probes HTTP et s'ouvrent via _catalog/*.txt en 1 seul accès exact (garde-fou 1500 ms) ; et le Showcase libère la SRAM de GifEngine avant le ring SPSC, survit aux célébrations de 7,5 s et reprend automatiquement après les Records.",
+          "es": "Los títulos de respaldo se muestran siempre en estilo 3D arcade a pantalla completa; los marquees SD tienen prioridad absoluta sobre sondas HTTP y usan _catalog/*.txt en 1 apertura exacta; y el Showcase libera la SRAM de GifEngine, sobrevive a celebraciones de 7,5 s y se recupera automáticamente."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX — Consistent 3D Arcade Fallback (`MessageEngine::activate`): Preserves `m_arcade3dStyle` across `GifEngine` -> `MessageEngine` transitions so fallback titles never downgrade to thin 1px text.",
+          "PERF — Art-Job-First & Catalog-First SD Lookup on `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Runs local SD marquee lookups before Showcase HTTP `/api/v1/health` probes, skips blind FAT32 pre-scans when `_catalog/*.txt` exists on SD, and raises `kSingleHopSafetyMs` to `1500 ms`.",
+          "FIX — High-Score vs In-Game Showcase Resilience (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pauses `GifEngine` via `onBeforeLiveStream` to reclaim ~30 KB SRAM on `esp32dev`, auto-retries transient `alternating`/`loop` Showcase failures, raises stall tolerance to `10 s` for `7.5 s` celebrations, and shields Offline Showcase GIFs."
+        ],
+        "fr": [
+          "FIX — Style 3D Arcade Systématique (`MessageEngine::activate`) : Préserve `m_arcade3dStyle` lors du passage `GifEngine` -> `MessageEngine` pour éliminer définitivement le texte fin sur 1 pixel.",
+          "PERF — Priorité Marquee SD & Catalogue d'Abord sur `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`) : Exécute la recherche marquee SD avant les probes HTTP `/api/v1/health`, supprime les scans FAT32 à vide quand `_catalog/*.txt` est présent sur SD et porte `kSingleHopSafetyMs` à `1500 ms`.",
+          "FIX — Stabilité Records / Showcase sur ESP32 Classique (`FrontendSyncEngine` + `ShowcaseStreamPlayer`) : Met `GifEngine` en pause via `onBeforeLiveStream` pour libérer ~30 Ko de SRAM avant le ring SPSC, relance automatiquement le Showcase après un échec transitoire en mode `alternating`/`loop`, porte le timeout à `10 s` (célébrations `7,5 s`) et protège les GIFs Showcase offline."
+        ],
+        "es": [
+          "FIX — Estilo 3D Arcade Consistente (`MessageEngine::activate`): Preserva `m_arcade3dStyle` en transiciones `GifEngine` -> `MessageEngine` eliminando el texto fino de 1 px.",
+          "PERF — Prioridad Marquee SD y Catálogo Primero en `esp32dev` (`FrontendSyncEngine` + `PixelcadeArtResolver`): Ejecuta búsquedas SD antes de sondas HTTP `/api/v1/health`, omite escaneos FAT32 ciegos cuando existe `_catalog/*.txt` y eleva `kSingleHopSafetyMs` a `1500 ms`.",
+          "FIX — Estabilidad Récords / Showcase en ESP32 Clásico (`FrontendSyncEngine` + `ShowcaseStreamPlayer`): Pausa `GifEngine` vía `onBeforeLiveStream` para liberar ~30 KB de SRAM, reintenta ciclos `alternating`/`loop`, sube el timeout a `10 s` (celebraciones de `7,5 s`) y protege los GIFs Showcase offline."
+        ]
+      }
+    },
     {
       "version": "v4.3.26",
       "date": "2026-12-13",

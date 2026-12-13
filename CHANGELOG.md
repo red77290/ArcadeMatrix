@@ -4,6 +4,17 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.27] - 2026-12-13
+
+### Fixed
+- **3D Arcade Fallback Marquee Always Preserved (`MessageEngine::activate`)**:
+  - Fixes a regression where switching from `GifEngine` to `MessageEngine` called `displayMessage(currentMsg)` inside `activate()`, resetting `m_arcade3dStyle = false` and randomly downgrading the full-panel bi-color 3D gold/red arcade banner to thin 1px default 5×7 text.
+- **Instant `esp32dev` Marquee Browsing for Publisher Systems & Newly Scraped Games (`FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Prioritizes local Pixelcade marquee lookups ahead of periodic Showcase HTTP `/api/v1/health` probes in `SyncShowcaseWkr` so SD wheel browsing never stalls for 1.2s+ behind a network health timeout on wakeup or when the Showcase PC is offline.
+  - Skips blind FAT32 pre-scans of `/pixelcade/console/` and indexed `/pixelcade/<system>/` folders on `esp32dev` whenever `_catalog/*.txt` exists on SD (keeping direct SD probes as fallback for unindexed/custom packs), and raises `kSingleHopSafetyMs` (`650 ms` → `1500 ms`) to absorb tail-of-FAT32 opens on 11k+ `mame/` directories with zero intermediate text flash.
+- **High-Score / RetroAchievements vs In-Game Showcase Cycle Stability on `esp32dev` (`FrontendSyncEngine` + `ShowcaseStreamPlayer`)**:
+  - Pauses `GifEngine` via `onBeforeLiveStream` on non-PSRAM `esp32dev` before allocating the 9 KB SPSC ring (freeing ~22–30 KB internal SRAM cleanly), retries transient `!playedOk` cycles in `alternating`/`loop` mode instead of permanently stopping Showcase while High-Score cards keep looping, raises stream progress stall tolerance from `5 s` to `10 s` to survive `7.5 s` celebration preemptions, and prevents `updateSyncCardCycle()` from cutting off active Offline Showcase GIFs.
+
 ## [4.3.26] - 2026-12-13
 
 ### Added

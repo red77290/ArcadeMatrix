@@ -48,6 +48,7 @@ enum class OfflineShowcaseCycleAction : uint8_t {
 struct OfflineShowcaseCycleState {
     uint32_t gameStartedAtMs = 0;
     uint32_t lastCycleEndedMs = 0;
+    uint8_t consecutiveOpenFailures = 0;
     bool hasOfflineGif = false;
     bool isPlayingOfflineGif = false;
     bool completedOnce = false;
@@ -170,7 +171,7 @@ struct SyncBannerDeferralState {
     enum : uint32_t {
         kRapidHopGapMaxMs = 250U,
         kBurstRevealAfterMs = 180U,
-        kSingleHopSafetyMs = 650U,
+        kSingleHopSafetyMs = 1500U,
         kBurstHopThreshold = 3U
     };
 

@@ -5688,9 +5688,9 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     state.onMarqueeDisplayed();
     TEST_ASSERT_FALSE(state.shouldShowImmediateOnEvent(27U, 4000U, false, false, true, false));
 
-    // 7. Single-hop safety guard (`650 ms`): if SPI SD ever stalls > 650 ms on a single hop, fallback banner still reveals
-    TEST_ASSERT_FALSE(state.shouldRevealOnTick(27U, true, 4640U));
-    TEST_ASSERT_TRUE(state.shouldRevealOnTick(27U, true, 4655U));
+    // 7. Single-hop safety guard (`1500 ms`): if SPI SD ever stalls > 1500 ms on a single hop, fallback banner still reveals
+    TEST_ASSERT_FALSE(state.shouldRevealOnTick(27U, true, 5490U));
+    TEST_ASSERT_TRUE(state.shouldRevealOnTick(27U, true, 5505U));
     // And when Core 0 later finishes `!downloaded` after banner was already revealed, it does not re-trigger/reset scroll
     TEST_ASSERT_FALSE(state.onWorkerResultForCurrentReq(27U, false));
 
@@ -5700,6 +5700,13 @@ void test_esp32dev_direct_marquee_transition_and_hybrid_fast_scroll_banner(void)
     TEST_ASSERT_TRUE(syncCpp.find("prepareOrDeferCyanTitleBanner(nullptr, systemId.c_str(), reqId, /*forceImmediate=*/knownNoArt);") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.shouldRevealOnTick(currentRequestId, isGamePlaying, millis())") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_bannerDeferral.onWorkerResultForCurrentReq(") != std::string::npos);
+    // Art jobs must run BEFORE periodic Showcase HTTP /api/v1/health probes so local SD wheel navigation never blocks 1.2s+
+    const size_t artPos = syncCpp.find("const bool ranArtJob = [&]()");
+    const size_t probePos = syncCpp.find("bool needProbe = (curCfgGen != lastCheckedCfgGen)");
+    TEST_ASSERT_TRUE(artPos != std::string::npos && probePos != std::string::npos && artPos < probePos);
+    // Catalog-first SD lookup on esp32dev: skip blind pre-scans when _catalog/<cleanSystem>.txt or _catalog/console.txt exists
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasLocalConsoleCatalog) {") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasCleanSysCatalog && probeDirectGameFolderOnSd(job.cleanSystem))") != std::string::npos);
 }
 
 void test_hub75_spread24_encoder_all_rgb565_depths_and_hot_iram_contract(void) {
@@ -6589,7 +6596,8 @@ void test_v4320_weather_http_i18n_system_catalog_and_rotation_hardening(void) {
 
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     TEST_ASSERT_TRUE(syncCpp.find("bool hasLocalConsoleCatalog = false;") != std::string::npos);
-    TEST_ASSERT_TRUE(syncCpp.find("if (!downloaded && !hasLocalConsoleCatalog && !isCancelled())") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!hasLocalConsoleCatalog) {") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("probeDirectConsoleFolderOnSd(/*includeAllVariants=*/true);") != std::string::npos);
 
     // 3. Rotation, Showcase, Fighter, Gif & SdSpace stability hardening
     const std::string showcaseH = readRepoFileForNativeTest("src/engines/MediaShowcaseEngines.h");
@@ -6782,6 +6790,19 @@ void test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract(void) {
     TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::displayArcadeMarquee(") != std::string::npos);
     TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::renderArcade3dMarquee(") != std::string::npos);
     TEST_ASSERT_TRUE(msgCpp.find("m_arcade3dStyle = false;") != std::string::npos);
+    // Regression guard: MessageEngine::activate() must preserve m_arcade3dStyle across GifEngine -> MessageEngine handoffs
+    const size_t actStart = msgCpp.find("void MessageEngine::activate()");
+    const size_t actEnd = msgCpp.find("void MessageEngine::deactivate()");
+    TEST_ASSERT_TRUE(actStart != std::string::npos && actEnd != std::string::npos && actEnd > actStart);
+    const std::string actFn = msgCpp.substr(actStart, actEnd - actStart);
+    TEST_ASSERT_TRUE(actFn.find("if (m_arcade3dStyle)") != std::string::npos);
+    // Regression guard: ESP32 High-Score vs Showcase cycle recovery & 10s celebration stall tolerance
+    const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("runOpts.onBeforeLiveStream = [](void* rawCtx)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!playedOk && !anyCycleSucceeded)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("if (!playedOk && !anyOnlineCycleSucceeded)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_offlineShowcaseState.isPlayingOfflineGif") != std::string::npos);
+    TEST_ASSERT_TRUE(playerCpp.find("(nowMs - lastProgressMs) >= 10000U") != std::string::npos);
 }
 
 void test_frontend_sync_presenter_self_heal_and_webui_yield_resume(void) {

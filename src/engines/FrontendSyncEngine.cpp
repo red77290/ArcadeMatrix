@@ -2554,6 +2554,20 @@ bool FrontendSyncEngine::streamReadyItemOnce(
     runOpts.outPersistedToSd = outPersistedToSd;
     runOpts.userCtx = &cbCtx;
     runOpts.checkStop = checkStopFn;
+    runOpts.onBeforeLiveStream = [](void* rawCtx) {
+        auto* c = static_cast<StreamCallbackCtx*>(rawCtx);
+        if (!c->hasPsram && c->self->m_inGameEngine) {
+            // Pause GifEngine on Core 1 so it frees ~22-30 KB internal SRAM before SPSC ring allocation
+            c->self->m_wantsInGameDisplay.store(true, std::memory_order_release);
+            const uint32_t waitT0 = millis();
+            while (!c->self->m_inGameEngine->isDisplayEngaged() &&
+                   (millis() - waitT0) < 120U &&
+                   !c->self->m_workerStopRequested.load(std::memory_order_acquire) &&
+                   c->self->m_playSessionToken.load(std::memory_order_acquire) == c->expectedToken) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+        }
+    };
     runOpts.onEnterLiveStream = [](void* rawCtx) {
         auto* c = static_cast<StreamCallbackCtx*>(rawCtx);
         c->self->m_wantsInGameDisplay.store(true, std::memory_order_release);
@@ -2566,6 +2580,9 @@ bool FrontendSyncEngine::streamReadyItemOnce(
     };
 
     const bool ok = m_inGameEngine->streamPlayer().runStreamSession(runOpts);
+    if (!ok) {
+        m_wantsInGameDisplay.store(false, std::memory_order_release);
+    }
     if (outYieldedForWebUi) {
         *outYieldedForWebUi = cbCtx.yieldedForWebUi;
     }
@@ -2639,6 +2656,20 @@ bool FrontendSyncEngine::playLocalSdDmdzOnce(
     runOpts.waitFirstFrameBeforeLive = true;
     runOpts.userCtx = &cbCtx;
     runOpts.checkStop = checkStopFn;
+    runOpts.onBeforeLiveStream = [](void* rawCtx) {
+        auto* c = static_cast<LocalCallbackCtx*>(rawCtx);
+        if (!c->hasPsram && c->self->m_inGameEngine) {
+            // Pause GifEngine on Core 1 so it frees ~22-30 KB internal SRAM before SPSC ring allocation
+            c->self->m_wantsInGameDisplay.store(true, std::memory_order_release);
+            const uint32_t waitT0 = millis();
+            while (!c->self->m_inGameEngine->isDisplayEngaged() &&
+                   (millis() - waitT0) < 120U &&
+                   !c->self->m_workerStopRequested.load(std::memory_order_acquire) &&
+                   c->self->m_playSessionToken.load(std::memory_order_acquire) == c->expectedToken) {
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+        }
+    };
     runOpts.onEnterLiveStream = [](void* rawCtx) {
         auto* c = static_cast<LocalCallbackCtx*>(rawCtx);
         c->self->m_wantsInGameDisplay.store(true, std::memory_order_release);
@@ -2651,6 +2682,9 @@ bool FrontendSyncEngine::playLocalSdDmdzOnce(
     };
 
     const bool ok = m_inGameEngine->streamPlayer().runLocalSdSession(localSdPath, runOpts);
+    if (!ok) {
+        m_wantsInGameDisplay.store(false, std::memory_order_release);
+    }
     if (outYieldedForWebUi) {
         *outYieldedForWebUi = cbCtx.yieldedForWebUi;
     }
@@ -2779,10 +2813,37 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
             }
         }
 
-        // 1. Periodic / config-triggered Showcase MQTT broker discovery
+        // 1. Process pending Pixelcade marquee/system artwork job FIRST (before any periodic Showcase HTTP health probe
+        //    or In-Game Showcase stream) so local SD wheel navigation on `esp32dev` NEVER stalls behind a 1.2s network probe!
+        const bool ranArtJob = [&]() __attribute__((noinline)) -> bool {
+            ArtDownloadJobSlot artJob;
+            readArtJobSlot(artJob);
+            if (artJob.active && artJob.reqId != 0U && artJob.reqId != lastProcessedArtReqId) {
+                lastProcessedArtReqId = artJob.reqId;
+                if (artJob.reqId == m_activeArtReqId.load(std::memory_order_acquire) &&
+                    !m_workerStopRequested.load(std::memory_order_acquire)) {
+                    processWorkerArtJob(artJob, pixelcadeSession, lastArtActivityMs);
+                }
+                if (!hasPsram) {
+                    pixelcadeSession.reset();
+                }
+                return true;
+            }
+            return false;
+        }();
+        if (ranArtJob) {
+            lastWorkerBusyMs = millis() == 0U ? 1U : millis();
+            // Re-check immediately if user scrolled to another game while this lookup ran
+            continue;
+        }
+
+        // 2. Periodic / config-triggered Showcase MQTT broker discovery
+        const uint32_t probeIntervalMs = currentShowcaseOnline
+            ? (hasPsram ? 12000U : 30000U)
+            : ((!hasPsram && consecutiveHealthFailures >= 2) ? 15000U : 5000U);
         bool needProbe = (curCfgGen != lastCheckedCfgGen) ||
                          (lastHealthProbeMs == 0) ||
-                         ((nowMs - lastHealthProbeMs) >= (currentShowcaseOnline ? (hasPsram ? 12000U : 30000U) : 5000U));
+                         ((nowMs - lastHealthProbeMs) >= probeIntervalMs);
         if (needProbe) {
             [&]() __attribute__((noinline)) {
                 // Zero-HTTP-socket fast path: while our raw MQTT TCP session to Showcase is actively
@@ -2902,30 +2963,6 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
             }();
         }
 
-        // 2. Process pending Pixelcade marquee/system artwork download BEFORE In-Game Showcase
-        //    so game launch first resolves and caches the marquee cleanly, then starts Showcase stream!
-        const bool ranArtJob = [&]() __attribute__((noinline)) -> bool {
-            ArtDownloadJobSlot artJob;
-            readArtJobSlot(artJob);
-            if (artJob.active && artJob.reqId != 0U && artJob.reqId != lastProcessedArtReqId) {
-                lastProcessedArtReqId = artJob.reqId;
-                if (artJob.reqId == m_activeArtReqId.load(std::memory_order_acquire) &&
-                    !m_workerStopRequested.load(std::memory_order_acquire)) {
-                    processWorkerArtJob(artJob, pixelcadeSession, lastArtActivityMs);
-                }
-                if (!hasPsram) {
-                    pixelcadeSession.reset();
-                }
-                return true;
-            }
-            return false;
-        }();
-        if (ranArtJob) {
-            lastWorkerBusyMs = millis() == 0U ? 1U : millis();
-            // Re-check immediately if user scrolled to another game while this download ran
-            continue;
-        }
-
         // 3. Check for pending In-Game Showcase launch or cancellation (isolated stack frame)
         [&]() __attribute__((noinline)) {
         InGameJobSlot job;
@@ -3007,17 +3044,23 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 yieldedForWebUi = true;
                                 break;
                             }
-                            if (!playedOk ||
-                                m_workerStopRequested.load(std::memory_order_acquire) ||
+                            if (m_workerStopRequested.load(std::memory_order_acquire) ||
                                 m_playSessionToken.load(std::memory_order_acquire) != job.token) {
                                 break;
                             }
+                            if (!playedOk && !anyCycleSucceeded) {
+                                break;
+                            }
                             readWorkerCfg(wcfg);
-                            if (strcasecmp(wcfg.cycleMode, "loop") == 0) {
+                            const bool isLoopMode = (strcasecmp(wcfg.cycleMode, "loop") == 0);
+                            const bool isAltMode = (strcasecmp(wcfg.cycleMode, "alternating") == 0);
+                            if (isLoopMode && playedOk) {
                                 continue;
-                            } else if (strcasecmp(wcfg.cycleMode, "alternating") == 0) {
+                            } else if (isAltMode || (isLoopMode && !playedOk)) {
                                 m_wantsInGameDisplay.store(false, std::memory_order_release);
-                                const uint32_t pauseMs = static_cast<uint32_t>(wcfg.marqueeIntervalSec) * 1000U;
+                                const uint32_t pauseMs = isAltMode
+                                    ? (static_cast<uint32_t>(wcfg.marqueeIntervalSec) * 1000U)
+                                    : 5000U;
                                 const uint32_t pauseT0 = millis();
                                 while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                        m_playSessionToken.load(std::memory_order_acquire) == job.token &&
@@ -3314,6 +3357,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 }
 
                                 bool savedOnSdThisSession = false;
+                                bool anyOnlineCycleSucceeded = false;
                                 bool yieldedForWebUi = false;
                                 // Stream ready item according to configured cycle mode (`once`, `loop`, `alternating`)
                                 while (readyItemId[0] != '\0' &&
@@ -3352,23 +3396,32 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                             cleanupActiveQueue();
                                         }
                                     }
+                                    if (playedOk) {
+                                        anyOnlineCycleSucceeded = true;
+                                    }
                                     if (cycleWebUiYield) {
                                         yieldedForWebUi = true;
                                         break;
                                     }
-                                    if (!playedOk ||
-                                        m_workerStopRequested.load(std::memory_order_acquire) ||
+                                    if (m_workerStopRequested.load(std::memory_order_acquire) ||
                                         m_playSessionToken.load(std::memory_order_acquire) != job.token) {
+                                        break;
+                                    }
+                                    if (!playedOk && !anyOnlineCycleSucceeded) {
                                         break;
                                     }
 
                                     readWorkerCfg(wcfg);
-                                    if (strcasecmp(wcfg.cycleMode, "loop") == 0) {
+                                    const bool isLoopMode = (strcasecmp(wcfg.cycleMode, "loop") == 0);
+                                    const bool isAltMode = (strcasecmp(wcfg.cycleMode, "alternating") == 0);
+                                    if (isLoopMode && playedOk) {
                                         continue;
-                                    } else if (strcasecmp(wcfg.cycleMode, "alternating") == 0) {
+                                    } else if (isAltMode || (isLoopMode && !playedOk)) {
                                         // Yield display back to Pixelcade marquee (TransitionMode::RESUME) for marqueeIntervalSec
                                         m_wantsInGameDisplay.store(false, std::memory_order_release);
-                                        uint32_t pauseMs = static_cast<uint32_t>(wcfg.marqueeIntervalSec) * 1000U;
+                                        uint32_t pauseMs = isAltMode
+                                            ? (static_cast<uint32_t>(wcfg.marqueeIntervalSec) * 1000U)
+                                            : 5000U;
                                         uint32_t pauseT0 = millis();
                                         while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                                m_playSessionToken.load(std::memory_order_acquire) == job.token &&
@@ -3486,8 +3539,8 @@ void FrontendSyncEngine::updateSyncCardCycle() {
         return;
     }
 
-    // If a live DMDZ Showcase stream is currently occupying InGameShowcaseEngine, yield card mode to the stream
-    if (m_wantsInGameDisplay.load(std::memory_order_acquire)) {
+    // If a live DMDZ Showcase stream or Offline Showcase GIF is currently playing, yield card mode to Showcase
+    if (m_wantsInGameDisplay.load(std::memory_order_acquire) || m_offlineShowcaseState.isPlayingOfflineGif) {
         if (m_currentSyncCardPhase != SyncCardMode::None) {
             m_currentSyncCardPhase = SyncCardMode::None;
             m_inGameEngine->setActiveCardMode(SyncCardMode::None);
@@ -3581,14 +3634,21 @@ void FrontendSyncEngine::updateOfflineShowcaseCycle() {
 
     if (action == engines::OfflineShowcaseCycleAction::StartOfflineGif) {
         if (m_offlineShowcaseGifPath[0] != '\0' && gif->playGif(m_offlineShowcaseGifPath)) {
+            m_offlineShowcaseState.consecutiveOpenFailures = 0U;
             if (message) {
                 message->deactivate();
             }
             LOGI("RetroFrontend", "Playing Offline In-Game Showcase GIF: %s", m_offlineShowcaseGifPath);
         } else {
             LOGW("RetroFrontend", "Failed to open Offline Showcase GIF %s; restoring marquee.", m_offlineShowcaseGifPath);
-            m_offlineShowcaseState.hasOfflineGif = false;
             m_offlineShowcaseState.isPlayingOfflineGif = false;
+            m_offlineShowcaseState.lastCycleEndedMs = now;
+            if (m_offlineShowcaseState.consecutiveOpenFailures < 255U) {
+                m_offlineShowcaseState.consecutiveOpenFailures++;
+            }
+            if (!m_offlineShowcaseState.completedOnce && m_offlineShowcaseState.consecutiveOpenFailures >= 3U) {
+                m_offlineShowcaseState.hasOfflineGif = false;
+            }
             restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
         }
     } else if (action == engines::OfflineShowcaseCycleAction::RestoreMarquee) {
@@ -4469,11 +4529,68 @@ void FrontendSyncEngine::processWorkerArtJob(
     };
 
     // Fast offline SD check for system logos on Core 0.
-    // IMPORTANT: `/pixelcade/console/` contains 1,200+ files in a single flat FAT32 folder!
-    // When `_catalog/console.txt` is present on SD, skip blind 60-80x `sysVariants` FAT32 scans
-    // and let the catalog matcher below resolve the exact filename in <15 ms (1 ms in PSRAM) -> 1 `sd.open()`.
+    // IMPORTANT: `/pixelcade/console/` contains 1,300+ files in a single flat FAT32 folder!
+    // When `_catalog/console.txt` is present on SD, skip ALL blind FAT32 pre-scans and let the
+    // catalog matcher below resolve the exact `.png`/`.gif` filename in ~15 ms -> 1 `sd.open()`.
+    bool hasLocalConsoleCatalog = false;
+    size_t fastSysCount = 0U;
+    auto probeDirectConsoleFolderOnSd = [&](bool includeAllVariants) {
+        if (downloaded || isCancelled() || !job.isSystem) return;
+        const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
+        for (const char* cDir : consoleDirs) {
+            if (downloaded || isCancelled()) break;
+            bool dirExists = false;
+            {
+                SdLockGuard guard(pdMS_TO_TICKS(500));
+                if (guard) {
+                    dirExists = sd.exists(cDir);
+                }
+            }
+            if (!dirExists) continue;
+
+            if (!hasPsram && fastSysCount > 0U) {
+                const size_t stemLimit = includeAllVariants
+                    ? fastSysCount
+                    : ((fastSysCount < 3U) ? fastSysCount : 3U);
+                for (size_t si = 0U; si < stemLimit && !downloaded; ++si) {
+                    if (isCancelled()) return;
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, scratch->fastSysStems[si]);
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                }
+                for (size_t si = 0U; si < stemLimit && !downloaded; ++si) {
+                    if (isCancelled()) return;
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, scratch->fastSysStems[si]);
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!downloaded && includeAllVariants && !isCancelled()) {
+                ensureSysVariantsBuilt();
+                for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
+                    if (isCancelled()) return;
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                    snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
+                    if (probeOrPreopenOnWorker(scratch->probe)) {
+                        downloaded = true;
+                        break;
+                    }
+                }
+            }
+            esp_task_wdt_reset();
+        }
+    };
+
     if (job.isSystem && !job.skipArtLookup) {
-        bool hasLocalConsoleCatalog = false;
         {
             SdLockGuard guard(pdMS_TO_TICKS(500));
             if (guard) {
@@ -4481,71 +4598,14 @@ void FrontendSyncEngine::processWorkerArtJob(
                     sd.exists("/pixelcade/_catalog/console.txt") || sd.exists("/_catalog/console.txt");
             }
         }
-
-        const size_t fastCount = engines::PixelcadeArtResolver::collectFastSystemStems(
+        fastSysCount = engines::PixelcadeArtResolver::collectFastSystemStems(
             job.query,
             job.localStem,
             scratch->fastSysStems,
             6U
         );
-
-        // On PSRAM boards `handleSystemEvent()` already probed the top `BUILTIN_SYSTEM_MAPS` stems on Core 1.
-        // Run direct SD probing here on non-PSRAM boards or when no local catalog is available.
-        if (!hasPsram || !hasLocalConsoleCatalog) {
-            const char* consoleDirs[2] = { "/pixelcade/console", "/console" };
-            for (const char* cDir : consoleDirs) {
-                if (downloaded || isCancelled()) break;
-                bool dirExists = false;
-                {
-                    SdLockGuard guard(pdMS_TO_TICKS(500));
-                    if (guard) {
-                        dirExists = sd.exists(cDir);
-                    }
-                }
-                if (!dirExists) continue;
-
-                if (!hasPsram && fastCount > 0U) {
-                    const size_t pngLimit = hasLocalConsoleCatalog
-                        ? ((fastCount < 3U) ? fastCount : 3U)
-                        : fastCount;
-                    for (size_t si = 0U; si < pngLimit && !downloaded; ++si) {
-                        if (isCancelled()) return;
-                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, scratch->fastSysStems[si]);
-                        if (probeOrPreopenOnWorker(scratch->probe)) {
-                            downloaded = true;
-                            break;
-                        }
-                    }
-                    if (!downloaded && !hasLocalConsoleCatalog) {
-                        for (size_t si = 0U; si < fastCount && !downloaded; ++si) {
-                            if (isCancelled()) return;
-                            snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, scratch->fastSysStems[si]);
-                            if (probeOrPreopenOnWorker(scratch->probe)) {
-                                downloaded = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!downloaded && !hasLocalConsoleCatalog && !isCancelled()) {
-                    ensureSysVariantsBuilt();
-                    for (size_t vi = 0U; vi < sysVariants.size() && !downloaded; ++vi) {
-                        if (isCancelled()) return;
-                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.png", cDir, sysVariants[vi].name.c_str());
-                        if (probeOrPreopenOnWorker(scratch->probe)) {
-                            downloaded = true;
-                            break;
-                        }
-                        snprintf(scratch->probe, sizeof(scratch->probe), "%s/%s.gif", cDir, sysVariants[vi].name.c_str());
-                        if (probeOrPreopenOnWorker(scratch->probe)) {
-                            downloaded = true;
-                            break;
-                        }
-                    }
-                }
-                esp_task_wdt_reset();
-            }
+        if (!hasLocalConsoleCatalog) {
+            probeDirectConsoleFolderOnSd(/*includeAllVariants=*/true);
         }
     }
 
@@ -4609,8 +4669,18 @@ void FrontendSyncEngine::processWorkerArtJob(
     };
 
     if (!hasPsram && !job.isSystem && !job.skipArtLookup && !downloaded && job.cleanSystem[0] != '\0') {
-        // Probe exact Recalbox / Batocera folder on SD first (0-fallback custom Showcase marquee packs)
-        if (probeDirectGameFolderOnSd(job.cleanSystem)) {
+        // Only probe the exact Recalbox / Batocera folder BEFORE _catalog when no `_catalog/<cleanSystem>.txt`
+        // exists on SD (0-fallback custom Showcase marquee packs), avoiding 2-6 blind FAT32 scans on 1k-11k folders!
+        bool hasCleanSysCatalog = false;
+        snprintf(scratch->dirCand0, sizeof(scratch->dirCand0), "/pixelcade/_catalog/%s.txt", job.cleanSystem);
+        snprintf(scratch->dirCand1, sizeof(scratch->dirCand1), "/_catalog/%s.txt", job.cleanSystem);
+        {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) {
+                hasCleanSysCatalog = sd.exists(scratch->dirCand0) || sd.exists(scratch->dirCand1);
+            }
+        }
+        if (!hasCleanSysCatalog && probeDirectGameFolderOnSd(job.cleanSystem)) {
             downloaded = true;
         }
     }
@@ -4735,6 +4805,10 @@ void FrontendSyncEngine::processWorkerArtJob(
                     allFoldersConfirmedMiss = false;
                 }
 #endif
+            } else if (!hasPsram && job.isSystem) {
+                // Allow custom user-added console PNG/GIF logos not listed in `_catalog/console.txt`
+                probeDirectConsoleFolderOnSd(/*includeAllVariants=*/false);
+                if (downloaded) break;
             } else if (!hasPsram && !job.isSystem && strcasecmp(folder, "mame") != 0) {
                 // Allow custom user-added PNG/GIF marquees not listed in `_catalog/<folder>.txt`
                 if (probeDirectGameFolderOnSd(folder)) {
