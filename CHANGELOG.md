@@ -4,6 +4,26 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.0] - 2026-12-13
+
+### Added
+- **MiSTer FPGA Zero-Config `FrontendSync` (`DE10-Nano` / `DE25-Nano`, `/media/fat`)**:
+  - Unified event-driven daemon (`tools/recalbox_daemon/arcadematrix_daemon.py`) adds `MiSTerStateReader` + `LinuxInotifyPoller` (`0%` idle CPU, zero MicroSD wear) with `.mra`/`.mgl` parsing, OSD menu cancel recovery, Zaparoo NFC launches (`GAMEID`), and `MiSTer_SAM` attract-mode handling.
+  - One-command `--setup-mister` installer across `install.sh`, `install.ps1`, and `rpi_emulationstation_base_os_setup.sh`, plus live `.nvm` / Neo-Geo `.sav` Top-3 High-Score celebrations and read-only RetroAchievements support in `arcadematrix_companion_sync.py`.
+
+### Performance
+- **~70 KB Lossless `esp32dev` Dual-OTA Flash Reclamation (Zero Removed Features)**:
+  - Unifies `IconService` & `ArtworkService` on `LitePngDecoder` (`AM_CAP_JPEGDEC=0` on `esp32dev`, dropping `JPEGDEC`), packs trilingual WebUI i18n & engine catalog losslessly in `scripts/build_webui.py`, converts 51 active clock sprites to zero-SRAM 4-bpp `PROGMEM` palettes (`ClockSpriteBank::blitPacked4bpp`), and migrates `MqttDataEngine` from `PubSubClient` to zero-heap `net::RawMqttSocket` (+77 KB headroom below `ota_0`).
+
+### Fixed
+- **Critical `v4.3.28` `esp32dev` SD Crash & Watchdog Hotfix (`Esp32DevProfile` + `FrontendSyncEngine`)**:
+  - Reverts `esp32dev` SdFat config from `DEDICATED_SPI` back to `SHARED_SPI | USER_SPI_BEGIN` — fixes the ESP32 Arduino 2.x FreeRTOS multi-task `SPI_MUTEX_UNLOCK()` panic / reboot loop (`greiman/SdFat#349`) when Core 0 and Core 1 share microSD access.
+  - Adds `vTaskDelay(1)` Core 0 yielding (every 4 KB read chunk and every 16 directory entries) and `isJobCancelled()` scroll abort to `openArtViaDirIndexOnWorker()`, eliminating `IDLE0` TWDT watchdog reboots and UI/MQTT freezes during first-visit `.fidx` builds on large FAT32 folders.
+- **Unified In-Game Showcase + High-Scores / RetroAchievements Lifecycle & Zero-Fragmentation `esp32dev` Playback (`FrontendSyncEngine` + `GifEngine` + `DisplayRuntime`)**:
+  - Replaces independent drifting timers between In-Game Showcase (`.gif` or `.dmdz`) and High-Score / RetroAchievements cards with a single deterministic sequence (`Marquee → Showcase → Records → RetroAchievements → Marquee`), waiting for chained cards to finish before starting the next Marquee dwell countdown so Showcase and Records never collide or cut each other off.
+  - Eliminates the `esp32dev` SRAM1 fragmentation bug where games with High-Scores (e.g., Street Fighter 2X) stopped playing Showcase after 5–6 loops: `InGameShowcaseEngine::refineDynamicRequirements()` now clears `preferredColorDepth` for flat 5×7 text Records/RA cards (evaluated strictly after `refineDynamicRequirements()` in `DisplayRuntime`), and `GifEngine::setKeepDecoderWarm()` pins the single 22.6 KB `AnimatedGIF` decoder across transient Marquee PNG restores and Records cards for the duration of an offline `.gif` Showcase game (released cleanly on game exit, `WEBUI_SYNC`, `OTA`, or OOM fallback) — zero `8-bit ↔ 4-bit` DMA teardowns and zero `22.6 KB` reallocations.
+  - Closes the tick-boundary race where `updateOfflineShowcaseCycle()` checked only atomic flags without `m_inGameEngine->isDisplayEngaged()`, consumes stale `m_needsPipelineReeval` flags on `DisplayRuntime` `RESUME`, verifies `SyncShowcaseWkr` actually spawned before clearing `m_webUiYieldedJobToken`, and recovers cleanly from stale server-purged online `readyItemId` streams.
+
 ## [4.3.28] - 2026-12-13
 
 ### Performance & Fixed

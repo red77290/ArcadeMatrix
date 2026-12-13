@@ -97,6 +97,7 @@ public:
      * @brief Set default playlists to fall back to when idle.
      */
     void setDefaultPlaylists(std::vector<String> playlistPaths);
+    void setKeepDecoderWarm(bool keep) { m_keepDecoderWarm = keep; }
     
     bool hasDefaultPlaylists() const { return !defaultPlaylists.empty(); }
     
@@ -321,6 +322,7 @@ private:
     bool m_lastFrameDrew = true;
     bool m_borrowedSurfaceCanvas = false;
     bool m_needsPipelineReeval = false;
+    bool m_keepDecoderWarm = false;
     std::atomic<uint32_t> m_completedLoops{0};
     String m_fitMode = "fit";
     float m_speedMultiplier = 1.0f;

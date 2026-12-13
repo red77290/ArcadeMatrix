@@ -157,6 +157,7 @@ public:
     bool selfPaced() const override { return true; }
     bool allowsOverlay() const override { return false; }
     uint32_t nextFrameDueInMs() const override;
+    void refineDynamicRequirements(EngineRequirements& reqs) const override;
     bool allowRotation() const override { return false; }
 
     // Lock-free Core 0 -> Core 1 frame handoff (EVEN = published, ODD = Core 0 updating single buffer)
@@ -234,6 +235,9 @@ public:
     void publishSyncMeta(const SyncMetaPayloadPod& meta);
     void clearSyncMeta();
     void setActiveCardMode(SyncCardMode mode);
+    void setPreserveGifDmaBudget(bool preserve) {
+        m_preserveGifDmaBudget.store(preserve, std::memory_order_release);
+    }
     SyncCardMode activeCardMode() const {
         return static_cast<SyncCardMode>(m_activeCardMode.load(std::memory_order_acquire));
     }
@@ -263,6 +267,7 @@ private:
     SyncMetaPayloadPod m_activeSyncMeta{};
     uint32_t m_latchedSyncMetaSeq = 0;
     std::atomic<uint8_t> m_activeCardMode{static_cast<uint8_t>(SyncCardMode::None)};
+    std::atomic<bool> m_preserveGifDmaBudget{false};
     uint32_t m_cardActivatedMs = 0;
     uint32_t m_lastCardFrameMs = 0;
 
@@ -538,8 +543,10 @@ private:
     std::atomic<uint32_t> m_playSessionToken{0};
     std::atomic<bool> m_wantsInGameDisplay{false};
     std::atomic<bool> m_wantsSyncCardDisplay{false};
+    std::atomic<bool> m_pendingCardsAfterShowcase{false};
     std::atomic<bool> m_readyWakeupHint{false};
     std::atomic<uint32_t> m_webUiYieldedJobToken{0};
+    uint32_t m_webUiResumeRetryAtMs = 0;
 
     std::atomic<uint32_t> m_offlineGifFallbackSeq{0};
     OfflineGifFallbackSlot m_offlineGifFallbackSlot{};
@@ -559,6 +566,8 @@ private:
     char m_activePrimaryFolder[36] = "";
     char m_activeLocalStem[96] = "";
 
+    void setOfflineGifPinning(bool enabled);
+    bool hasEligibleSyncCards() const;
     void updateSyncCardCycle();
     void resetSyncCardCycle();
     void updateOfflineShowcaseCycle();
@@ -610,6 +619,8 @@ private:
     bool ensureStreamScratchAllocated();
     void freeStreamBuffersSafely();
     void freeCatalogPsramCache();
+    void engageInGameDisplayForStream(uint32_t expectedToken, bool hasPsram);
+    bool waitBetweenShowcaseCycles(uint32_t jobToken, uint32_t pauseMs, bool hasPsram, bool& outYieldedForWebUi);
     bool streamReadyItemOnce(
         const char* resolvedServerUrl,
         const char* syncClientId,
