@@ -266,5 +266,87 @@ struct SyncBannerDeferralState {
     }
 };
 
+/**
+ * @enum SyncPresenterRecoveryAction
+ * @brief Self-healing action emitted by `SyncPresenterRecoveryState::evaluateTick()`.
+ */
+enum class SyncPresenterRecoveryAction : uint8_t {
+    None = 0,
+    RestoreMarqueeOrBanner = 1,
+    RetryMarqueeFromBanner = 2
+};
+
+/**
+ * @struct SyncPresenterRecoveryState
+ * @brief Zero-allocation self-healing guard ensuring FrontendSync never drops back to Rotation/Clock
+ *        when `GifEngine` or `MessageEngine` is deactivated (e.g. `WEBUI_SYNC` non-preemptive eviction
+ *        on `esp32dev`, or a transient SD/RAM reopen failure after In-Game Showcase / Celebration).
+ */
+struct SyncPresenterRecoveryState {
+    enum : uint32_t {
+        kRetryDelayMs = 1500U,
+        kMaxRetries = 3U
+    };
+
+    uint32_t nextRetryAtMs = 0U;
+    uint8_t retriesRemaining = 0U;
+
+    void reset() {
+        nextRetryAtMs = 0U;
+        retriesRemaining = 0U;
+    }
+
+    void onMarqueeDisplayed() {
+        nextRetryAtMs = 0U;
+        retriesRemaining = 0U;
+    }
+
+    void armRetry(uint32_t nowMs) {
+        const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+        nextRetryAtMs = effNow + kRetryDelayMs;
+        retriesRemaining = static_cast<uint8_t>(kMaxRetries);
+    }
+
+    SyncPresenterRecoveryAction evaluateTick(
+        uint32_t nowMs,
+        bool isGamePlaying,
+        bool hasPendingEvent,
+        bool blockedBySystemWindow,
+        bool inGameShowcaseBusy,
+        bool hasActivePresenter,
+        bool hasActiveMarqueePath
+    ) {
+        if (!isGamePlaying || hasPendingEvent || blockedBySystemWindow || inGameShowcaseBusy) {
+            return SyncPresenterRecoveryAction::None;
+        }
+        if (!hasActivePresenter) {
+            return SyncPresenterRecoveryAction::RestoreMarqueeOrBanner;
+        }
+        if (hasActiveMarqueePath && retriesRemaining > 0U && nextRetryAtMs != 0U) {
+            const uint32_t effNow = (nowMs == 0U) ? 1U : nowMs;
+            if (static_cast<int32_t>(effNow - nextRetryAtMs) >= 0) {
+                --retriesRemaining;
+                nextRetryAtMs = (retriesRemaining > 0U) ? (effNow + kRetryDelayMs) : 0U;
+                return SyncPresenterRecoveryAction::RetryMarqueeFromBanner;
+            }
+        }
+        return SyncPresenterRecoveryAction::None;
+    }
+
+    static bool recoverOrphanedOfflineGif(
+        OfflineShowcaseCycleState& offlineState,
+        bool gifActive,
+        uint32_t nowMs
+    ) {
+        if (offlineState.isPlayingOfflineGif && !gifActive) {
+            offlineState.isPlayingOfflineGif = false;
+            offlineState.lastCycleEndedMs = (nowMs == 0U) ? 1U : nowMs;
+            return true;
+        }
+        return false;
+    }
+};
+
 } // namespace engines
+
 

@@ -539,6 +539,7 @@ private:
     std::atomic<bool> m_wantsInGameDisplay{false};
     std::atomic<bool> m_wantsSyncCardDisplay{false};
     std::atomic<bool> m_readyWakeupHint{false};
+    std::atomic<uint32_t> m_webUiYieldedJobToken{0};
 
     std::atomic<uint32_t> m_offlineGifFallbackSeq{0};
     OfflineGifFallbackSlot m_offlineGifFallbackSlot{};
@@ -618,7 +619,8 @@ private:
         uint16_t expectedH,
         uint32_t configuredStreamMs,
         const char* persistSdTargetPath = nullptr,
-        bool* outPersistedToSd = nullptr
+        bool* outPersistedToSd = nullptr,
+        bool* outYieldedForWebUi = nullptr
     );
     bool playLocalSdDmdzOnce(
         const char* localSdPath,
@@ -627,7 +629,8 @@ private:
         uint16_t expectedH,
         uint32_t configuredStreamMs,
         uint32_t preDwellWaitMs,
-        uint32_t dwellStartedAtMs
+        uint32_t dwellStartedAtMs,
+        bool* outYieldedForWebUi = nullptr
     );
     static void deleteAllShowcaseQueueHttp(
         const char* resolvedServerUrl,
@@ -667,9 +670,11 @@ private:
     );
 
     engines::SyncBannerDeferralState m_bannerDeferral{};
+    engines::SyncPresenterRecoveryState m_presenterRecovery{};
 
     bool tryPlayMarqueePath(const char* path, uint32_t reqId = 0U);
-    void showCyanTitleBanner(const char* primaryTitle, const char* fallbackName);
+    void showCyanTitleBanner(const char* primaryTitle, const char* fallbackName, bool preserveActiveMarqueePath = false);
+    void restoreActivePresenterOrFallback(bool tryMarqueeFirst);
     void prepareOrDeferCyanTitleBanner(
         const char* primaryTitle,
         const char* fallbackName,

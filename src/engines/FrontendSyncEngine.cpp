@@ -1334,6 +1334,8 @@ void FrontendSyncEngine::begin() {
     m_activeBannerTitle[0] = '\0';
     m_activeBannerFallback[0] = '\0';
     m_bannerDeferral.reset();
+    m_presenterRecovery.reset();
+    m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     m_wasShowingInGame = false;
     m_remoteSyncDispatched = false;
     lastReconnectAttempt = 0;
@@ -1440,6 +1442,8 @@ void FrontendSyncEngine::stop() {
     m_offlineGifFallbackPending.store(false, std::memory_order_release);
     resetOfflineShowcaseCycle(false);
     m_bannerDeferral.reset();
+    m_presenterRecovery.reset();
+    m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     m_wasShowingInGame = false;
     m_wasExternalConnected = false;
 
@@ -1676,16 +1680,69 @@ bool FrontendSyncEngine::loop() {
     updateSyncCardCycle();
     updateOfflineShowcaseCycle();
 
-    // Restore static PNG marquee cleanly onto shared surface when InGameShowcase yields back (`once` / `alternating`)
-    bool showingInGame = wantsInGameShowcaseDisplay();
-    if (m_wasShowingInGame && !showingInGame && isGamePlaying && gif &&
+    // Unified FrontendSync self-healing guard:
+    // 1. Wait until InGameShowcase has actually disengaged (`!isDisplayEngaged()`) before restoring a static PNG marquee.
+    // 2. If both GifEngine and MessageEngine went inactive while a game/system is active (e.g. non-preemptive
+    //    `WEBUI_SYNC` eviction on `esp32dev`, or a transient SD/RAM reopen failure after Showcase/Celebration),
+    //    immediately restore the active marquee (or 3D arcade fallback banner with scheduled retry) so Rotation/Clock
+    //    can NEVER take over the panel while Console Sync is active.
+    // 3. Resume any In-Game Showcase cycle interrupted by `WebUiYield` once the WebUI window closes.
+    const bool inGameBusy = wantsInGameShowcaseDisplay() ||
+                            (m_inGameEngine && m_inGameEngine->isDisplayEngaged());
+    bool blockedBySystemWindow = false;
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (!syncHasPsram()) {
+        blockedBySystemWindow = WebUiSyncEngine::isRequested() ||
+                                WebUiSyncEngine::isReadyForServing() ||
+                                NetworkBudget::isOtaUpdateActive();
+    }
+#endif
+
+    if (m_wasShowingInGame && !inGameBusy && !blockedBySystemWindow && isGamePlaying && gif &&
         !m_offlineShowcaseState.isPlayingOfflineGif && m_activeMarqueePath[0] != '\0') {
         size_t pLen = strlen(m_activeMarqueePath);
         if (pLen > 4 && strcasecmp(m_activeMarqueePath + pLen - 4, ".png") == 0) {
-            gif->playGif(m_activeMarqueePath);
+            restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
         }
     }
-    m_wasShowingInGame = showingInGame;
+    if (!blockedBySystemWindow) {
+        m_wasShowingInGame = inGameBusy;
+    }
+
+    if (isGamePlaying && !hasPendingEvent && !m_hasPendingNetArt && !blockedBySystemWindow && !inGameBusy) {
+        const uint32_t nowHealMs = millis();
+        const bool gifActive = (gif && gif->isActive());
+        const bool msgActive = (message && message->isActive());
+        (void)engines::SyncPresenterRecoveryState::recoverOrphanedOfflineGif(
+            m_offlineShowcaseState,
+            gifActive,
+            nowHealMs
+        );
+        const engines::SyncPresenterRecoveryAction healAction = m_presenterRecovery.evaluateTick(
+            nowHealMs,
+            isGamePlaying,
+            hasPendingEvent || m_hasPendingNetArt,
+            blockedBySystemWindow,
+            inGameBusy,
+            gifActive || msgActive,
+            m_activeMarqueePath[0] != '\0'
+        );
+        if (healAction == engines::SyncPresenterRecoveryAction::RestoreMarqueeOrBanner) {
+            restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
+        } else if (healAction == engines::SyncPresenterRecoveryAction::RetryMarqueeFromBanner &&
+                   m_activeMarqueePath[0] != '\0') {
+            if (!tryPlayMarqueePath(m_activeMarqueePath)) {
+                LOGW("RetroFrontend", "Retry marquee reopen failed for %s; keeping 3D banner.", m_activeMarqueePath);
+            }
+        }
+
+        const uint32_t yieldedTok = m_webUiYieldedJobToken.load(std::memory_order_acquire);
+        if (yieldedTok != 0U && yieldedTok == m_playSessionToken.load(std::memory_order_acquire)) {
+            m_webUiYieldedJobToken.store(0U, std::memory_order_release);
+            m_workerWakeLatch.store(true, std::memory_order_seq_cst);
+            ensureShowcaseWorkerRunning();
+        }
+    }
 
     if (m_transportConfigured) {
         if (internalBroker) {
@@ -2263,6 +2320,7 @@ void FrontendSyncEngine::startInGameShowcaseSession(
     m_wantsInGameDisplay.store(false, std::memory_order_release);
     m_readyWakeupHint.store(false, std::memory_order_release);
     m_offlineGifFallbackPending.store(false, std::memory_order_release);
+    m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     if (m_inGameEngine) {
         m_inGameEngine->clearFrame();
     }
@@ -2290,6 +2348,7 @@ void FrontendSyncEngine::cancelInGameShowcaseSession(bool allowWorkerSpawn) {
     m_wantsInGameDisplay.store(false, std::memory_order_release);
     m_readyWakeupHint.store(false, std::memory_order_release);
     m_offlineGifFallbackPending.store(false, std::memory_order_release);
+    m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     if (!m_remoteSyncDispatched && !m_localDmdzSessionActive) {
         return;
     }
@@ -2428,8 +2487,12 @@ bool FrontendSyncEngine::streamReadyItemOnce(
     uint16_t expectedH,
     uint32_t configuredStreamMs,
     const char* persistSdTargetPath,
-    bool* outPersistedToSd
+    bool* outPersistedToSd,
+    bool* outYieldedForWebUi
 ) {
+    if (outYieldedForWebUi) {
+        *outYieldedForWebUi = false;
+    }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!resolvedServerUrl || !itemId || itemId[0] == '\0' || !m_inGameEngine) return false;
     if (!ensureStreamScratchAllocated()) {
@@ -2455,15 +2518,17 @@ bool FrontendSyncEngine::streamReadyItemOnce(
         FrontendSyncEngine* self;
         uint32_t expectedToken;
         bool hasPsram;
-    } cbCtx{this, jobToken, hasPsram};
+        bool yieldedForWebUi;
+    } cbCtx{this, jobToken, hasPsram, false};
 
     auto checkStopFn = [](void* rawCtx) -> net::StreamStopReason {
-        const auto* c = static_cast<const StreamCallbackCtx*>(rawCtx);
+        auto* c = static_cast<StreamCallbackCtx*>(rawCtx);
         if (c->self->m_workerStopRequested.load(std::memory_order_acquire) ||
             c->self->m_playSessionToken.load(std::memory_order_acquire) != c->expectedToken) {
             return net::StreamStopReason::Deactivated;
         }
         if (!c->hasPsram && WebUiSyncEngine::isRequested()) {
+            c->yieldedForWebUi = true;
             return net::StreamStopReason::WebUiYield;
         }
         return net::StreamStopReason::Continue;
@@ -2500,7 +2565,11 @@ bool FrontendSyncEngine::streamReadyItemOnce(
         }
     };
 
-    return m_inGameEngine->streamPlayer().runStreamSession(runOpts);
+    const bool ok = m_inGameEngine->streamPlayer().runStreamSession(runOpts);
+    if (outYieldedForWebUi) {
+        *outYieldedForWebUi = cbCtx.yieldedForWebUi;
+    }
+    return ok;
 #else
     (void)resolvedServerUrl;
     (void)syncClientId;
@@ -2524,8 +2593,12 @@ bool FrontendSyncEngine::playLocalSdDmdzOnce(
     uint16_t expectedH,
     uint32_t configuredStreamMs,
     uint32_t preDwellWaitMs,
-    uint32_t dwellStartedAtMs
+    uint32_t dwellStartedAtMs,
+    bool* outYieldedForWebUi
 ) {
+    if (outYieldedForWebUi) {
+        *outYieldedForWebUi = false;
+    }
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!localSdPath || localSdPath[0] == '\0' || !m_inGameEngine) {
         return false;
@@ -2537,15 +2610,17 @@ bool FrontendSyncEngine::playLocalSdDmdzOnce(
         FrontendSyncEngine* self;
         uint32_t expectedToken;
         bool hasPsram;
-    } cbCtx{this, jobToken, hasPsram};
+        bool yieldedForWebUi;
+    } cbCtx{this, jobToken, hasPsram, false};
 
     auto checkStopFn = [](void* rawCtx) -> net::StreamStopReason {
-        const auto* c = static_cast<const LocalCallbackCtx*>(rawCtx);
+        auto* c = static_cast<LocalCallbackCtx*>(rawCtx);
         if (c->self->m_workerStopRequested.load(std::memory_order_acquire) ||
             c->self->m_playSessionToken.load(std::memory_order_acquire) != c->expectedToken) {
             return net::StreamStopReason::Deactivated;
         }
         if (!c->hasPsram && WebUiSyncEngine::isRequested()) {
+            c->yieldedForWebUi = true;
             return net::StreamStopReason::WebUiYield;
         }
         return net::StreamStopReason::Continue;
@@ -2575,7 +2650,11 @@ bool FrontendSyncEngine::playLocalSdDmdzOnce(
         }
     };
 
-    return m_inGameEngine->streamPlayer().runLocalSdSession(localSdPath, runOpts);
+    const bool ok = m_inGameEngine->streamPlayer().runLocalSdSession(localSdPath, runOpts);
+    if (outYieldedForWebUi) {
+        *outYieldedForWebUi = cbCtx.yieldedForWebUi;
+    }
+    return ok;
 #else
     (void)localSdPath;
     (void)jobToken;
@@ -2881,6 +2960,11 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
             }
 
             if (job.active && wcfg.ingameShowcaseEnabled && job.game[0] != '\0') {
+                if (!hasPsram && (WebUiSyncEngine::isRequested() || WebUiSyncEngine::isReadyForServing())) {
+                    m_webUiYieldedJobToken.store(job.token, std::memory_order_release);
+                    lastProcessedJobToken = 0U;
+                    return;
+                }
                 auto computeEstStreamMs = [](const WorkerConfigSlot& cfg) -> uint32_t {
                     uint32_t est =
                         (cfg.includeCardIntro ? 8000U : 0U) +
@@ -2900,9 +2984,11 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                     if (core::drawing::DmdMediaMeta::hasDmdzExtension(offlinePath)) {
                         bool firstCycle = true;
                         bool anyCycleSucceeded = false;
+                        bool yieldedForWebUi = false;
                         while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                m_playSessionToken.load(std::memory_order_acquire) == job.token) {
                             const uint32_t estStreamMs = computeEstStreamMs(wcfg);
+                            bool cycleWebUiYield = false;
                             const bool playedOk = playLocalSdDmdzOnce(
                                 offlinePath,
                                 job.token,
@@ -2910,12 +2996,17 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 targetH,
                                 estStreamMs,
                                 firstCycle ? 3500U : 0U,
-                                firstCycle ? job.gameStartedMs : 0U
+                                firstCycle ? job.gameStartedMs : 0U,
+                                &cycleWebUiYield
                             );
                             if (playedOk) {
                                 anyCycleSucceeded = true;
                             }
                             firstCycle = false;
+                            if (cycleWebUiYield) {
+                                yieldedForWebUi = true;
+                                break;
+                            }
                             if (!playedOk ||
                                 m_workerStopRequested.load(std::memory_order_acquire) ||
                                 m_playSessionToken.load(std::memory_order_acquire) != job.token) {
@@ -2931,7 +3022,14 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                        m_playSessionToken.load(std::memory_order_acquire) == job.token &&
                                        (millis() - pauseT0) < pauseMs) {
+                                    if (!hasPsram && (WebUiSyncEngine::isRequested() || WebUiSyncEngine::isReadyForServing())) {
+                                        yieldedForWebUi = true;
+                                        break;
+                                    }
                                     vTaskDelay(pdMS_TO_TICKS(50));
+                                }
+                                if (yieldedForWebUi) {
+                                    break;
                                 }
                                 continue;
                             } else {
@@ -2939,6 +3037,13 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                             }
                         }
                         freeStreamBuffersSafely();
+                        if (yieldedForWebUi &&
+                            !m_workerStopRequested.load(std::memory_order_acquire) &&
+                            m_playSessionToken.load(std::memory_order_acquire) == job.token) {
+                            m_webUiYieldedJobToken.store(job.token, std::memory_order_release);
+                            lastProcessedJobToken = 0U;
+                            return true;
+                        }
                         if (!anyCycleSucceeded &&
                             !m_workerStopRequested.load(std::memory_order_acquire) &&
                             m_playSessionToken.load(std::memory_order_acquire) == job.token) {
@@ -3209,12 +3314,14 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 }
 
                                 bool savedOnSdThisSession = false;
+                                bool yieldedForWebUi = false;
                                 // Stream ready item according to configured cycle mode (`once`, `loop`, `alternating`)
                                 while (readyItemId[0] != '\0' &&
                                        !m_workerStopRequested.load(std::memory_order_acquire) &&
                                        m_playSessionToken.load(std::memory_order_acquire) == job.token) {
                                     const uint32_t estStreamMs = computeEstStreamMs(wcfg);
                                     bool playedOk = false;
+                                    bool cycleWebUiYield = false;
                                     if (savedOnSdThisSession && finalPersistPath[0] != '\0') {
                                         playedOk = playLocalSdDmdzOnce(
                                             finalPersistPath,
@@ -3223,7 +3330,8 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                             targetH,
                                             estStreamMs,
                                             0U,
-                                            0U
+                                            0U,
+                                            &cycleWebUiYield
                                         );
                                     } else {
                                         bool persistedNow = false;
@@ -3236,12 +3344,17 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                             targetH,
                                             estStreamMs,
                                             (finalPersistPath[0] != '\0') ? finalPersistPath : nullptr,
-                                            &persistedNow
+                                            &persistedNow,
+                                            &cycleWebUiYield
                                         );
                                         if (persistedNow) {
                                             savedOnSdThisSession = true;
                                             cleanupActiveQueue();
                                         }
+                                    }
+                                    if (cycleWebUiYield) {
+                                        yieldedForWebUi = true;
+                                        break;
                                     }
                                     if (!playedOk ||
                                         m_workerStopRequested.load(std::memory_order_acquire) ||
@@ -3260,7 +3373,14 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                         while (!m_workerStopRequested.load(std::memory_order_acquire) &&
                                                m_playSessionToken.load(std::memory_order_acquire) == job.token &&
                                                (millis() - pauseT0) < pauseMs) {
+                                            if (!hasPsram && (WebUiSyncEngine::isRequested() || WebUiSyncEngine::isReadyForServing())) {
+                                                yieldedForWebUi = true;
+                                                break;
+                                            }
                                             vTaskDelay(pdMS_TO_TICKS(50));
+                                        }
+                                        if (yieldedForWebUi) {
+                                            break;
                                         }
                                         continue;
                                     } else {
@@ -3270,6 +3390,12 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 }
                                 cleanupActiveQueue();
                                 freeStreamBuffersSafely();
+                                if (yieldedForWebUi &&
+                                    !m_workerStopRequested.load(std::memory_order_acquire) &&
+                                    m_playSessionToken.load(std::memory_order_acquire) == job.token) {
+                                    m_webUiYieldedJobToken.store(job.token, std::memory_order_release);
+                                    lastProcessedJobToken = 0U;
+                                }
                             }
                         }
                     }
@@ -3429,11 +3555,7 @@ void FrontendSyncEngine::resetOfflineShowcaseCycle(bool restoreMarqueeIfPlaying)
     m_offlineShowcaseState = engines::OfflineShowcaseCycleState{};
     m_offlineShowcaseGifPath[0] = '\0';
     if (restoreMarqueeIfPlaying && wasPlayingOffline && isGamePlaying) {
-        if (m_activeMarqueePath[0] != '\0' && gif) {
-            (void)gif->playGif(m_activeMarqueePath);
-        } else if (m_activeBannerTitle[0] != '\0' || m_activeBannerFallback[0] != '\0') {
-            showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
-        }
+        restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
     }
 }
 
@@ -3464,17 +3586,16 @@ void FrontendSyncEngine::updateOfflineShowcaseCycle() {
             }
             LOGI("RetroFrontend", "Playing Offline In-Game Showcase GIF: %s", m_offlineShowcaseGifPath);
         } else {
-            LOGW("RetroFrontend", "Failed to open Offline Showcase GIF %s; keeping marquee.", m_offlineShowcaseGifPath);
+            LOGW("RetroFrontend", "Failed to open Offline Showcase GIF %s; restoring marquee.", m_offlineShowcaseGifPath);
             m_offlineShowcaseState.hasOfflineGif = false;
             m_offlineShowcaseState.isPlayingOfflineGif = false;
+            restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
         }
     } else if (action == engines::OfflineShowcaseCycleAction::RestoreMarquee) {
         if (m_activeMarqueePath[0] != '\0') {
             LOGI("RetroFrontend", "Offline Showcase cycle completed; restoring marquee %s", m_activeMarqueePath);
-            (void)gif->playGif(m_activeMarqueePath);
-        } else {
-            showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback);
         }
+        restoreActivePresenterOrFallback(/*tryMarqueeFirst=*/true);
     }
 }
 
@@ -3590,16 +3711,24 @@ bool FrontendSyncEngine::tryPlayMarqueePath(const char* path, uint32_t reqId) {
     }
     copySafeCStr(m_activeMarqueePath, sizeof(m_activeMarqueePath), path);
     m_bannerDeferral.onMarqueeDisplayed();
+    m_presenterRecovery.onMarqueeDisplayed();
     if (message) {
         message->deactivate();
     }
     return true;
 }
 
-void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const char* fallbackName) {
+void FrontendSyncEngine::showCyanTitleBanner(
+    const char* primaryTitle,
+    const char* fallbackName,
+    bool preserveActiveMarqueePath
+) {
     copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), primaryTitle ? primaryTitle : "");
     copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), fallbackName ? fallbackName : "");
-    m_activeMarqueePath[0] = '\0';
+    if (!preserveActiveMarqueePath) {
+        m_activeMarqueePath[0] = '\0';
+        m_presenterRecovery.reset();
+    }
 
     if (gif) {
         gif->stop();
@@ -3616,6 +3745,23 @@ void FrontendSyncEngine::showCyanTitleBanner(const char* primaryTitle, const cha
     }
 
     message->displayArcadeMarquee(clean, 0);
+}
+
+void FrontendSyncEngine::restoreActivePresenterOrFallback(bool tryMarqueeFirst) {
+    if (!isGamePlaying) {
+        return;
+    }
+    evictHostRotationBeforeSync();
+    if (tryMarqueeFirst && m_activeMarqueePath[0] != '\0') {
+        if (tryPlayMarqueePath(m_activeMarqueePath)) {
+            return;
+        }
+        LOGW("RetroFrontend", "Marquee reopen failed for %s; holding 3D banner and scheduling retry.", m_activeMarqueePath);
+        m_presenterRecovery.armRetry(millis());
+        showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback, /*preserveActiveMarqueePath=*/true);
+        return;
+    }
+    showCyanTitleBanner(m_activeBannerTitle, m_activeBannerFallback, /*preserveActiveMarqueePath=*/false);
 }
 
 void FrontendSyncEngine::prepareOrDeferCyanTitleBanner(
@@ -4005,6 +4151,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
 
     isGamePlaying = true;
     waitingDisplayed = false;
+    m_presenterRecovery.reset();
     copySafeCStr(m_activeCleanSystem, sizeof(m_activeCleanSystem), cleanSystem.c_str());
     copySafeCStr(m_activeBannerTitle, sizeof(m_activeBannerTitle), titleRaw);
     copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), gameRaw);
@@ -4089,6 +4236,7 @@ void FrontendSyncEngine::handleGameEvent(const String& jsonPayload, uint32_t req
         LOGI("RetroFrontend", "Playing cached Pixelcade art: %s", foundArtPath);
         return;
     }
+    m_activeMarqueePath[0] = '\0';
 
     const bool primaryEmpty = primaryFolder.isEmpty() ||
         isMissingCatalogHashCached(hashArtKey("_catalog", primaryFolder.c_str()));
@@ -4126,6 +4274,9 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
     evictHostRotationBeforeSync();
     isGamePlaying = true;
     waitingDisplayed = false;
+    m_presenterRecovery.reset();
+    m_activeBannerTitle[0] = '\0';
+    copySafeCStr(m_activeBannerFallback, sizeof(m_activeBannerFallback), systemId.c_str());
 
     char sysStem[96] = "";
     String cleanedSys = cleanSystemName(systemId);
@@ -4189,6 +4340,7 @@ void FrontendSyncEngine::handleSystemEvent(const String& systemId, uint32_t reqI
         LOGI("RetroFrontend", "Playing cached Pixelcade system art: %s", foundArtPath);
         return;
     }
+    m_activeMarqueePath[0] = '\0';
 
     const uint32_t negHash = hashArtKey("console", canonicalStem[0] != '\0' ? canonicalStem : systemId.c_str());
     const bool knownNoArt = isMissingArtHashCached(negHash);

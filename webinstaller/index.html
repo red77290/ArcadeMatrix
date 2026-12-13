@@ -2024,8 +2024,54 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.3.24",
+      latest_version: "v4.3.25",
       posts: [
+        {
+          version: "v4.3.25",
+          date: "2026-12-13",
+          tags: ["FIX"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.3.25",
+          title: {
+            en: "Console Sync Self-Healing Lock & Seamless Post-WebUI Showcase Resume",
+            fr: "Verrouillage Auto-Réparateur de la Synchro Console & Reprise Showcase Post-WebUI",
+            es: "Bloqueo Autorreparador de Sincronización de Consola y Reanudación Showcase Post-WebUI"
+          },
+          summary: {
+            en: "Prevents Console Sync from unexpectedly dropping back to the idle Clock when staying on a game (after In-Game Showcase / Offline Showcase / Celebration transitions or non-preemptive WEBUI_SYNC evictions on esp32dev), and cleanly resumes interrupted Showcase cycles with zero impact on rapid menu browsing latency.",
+            fr: "Empêche la synchro console de retomber inopinément sur l'horloge en restant sur un jeu (après une vidéo Showcase / carte High-Score / célébration ou une fenêtre WEBUI_SYNC sur esp32dev), et reprend proprement les cycles Showcase interrompus sans aucun impact sur la réactivité de navigation.",
+            es: "Evita que la sincronización de consola vuelva inesperadamente al reloj al permanecer en un juego (tras vídeos Showcase / tarjetas / celebraciones o ventanas WEBUI_SYNC en esp32dev) y reanuda los ciclos Showcase interrumpidos sin afectar a la reactividad de navegación."
+          },
+          before_after: {
+            before: {
+              en: "On esp32dev, a non-preemptive WEBUI_SYNC window or a transient SD/RAM reopen failure after an In-Game Showcase video/card could leave GifEngine stopped, causing DisplayArbiter to fall back to idle Rotation (Clock) until the next MQTT event and halting alternating Showcase cycles.",
+              fr: "Sur esp32dev, une fenêtre WEBUI_SYNC ou un échec ponctuel de réouverture SD/RAM après une vidéo/carte Showcase pouvait laisser GifEngine arrêté, faisant retomber l'écran sur l'horloge jusqu'au prochain événement MQTT et stoppant les cycles Showcase en cours de partie.",
+              es: "En esp32dev, una ventana WEBUI_SYNC o un fallo puntual al reabrir la SD/RAM tras un vídeo/tarjeta Showcase podía dejar GifEngine detenido, haciendo volver el panel al reloj hasta el siguiente evento MQTT y deteniendo los ciclos Showcase."
+            },
+            after: {
+              en: "FrontendSync now enforces a zero-allocation O(1) self-healing lock: any lost marquee is immediately restored (or held by the 3D arcade banner with automatic retries) with 0 ms clock flash and 0 ms browsing overhead, while High-Score/RA cards and Showcase cycles resume automatically after WEBUI_SYNC.",
+              fr: "FrontendSync garantit désormais un verrou auto-réparateur O(1) sans allocation : tout marquee perdu est restauré instantanément (ou remplacé par la bannière arcade 3D avec tentatives automatiques) avec 0 ms de flash horloge et 0 impact en navigation, tandis que les cartes High-Score/RA et cycles Showcase reprennent automatiquement après WEBUI_SYNC.",
+              es: "FrontendSync aplica ahora un bloqueo autorreparador O(1) sin asignaciones: cualquier marquesina perdida se restaura al instante (o se mantiene el banner arcade 3D con reintentos automáticos) sin volver al reloj ni frenar la navegación, y las tarjetas High-Score/RA y ciclos Showcase se reanudan tras WEBUI_SYNC."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX (Never Drop to Clock in Console Sync) — Adds `SyncPresenterRecoveryState` in `FrontendSyncEngine::loop()` and waits for `!InGameShowcaseEngine::isDisplayEngaged()` before restoring static PNG marquees, eliminating every unchecked `(void)gif->playGif()` path.",
+              "FIX (Seamless Post-`WEBUI_SYNC` Showcase & Offline GIF Resume) — Tracks `WebUiYield` interruptions (`m_webUiYieldedJobToken`) and recovers orphaned offline Showcase GIF states (`recoverOrphanedOfflineGif`) so `alternating`/`loop` Showcase videos and High-Score/RA cards resume cleanly.",
+              "PERF (Zero Browsing Latency Regression) — Recovery checks are `O(1)` stack booleans bypassed whenever a navigation event or artwork job is pending, preserving `< 45 ms` rapid wheel browsing reactivity on `esp32dev`."
+            ],
+            fr: [
+              "FIX (Zéro Retour Inopiné à l'Horloge en Synchro Console) — Ajoute `SyncPresenterRecoveryState` dans `FrontendSyncEngine::loop()` et attend `!InGameShowcaseEngine::isDisplayEngaged()` avant de restaurer les marquees PNG, en supprimant tous les appels `(void)gif->playGif()` non vérifiés.",
+              "FIX (Reprise Propre Showcase & GIF Offline après `WEBUI_SYNC`) — Suit les interruptions `WebUiYield` (`m_webUiYieldedJobToken`) et répare les états GIF offline orphelins (`recoverOrphanedOfflineGif`) afin que vidéos Showcase et cartes High-Score/RA reprennent normalement en mode `alternating`/`loop`.",
+              "PERF (Zéro Régression sur la Réactivité de Navigation) — Contrôle `O(1)` sans allocation court-circuité dès qu'un événement de navigation est en attente, préservant la navigation rapide `< 45 ms` sur `esp32dev`."
+            ],
+            es: [
+              "FIX (Sin Retorno Inesperado al Reloj en Modo Sincro) — Añade `SyncPresenterRecoveryState` en `FrontendSyncEngine::loop()` y espera a `!InGameShowcaseEngine::isDisplayEngaged()` antes de restaurar marquesinas PNG, eliminando llamadas `(void)gif->playGif()` sin comprobar.",
+              "FIX (Reanudación Showcase y GIF Offline tras `WEBUI_SYNC`) — Registra interrupciones `WebUiYield` (`m_webUiYieldedJobToken`) y recupera ciclos GIF offline huérfanos (`recoverOrphanedOfflineGif`) para que vídeos Showcase y tarjetas High-Score/RA continúen en modo `alternating`/`loop`.",
+              "PERF (Cero Regresión en Navegación) — Comprobaciones `O(1)` sin asignaciones desactivadas durante la navegación rápida, manteniendo `< 45 ms` de respuesta en `esp32dev`."
+            ]
+          }
+        },
         {
           version: "v4.3.24",
           date: "2026-12-12",

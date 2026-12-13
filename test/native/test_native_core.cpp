@@ -6784,6 +6784,113 @@ void test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract(void) {
     TEST_ASSERT_TRUE(msgCpp.find("m_arcade3dStyle = false;") != std::string::npos);
 }
 
+void test_frontend_sync_presenter_self_heal_and_webui_yield_resume(void) {
+    using engines::OfflineShowcaseCycleAction;
+    using engines::OfflineShowcaseCycleState;
+    using engines::PixelcadeArtResolver;
+    using engines::SyncPresenterRecoveryAction;
+    using engines::SyncPresenterRecoveryState;
+
+    SyncPresenterRecoveryState rec{};
+
+    // 1. Zero-overhead no-op while idle, during wheel browsing, while WEBUI_SYNC/OTA holds panel,
+    //    while InGameShowcase is busy, or while a presenter is already active.
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, false, false, false, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, true, false, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, true, false, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, false, true, false, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(1000U, true, false, false, false, true, true))
+    );
+
+    // 2. Immediate self-heal when WEBUI_SYNC or a failed resume leaves both GifEngine and MessageEngine inactive
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RestoreMarqueeOrBanner),
+        static_cast<uint8_t>(rec.evaluateTick(3500U, true, false, false, false, false, true))
+    );
+
+    // 3. Transient marquee reopen failure falls back to 3D banner (hasActivePresenter == true) and retries up to 3x
+    rec.armRetry(3500U);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(4999U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(5000U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(6500U, true, false, false, false, true, true))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::RetryMarqueeFromBanner),
+        static_cast<uint8_t>(rec.evaluateTick(8000U, true, false, false, false, true, true))
+    );
+    // Exhausted retries stop hammering SD while keeping 3D banner active
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(12000U, true, false, false, false, true, true))
+    );
+
+    // 4. Success or new navigation event immediately clears pending retries (zero interference with wheel browsing)
+    rec.armRetry(12000U);
+    rec.onMarqueeDisplayed();
+    TEST_ASSERT_EQUAL_UINT8(0U, rec.retriesRemaining);
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(SyncPresenterRecoveryAction::None),
+        static_cast<uint8_t>(rec.evaluateTick(20000U, true, false, false, false, true, true))
+    );
+    rec.armRetry(20000U);
+    rec.reset();
+    TEST_ASSERT_EQUAL_UINT8(0U, rec.retriesRemaining);
+
+    // 5. Orphaned offline Showcase GIF recovery after WEBUI_SYNC eviction lets alternating/loop cycles resume
+    OfflineShowcaseCycleState off{};
+    off.hasOfflineGif = true;
+    off.gameStartedAtMs = 1000U;
+    off.isPlayingOfflineGif = true;
+    off.completedOnce = true;
+    TEST_ASSERT_FALSE(SyncPresenterRecoveryState::recoverOrphanedOfflineGif(off, true, 15000U));
+    TEST_ASSERT_TRUE(off.isPlayingOfflineGif);
+    TEST_ASSERT_TRUE(SyncPresenterRecoveryState::recoverOrphanedOfflineGif(off, false, 15000U));
+    TEST_ASSERT_FALSE(off.isPlayingOfflineGif);
+    TEST_ASSERT_EQUAL_UINT32(15000U, off.lastCycleEndedMs);
+    // After alternating marquee interval (10 s), offline Showcase GIF resumes cleanly!
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::None),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(off, 24999U, 0U, true, false, "alternating", 10U))
+    );
+    TEST_ASSERT_EQUAL_UINT8(
+        static_cast<uint8_t>(OfflineShowcaseCycleAction::StartOfflineGif),
+        static_cast<uint8_t>(PixelcadeArtResolver::stepOfflineShowcaseCycle(off, 25000U, 0U, true, false, "alternating", 10U))
+    );
+
+    // 6. Structural wiring in FrontendSyncEngine.cpp: zero unchecked `(void)gif->playGif(m_activeMarqueePath)`,
+    //    disengaged InGameShowcase check, self-healing loop guard, and WebUiYield Showcase resume token.
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+    TEST_ASSERT_TRUE(syncCpp.find("(void)gif->playGif(m_activeMarqueePath)") == std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_inGameEngine->isDisplayEngaged()") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_presenterRecovery.evaluateTick(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("SyncPresenterRecoveryState::recoverOrphanedOfflineGif(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("restoreActivePresenterOrFallback(") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_webUiYieldedJobToken.store(job.token, std::memory_order_release)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t yieldedTok = m_webUiYieldedJobToken.load(std::memory_order_acquire);") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -6914,6 +7021,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4321_rotation_eviction_gnews_tls_isolation_overlay_gate_and_webui_priority);
     RUN_TEST(test_v4322_universal_builtin_system_maps_fast_path_zero_ram_cache);
     RUN_TEST(test_arcade_3d_bicolor_fallback_marquee_metrics_and_contract);
+    RUN_TEST(test_frontend_sync_presenter_self_heal_and_webui_yield_resume);
 
     return UNITY_END();
 }

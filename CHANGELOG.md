@@ -4,6 +4,15 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.25] - 2026-12-13
+
+### Fixed
+- **Zero-Clock-Fallback Self-Healing in Console Sync (`FrontendSyncEngine` + `PixelcadeArtResolver`)**:
+  - Eliminated unexpected fallback to idle Rotation/Clock when staying on a game for an extended period on `esp32dev` (non-PSRAM) and ESP32-S3:
+    1. Waits until `InGameShowcaseEngine` has genuinely disengaged (`!isDisplayEngaged()`) before restoring a static `.png` marquee, and routes every post-Showcase / Offline-Showcase marquee restore through `restoreActivePresenterOrFallback()` instead of unchecked `(void)gif->playGif()` calls.
+    2. Adds a zero-allocation `SyncPresenterRecoveryState` guard in `FrontendSyncEngine::loop()` (`O(1)` stack booleans with zero wheel-browsing latency impact): if both `GifEngine` and `MessageEngine` become inactive while a game/system is active (e.g. non-preemptive `WEBUI_SYNC` eviction on `esp32dev` or transient SD/RAM reopen contention after Showcase/Celebration), immediately restores the active marquee or falls back to the 3D arcade banner while scheduling up to 3 bounded marquee reopen retries (`1.5 s` interval).
+    3. Recovers orphaned Offline Showcase GIF cycles (`recoverOrphanedOfflineGif`) and resumes `WebUiYield`-interrupted `.dmdz`/live In-Game Showcase sessions (`m_webUiYieldedJobToken`) once `WEBUI_SYNC` completes, so High-Score/RetroAchievements cards and Showcase cycles continue normally in `alternating` / `loop` modes.
+
 ## [4.3.24] - 2026-12-12
 
 ### Fixed
