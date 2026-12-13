@@ -46,67 +46,28 @@ const char* I18n::getWeatherDayLabel(int dayOfWeek, bool isToday, bool isTomorro
 }
 
 const char* I18n::getWeatherDayLabel(int dayOfWeek, bool isToday, bool isTomorrow, Lang l) {
-    if (isToday) {
-        switch (l) {
-            case Lang::EN: return "TODAY";
-            case Lang::ES: return "HOY";
-            default: return "AUJ.";
-        }
-    }
-    if (isTomorrow) {
-        switch (l) {
-            case Lang::EN: return "TOM.";
-            case Lang::ES: return "MAÑ.";
-            default: return "DEM.";
-        }
-    }
-    
-    switch (l) {
-        case Lang::EN: {
-            static const char* enDays[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-            return enDays[dayOfWeek % 7];
-        }
-        case Lang::ES: {
-            static const char* esDays[] = {"DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"};
-            return esDays[dayOfWeek % 7];
-        }
-        default: {
-            static const char* frDays[] = {"DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"};
-            return frDays[dayOfWeek % 7];
-        }
-    }
+    if (isToday) return (l == Lang::EN) ? "TODAY" : (l == Lang::ES) ? "HOY" : "AUJ.";
+    if (isTomorrow) return (l == Lang::EN) ? "TOM." : (l == Lang::ES) ? "MAÑ." : "DEM.";
+    static const char* const kDays[3][7] = {
+        {"DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"},
+        {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"},
+        {"DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"},
+    };
+    const int li = (l == Lang::EN) ? 1 : (l == Lang::ES) ? 2 : 0;
+    return kDays[li][dayOfWeek % 7];
 }
 
 // Long forms for wide panels. Accented capitals are avoided because the built-in 5x7 font has none.
 const char* I18n::getWeatherDayLabelLong(int dayOfWeek, bool isToday, bool isTomorrow, Lang l) {
-    if (isToday) {
-        switch (l) {
-            case Lang::EN: return "TODAY";
-            case Lang::ES: return "HOY";
-            default: return "AUJOURD'HUI";
-        }
-    }
-    if (isTomorrow) {
-        switch (l) {
-            case Lang::EN: return "TOMORROW";
-            case Lang::ES: return "MANANA";
-            default: return "DEMAIN";
-        }
-    }
-    switch (l) {
-        case Lang::EN: {
-            static const char* enDays[] = {"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"};
-            return enDays[dayOfWeek % 7];
-        }
-        case Lang::ES: {
-            static const char* esDays[] = {"DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"};
-            return esDays[dayOfWeek % 7];
-        }
-        default: {
-            static const char* frDays[] = {"DIMANCHE", "LUNDI", "MARDI", "MERCREDI", "JEUDI", "VENDREDI", "SAMEDI"};
-            return frDays[dayOfWeek % 7];
-        }
-    }
+    if (isToday) return (l == Lang::EN) ? "TODAY" : (l == Lang::ES) ? "HOY" : "AUJOURD'HUI";
+    if (isTomorrow) return (l == Lang::EN) ? "TOMORROW" : (l == Lang::ES) ? "MANANA" : "DEMAIN";
+    static const char* const kDays[3][7] = {
+        {"DIMANCHE", "LUNDI", "MARDI", "MERCREDI", "JEUDI", "VENDREDI", "SAMEDI"},
+        {"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"},
+        {"DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"},
+    };
+    const int li = (l == Lang::EN) ? 1 : (l == Lang::ES) ? 2 : 0;
+    return kDays[li][dayOfWeek % 7];
 }
 
 const char* I18n::getNowLabel(Lang l) {
@@ -265,40 +226,13 @@ const char* I18n::getGNewsStatusLabel(uint8_t status) {
 }
 
 const char* I18n::getGNewsStatusLabel(uint8_t status, Lang l) {
-    switch (status) {
-        case 1: // EMPTY_KEY
-            switch (l) {
-                case Lang::EN: return "API KEY REQUIRED";
-                case Lang::ES: return "CLAVE API REQUERIDA";
-                default: return "CLE API REQUISE";
-            }
-        case 2: // INVALID_KEY
-            switch (l) {
-                case Lang::EN: return "INVALID API KEY";
-                case Lang::ES: return "CLAVE API INVALIDA";
-                default: return "CLE API INVALIDE";
-            }
-        case 3: // RATE_LIMITED
-            switch (l) {
-                case Lang::EN: return "RATE LIMITED";
-                case Lang::ES: return "LIMITE SUPERADO";
-                default: return "LIMITE ATTEINTE";
-            }
-        case 4: // NETWORK_ERROR
-            switch (l) {
-                case Lang::EN: return "NETWORK ERROR";
-                case Lang::ES: return "ERROR DE RED";
-                default: return "ERREUR RESEAU";
-            }
-        case 5: // LOADING
-            switch (l) {
-                case Lang::EN: return "LOADING...";
-                case Lang::ES: return "CARGANDO...";
-                default: return "CHARGEMENT...";
-            }
-        default:
-            return "GNEWS LIVE";
-    }
+    if (status < 1U || status > 5U) return "GNEWS LIVE";
+    static const char* const kTbl[3][5] = {
+        {"CLE API REQUISE", "CLE API INVALIDE", "LIMITE ATTEINTE", "ERREUR RESEAU", "CHARGEMENT..."},
+        {"API KEY REQUIRED", "INVALID API KEY", "RATE LIMITED", "NETWORK ERROR", "LOADING..."},
+        {"CLAVE API REQUERIDA", "CLAVE API INVALIDA", "LIMITE SUPERADO", "ERROR DE RED", "CARGANDO..."},
+    };
+    return kTbl[langIdxFrEnEs(l)][status - 1U];
 }
 
 
@@ -307,27 +241,22 @@ const char* I18n::getGNewsStatusLabel(uint8_t status, Lang l) {
 // ---------------------------------------------------------------------------
 
 const char* I18n::getMonthLabel(int month0, Lang l) {
-    static const char* en[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-                                "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
-    static const char* fr[] = { "JANV", "FEVR", "MARS", "AVR", "MAI", "JUIN",
-                                "JUIL", "AOUT", "SEPT", "OCT", "NOV", "DEC" };
-    static const char* es[] = { "ENE", "FEB", "MAR", "ABR", "MAY", "JUN",
-                                "JUL", "AGO", "SEP", "OCT", "NOV", "DIC" };
-    int i = ((month0 % 12) + 12) % 12;
-    switch (l) {
-        case Lang::FR: return fr[i];
-        case Lang::ES: return es[i];
-        default: return en[i];
-    }
+    static const char* const kMon[3][12] = {
+        {"JANV", "FEVR", "MARS", "AVR", "MAI", "JUIN", "JUIL", "AOUT", "SEPT", "OCT", "NOV", "DEC"},
+        {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"},
+        {"ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"},
+    };
+    return kMon[langIdxFrEnEs(l)][((month0 % 12) + 12) % 12];
 }
 
 void I18n::getDateLine(int weekday, int month0, int day, Lang l, char* out, size_t outSize) {
     if (!out || outSize == 0) return;
-    static const char* enDays[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-    static const char* frDays[] = { "DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM" };
-    static const char* esDays[] = { "DOM", "LUN", "MAR", "MIE", "JUE", "VIE", "SAB" };
-    int wd = ((weekday % 7) + 7) % 7;
-    const char* dayName = (l == Lang::FR) ? frDays[wd] : (l == Lang::ES) ? esDays[wd] : enDays[wd];
+    static const char* const kDays[3][7] = {
+        {"DIM", "LUN", "MAR", "MER", "JEU", "VEN", "SAM"},
+        {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"},
+        {"DOM", "LUN", "MAR", "MIE", "JUE", "VIE", "SAB"},
+    };
+    const char* dayName = kDays[langIdxFrEnEs(l)][((weekday % 7) + 7) % 7];
     const char* monthName = getMonthLabel(month0, l);
     if (l == Lang::EN) {
         snprintf(out, outSize, "%s %s %d", dayName, monthName, day);   // month before the day

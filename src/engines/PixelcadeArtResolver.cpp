@@ -611,53 +611,33 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
         pushUniqueString(uniqueBase, *seed);
     }
 
-    struct SysAliasGroup {
-        const char* keysCsv;
-        const char* aliasesCsv;
-    };
-    static const SysAliasGroup kAliasGroups[] = {
-        { "snes,supernintendo,sfc,superfamicom", "Super Nintendo|Super Nintendo Entertainment System|- Super Nintendo" },
-        { "nes,famicom,fc", "Nintendo Entertainment System|3dnes" },
-        { "megadrive,genesis", "genesis|Genesis|Mega Drive|SEGA Genesis|- Genesis" },
-        { "mame,arcade,fbneo,fba", "arcade|Arcade|- Arcade|MAME|mame" },
-        { "n64,nintendo64", "Nintendo 64" },
-        { "gb,gameboy", "Game Boy" },
-        { "gba,gameboyadvance", "Game Boy Advance" },
-        { "gbc,gameboycolor", "Game Boy Color" },
-        { "psx,ps1,playstation", "PlayStation|Sony PlayStation" },
-        { "dreamcast", "Dreamcast|SEGA Dreamcast" },
-        { "saturn,segasaturn", "sega_saturn|Saturn|SEGA Saturn" },
-        { "neogeo,neogeocd", "Neo Geo|SNK Neo Geo" },
-        { "atari,atari2600,atari7800,atari5200,atari800,atarilynx,atarijaguar,atarist", "atari|Atari|Atari_2600|Atari 2600|Atari_7800|Atari 7800" },
-        { "mastersystem,sms", "Master System|SEGA Master System" },
-        { "gamegear,gg", "Game Gear|SEGA Game Gear" },
-        { "pcengine,tg16,pce", "NEC PC Engine|PC Engine" },
-        { "amiga,amiga500,amiga1200", "Commodore Amiga|Amiga" },
-        { "c64,commodore64", "COMMODORE_64|Commodore 64" },
-    };
-    for (const auto& grp : kAliasGroups) {
-        bool keyMatched = false;
-        const char* kc = grp.keysCsv;
-        while (*kc) {
-            const char* comma = strchr(kc, ',');
-            size_t klen = comma ? static_cast<size_t>(comma - kc) : strlen(kc);
-            if (sysLower.length() == klen && strncmp(sysLower.c_str(), kc, klen) == 0) {
-                keyMatched = true;
-                break;
-            }
-            kc = comma ? (comma + 1) : (kc + klen);
-        }
-        if (keyMatched) {
-            const char* ac = grp.aliasesCsv;
-            while (*ac) {
-                const char* bar = strchr(ac, '|');
-                String alias = bar
-                    ? String(ac).substring(0, static_cast<size_t>(bar - ac))
-                    : String(ac);
-                pushUniqueString(uniqueBase, alias);
-                ac = bar ? (bar + 1) : (ac + strlen(ac));
-            }
-            break;
+    static const char kAliasGroups[] =
+        "Super Nintendo|Super Nintendo Entertainment System|- Super Nintendo\0snes\0supernintendo\0sfc\0superfamicom\0\0"
+        "Nintendo Entertainment System|3dnes\0nes\0famicom\0fc\0\0"
+        "genesis|Genesis|Mega Drive|SEGA Genesis|- Genesis\0megadrive\0genesis\0\0"
+        "arcade|Arcade|- Arcade|MAME|mame\0mame\0arcade\0fbneo\0fba\0\0"
+        "Nintendo 64\0n64\0nintendo64\0\0"
+        "Game Boy\0gb\0gameboy\0\0"
+        "Game Boy Advance\0gba\0gameboyadvance\0\0"
+        "Game Boy Color\0gbc\0gameboycolor\0\0"
+        "PlayStation|Sony PlayStation\0psx\0ps1\0playstation\0\0"
+        "Dreamcast|SEGA Dreamcast\0dreamcast\0\0"
+        "sega_saturn|Saturn|SEGA Saturn\0saturn\0segasaturn\0\0"
+        "Neo Geo|SNK Neo Geo\0neogeo\0neogeocd\0\0"
+        "atari|Atari|Atari_2600|Atari 2600|Atari_7800|Atari 7800\0atari\0atari2600\0atari7800\0atari5200\0atari800\0atarilynx\0atarijaguar\0atarist\0\0"
+        "Master System|SEGA Master System\0mastersystem\0sms\0\0"
+        "Game Gear|SEGA Game Gear\0gamegear\0gg\0\0"
+        "NEC PC Engine|PC Engine\0pcengine\0tg16\0pce\0\0"
+        "Commodore Amiga|Amiga\0amiga\0amiga500\0amiga1200\0\0"
+        "COMMODORE_64|Commodore 64\0c64\0commodore64\0\0";
+    if (const char* ac = findInPackedGroups(kAliasGroups, sysLower.c_str(), false)) {
+        while (*ac) {
+            const char* bar = strchr(ac, '|');
+            String alias = bar
+                ? String(ac).substring(0, static_cast<size_t>(bar - ac))
+                : String(ac);
+            pushUniqueString(uniqueBase, alias);
+            ac = bar ? (bar + 1) : (ac + strlen(ac));
         }
     }
 
@@ -899,6 +879,7 @@ String PixelcadeArtResolver::getSecondaryPixelcadeFolder(const String& systemId)
 
 bool PixelcadeArtResolver::isKnownEmptyPixelcadeFolder(const char* folder) {
     if (!folder || folder[0] == '\0') return true;
+#if AM_CAP_PSRAM_FEATURES
     static const char* const kKnownEmpty[] = {
         "apple2", "commodore_cdtv", "commodore_vic_20", "doflinx", "driver",
         "fairchild_channel_f", "fba", "fds", "fonts", "fujitsu_fm_towns",
@@ -919,6 +900,7 @@ bool PixelcadeArtResolver::isKnownEmptyPixelcadeFolder(const char* folder) {
     for (const char* emptyName : kKnownEmpty) {
         if (strEqIgnoreCase(folder, emptyName)) return true;
     }
+#endif
     return false;
 }
 
@@ -1162,51 +1144,38 @@ namespace {
 
 const char* resolveRegionalAliasNorm(const char* normKey) {
     if (!normKey || normKey[0] == '\0') return nullptr;
-    struct AliasPair { const char* regionalKey; const char* canonicalKey; };
-    static const AliasPair kAliases[] = {
-        {"starwing", "starfox"},
-        {"lylatwars", "starfox64"},
-        {"castlevaniavampireskiss", "castlevaniadraculax"},
-        {"castlevaniathenewgeneration", "castlevaniabloodlines"},
-        {"castlevanianewgeneration", "castlevaniabloodlines"},
-        {"superprobotectoralienrebels", "contraiiithealienwars"},
-        {"probotector2returnoftheevilforces", "superc"},
-        {"mysticquestlegend", "finalfantasymysticquest"},
-        {"kirbysfunpak", "kirbysuperstar"},
-        {"kirbysghosttrap", "kirbysavalanche"},
-        {"illusionoftime", "illusionofgaia"},
-        {"anotherworld", "outofthisworld"},
-        {"jetsetradio", "jetgrindradio"},
-        {"bareknuckle", "streetsofrage"},
-        {"bareknuckleii", "streetsofrage2"},
-        {"bareknuckle2", "streetsofrage2"},
-        {"bareknuckleiii", "streetsofrage3"},
-        {"bareknuckle3", "streetsofrage3"},
-        {"pokemonversionrouge", "pokemonredversion"},
-        {"pokemonversionbleue", "pokemonblueversion"},
-        {"pokemonversionjaune", "pokemonyellowversion"},
-        {"pokemonversionor", "pokemongoldversion"},
-        {"pokemonversionargent", "pokemonsilverversion"},
-        {"pokemonversioncristal", "pokemoncrystalversion"},
-        {"pokemonversionrubis", "pokemonrubyversion"},
-        {"pokemonversionsaphir", "pokemonsapphireversion"},
-        {"pokemonversionemeraude", "pokemonemeraldversion"},
-        {"pokemonversionrougefeu", "pokemonfireredversion"},
-        {"pokemonversionvertfeuille", "pokemonleafgreenversion"},
-        {"pokemonversiondiamant", "pokemondiamondversion"},
-        {"pokemonversionperle", "pokemonpearlversion"},
-        {"pokemonversionplatine", "pokemonplatinumversion"},
-        {"pokemonversionorheartgold", "pokemonheartgoldversion"},
-        {"pokemonversionamesoulsilver", "pokemonsoulsilverversion"},
-        {"pokemonversionargentsoulsilver", "pokemonsoulsilverversion"},
-        {"pokemonversionnoire", "pokemonblackversion"},
-        {"pokemonversionblanche", "pokemonwhiteversion"},
-        {"pokemonversionnoire2", "pokemonblackversion2"},
-        {"pokemonversionblanche2", "pokemonwhiteversion2"}
-    };
-    for (const auto& pair : kAliases) {
-        if (strcmp(normKey, pair.regionalKey) == 0) return pair.canonicalKey;
-        if (strcmp(normKey, pair.canonicalKey) == 0) return pair.regionalKey;
+    static const char kAliases[] =
+        "starwing\0starfox\0lylatwars\0starfox64\0"
+        "castlevaniavampireskiss\0castlevaniadraculax\0"
+        "castlevaniathenewgeneration\0castlevaniabloodlines\0"
+        "castlevanianewgeneration\0castlevaniabloodlines\0"
+        "superprobotectoralienrebels\0contraiiithealienwars\0"
+        "probotector2returnoftheevilforces\0superc\0"
+        "mysticquestlegend\0finalfantasymysticquest\0"
+        "kirbysfunpak\0kirbysuperstar\0kirbysghosttrap\0kirbysavalanche\0"
+        "illusionoftime\0illusionofgaia\0anotherworld\0outofthisworld\0"
+        "jetsetradio\0jetgrindradio\0"
+        "bareknuckle\0streetsofrage\0bareknuckleii\0streetsofrage2\0bareknuckle2\0streetsofrage2\0"
+        "bareknuckleiii\0streetsofrage3\0bareknuckle3\0streetsofrage3\0"
+        "pokemonversionrouge\0pokemonredversion\0pokemonversionbleue\0pokemonblueversion\0"
+        "pokemonversionjaune\0pokemonyellowversion\0pokemonversionor\0pokemongoldversion\0"
+        "pokemonversionargent\0pokemonsilverversion\0pokemonversioncristal\0pokemoncrystalversion\0"
+        "pokemonversionrubis\0pokemonrubyversion\0pokemonversionsaphir\0pokemonsapphireversion\0"
+        "pokemonversionemeraude\0pokemonemeraldversion\0pokemonversionrougefeu\0pokemonfireredversion\0"
+        "pokemonversionvertfeuille\0pokemonleafgreenversion\0pokemonversiondiamant\0pokemondiamondversion\0"
+        "pokemonversionperle\0pokemonpearlversion\0pokemonversionplatine\0pokemonplatinumversion\0"
+        "pokemonversionorheartgold\0pokemonheartgoldversion\0"
+        "pokemonversionamesoulsilver\0pokemonsoulsilverversion\0"
+        "pokemonversionargentsoulsilver\0pokemonsoulsilverversion\0"
+        "pokemonversionnoire\0pokemonblackversion\0pokemonversionblanche\0pokemonwhiteversion\0"
+        "pokemonversionnoire2\0pokemonblackversion2\0pokemonversionblanche2\0pokemonwhiteversion2\0";
+    for (const char* p = kAliases; *p != '\0'; ) {
+        const char* reg = p;
+        p += strlen(reg) + 1U;
+        const char* can = p;
+        p += strlen(can) + 1U;
+        if (strcmp(normKey, reg) == 0) return can;
+        if (strcmp(normKey, can) == 0) return reg;
     }
     return nullptr;
 }
