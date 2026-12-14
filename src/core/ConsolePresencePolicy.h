@@ -22,7 +22,7 @@ struct ConsolePresencePolicy {
     static constexpr uint32_t INITIAL_PROBE_DELAY_MS = 3000U;
     static constexpr uint32_t PROBE_INTERVAL_MS = 60000U;
     static constexpr uint32_t CONFIRM_OFFLINE_RETRY_MS = 3000U;
-    static constexpr uint16_t TCP_PROBE_TIMEOUT_MS = 350U;
+    static constexpr uint16_t TCP_PROBE_TIMEOUT_MS = 900U;
     static constexpr uint16_t PRIMARY_PROBE_PORT = 22U;
     static constexpr uint16_t FALLBACK_PROBE_PORT = 80U;
 
@@ -31,25 +31,6 @@ struct ConsolePresencePolicy {
     uint8_t consecutiveMisses = 0;
     uint32_t lastEventMs = 0;
     uint32_t nextDelayMs = INITIAL_PROBE_DELAY_MS;
-
-    static bool isGatingActive(bool mqttEnabled, bool autoPowerEnabled, const char* consoleHost) {
-        return mqttEnabled && autoPowerEnabled && consoleHost != nullptr && consoleHost[0] != '\0';
-    }
-
-    static bool resolveEffectiveSyncEnabled(
-        bool mqttEnabled,
-        bool autoPowerEnabled,
-        const char* consoleHost,
-        bool consoleOnlineState
-    ) {
-        if (!mqttEnabled) {
-            return false;
-        }
-        if (!autoPowerEnabled || consoleHost == nullptr || consoleHost[0] == '\0') {
-            return true;
-        }
-        return consoleOnlineState;
-    }
 
     static bool isValidHostString(const char* raw) {
         if (!raw || raw[0] == '\0') {
@@ -68,6 +49,84 @@ struct ConsolePresencePolicy {
             }
         }
         return len > 0U;
+    }
+
+    static bool isGatingActive(bool mqttEnabled, bool autoPowerEnabled, const char* consoleHost = nullptr) {
+        if (!mqttEnabled || !autoPowerEnabled) {
+            return false;
+        }
+        if (consoleHost != nullptr && consoleHost[0] != '\0' && !isValidHostString(consoleHost)) {
+            return false;
+        }
+        return true;
+    }
+
+    static bool resolveEffectiveSyncEnabled(
+        bool mqttEnabled,
+        bool autoPowerEnabled,
+        const char* consoleHost,
+        bool consoleOnlineState
+    ) {
+        if (!mqttEnabled) {
+            return false;
+        }
+        if (!isGatingActive(mqttEnabled, autoPowerEnabled, consoleHost)) {
+            return true;
+        }
+        return consoleOnlineState;
+    }
+
+    /// True if `sockErr` from `getsockopt(SO_ERROR)` / `connect()` proves a live TCP/IP stack answered (`SYN-ACK` or `RST`).
+    static bool isTcpConnectErrAlive(int sockErr) {
+        return sockErr == 0 || sockErr == 111; // 111 == LwIP/Linux ECONNREFUSED (active TCP RST from powered-on host)
+    }
+
+    /// Extract bare mDNS host label for single-label (`recalbox`) or `.local` (`recalbox.local`) LAN names.
+    static bool extractMdnsBaseName(const char* rawHost, char* outBase, size_t outCap) {
+        if (!rawHost || !outBase || outCap < 2U || !isValidHostString(rawHost)) {
+            return false;
+        }
+        size_t len = strlen(rawHost);
+        bool allDigitsOrDots = true;
+        const char* firstDot = nullptr;
+        for (size_t i = 0; i < len; ++i) {
+            char c = rawHost[i];
+            if (!((c >= '0' && c <= '9') || c == '.')) {
+                allDigitsOrDots = false;
+            }
+            if (c == '.' && !firstDot) {
+                firstDot = rawHost + i;
+            }
+        }
+        if (allDigitsOrDots) {
+            return false; // IPv4 literal
+        }
+        size_t copyLen = 0U;
+        if (!firstDot) {
+            copyLen = len; // Bare LAN hostname (`recalbox`, `batocera`, `retropie`)
+        } else if (len > 6U) {
+            const char* tail = rawHost + (len - 6U);
+            const bool isLocalSuffix =
+                tail[0] == '.' &&
+                (tail[1] == 'l' || tail[1] == 'L') &&
+                (tail[2] == 'o' || tail[2] == 'O') &&
+                (tail[3] == 'c' || tail[3] == 'C') &&
+                (tail[4] == 'a' || tail[4] == 'A') &&
+                (tail[5] == 'l' || tail[5] == 'L') &&
+                firstDot == tail;
+            if (!isLocalSuffix) {
+                return false;
+            }
+            copyLen = len - 6U;
+        } else {
+            return false;
+        }
+        if (copyLen == 0U || copyLen >= outCap) {
+            return false;
+        }
+        memcpy(outBase, rawHost, copyLen);
+        outBase[copyLen] = '\0';
+        return true;
     }
 
     void reset(uint32_t nowMs) {

@@ -694,9 +694,9 @@ void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
         reqs.preferredColorDepth = 8;
         reqs.minFreeInternalHeapBytes = 4096;
         reqs.internalContiguousBytes = 4096;
-    } else if (m_keepDecoderWarm && gif != nullptr) {
-        // AnimatedGIF (22.6 KB) is already deducted from free internal heap: keep 4-bit DMA
-        // locked in place (reject 8-bit upgrade, avoid 2-bit downgrade) with zero teardowns.
+    } else if (!m_hasPsram && gif != nullptr) {
+        // AnimatedGIF (22.6 KB) is already deducted from free internal heap: keep post-decoder
+        // DMA depth locked in place (reject 8-bit upgrade that would leave < 6 KB free, avoid 2-bit downgrade).
         reqs.minFreeInternalHeapBytes = 12288;
         reqs.internalContiguousBytes = 8192;
     }
@@ -851,9 +851,22 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
             }
         }
 #endif
-        // Fallback to streaming from SD card
+        // Fallback to streaming from SD card.
+        // On 8-bit `128x32` non-PSRAM `esp32dev`, allocating the 22.6 KB `AnimatedGIF` decoder on top of
+        // 40.3 KB 8-bit DMA + 8 KB `SyncShowcaseWkr` (`~35.5 KB` free) would leave `< 6 KB` of internal 8-bit RAM
+        // and starve Core 0 / LwIP (`std::bad_alloc`). Require >= 20 KB post-decoder free internal RAM first;
+        // otherwise defer `ensureGifDecoder()` by 1 tick so `DisplayRuntime` steps DMA down cleanly first.
+        bool deferDecoderForDmaHeadroom = false;
+#if defined(ESP32) && !defined(UNIT_TEST)
+        if (!m_hasPsram && gif == nullptr && s_sharedGifDecoder == nullptr && !m_needsPipelineReeval) {
+            const size_t freeIntNow = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (freeIntNow < (sizeof(AnimatedGIF) + 20480U)) {
+                deferDecoderForDmaHeadroom = true;
+            }
+        }
+#endif
         bool streamOpened = false;
-        if (ensureGifDecoder()) {
+        if (!deferDecoderForDmaHeadroom && ensureGifDecoder()) {
             releaseSharedGifDecoderFromOtherOwner();
             SdLockGuard guard(pdMS_TO_TICKS(2000));
             if (guard) {
@@ -862,10 +875,13 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
                 m_pendingPreopenedFile = nullptr;
                 if (streamOpened) s_sharedGifDecoderOwner = this;
             }
+#if defined(ESP32) && !defined(UNIT_TEST)
+            if (!m_hasPsram && !m_keepDecoderWarm &&
+                heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 20480U) {
+                m_needsPipelineReeval = true;
+            }
+#endif
         } else if (!m_hasPsram && !m_needsPipelineReeval) {
-            // On 8-bit `128x32` non-PSRAM `esp32dev`, a static PNG marquee leaves ~19.5 KB largest block
-            // (< 22.6 KB `AnimatedGIF`). Request a one-shot pipeline depth re-evaluation so `DisplayRuntime`
-            // steps DMA down cleanly before `loop()` opens `lastPlayedGif` on this same tick.
             bool existsOnSd = (preopenedFile && *preopenedFile);
             if (!existsOnSd) {
                 SdLockGuard guard(pdMS_TO_TICKS(1000));
@@ -874,6 +890,13 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
                 }
             }
             if (existsOnSd) {
+                if (preopenedFile && *preopenedFile) {
+                    SdLockGuard guard(pdMS_TO_TICKS(500));
+                    if (guard) {
+                        moveFsFile(currentFile, *preopenedFile);
+                        currentFile.seek(0);
+                    }
+                }
                 lastPlayedGif = path;
                 isRaw = false;
                 isPng = false;
@@ -1933,7 +1956,12 @@ bool GifEngine::loop() {
         if (!playlistMode && !(gif != nullptr && s_sharedGifDecoderOwner == this) && lastPlayedGif.length() > 0) {
             const uint32_t prevLoops = m_completedLoops.load(std::memory_order_acquire);
             String reopenPath = lastPlayedGif;
-            if (!playGif(reopenPath.c_str()) || !(gif != nullptr && s_sharedGifDecoderOwner == this)) {
+            FsFile reopenedPre;
+            if (currentFile) {
+                moveFsFile(reopenedPre, currentFile);
+            }
+            if (!playGif(reopenPath.c_str(), reopenedPre ? &reopenedPre : nullptr) ||
+                !(gif != nullptr && s_sharedGifDecoderOwner == this)) {
                 isPlaying = false;
                 return false;
             }

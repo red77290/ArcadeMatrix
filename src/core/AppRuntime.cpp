@@ -996,27 +996,261 @@ bool AppRuntime::handleNightMode(const ConfigSnapshot& snapshot) {
     return true;
 }
 
+void AppRuntime::closeConsoleProbeSocket() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (m_consoleProbeSockFd >= 0) {
+        ::close(m_consoleProbeSockFd);
+        m_consoleProbeSockFd = -1;
+    }
+#else
+    m_consoleProbeSockFd = -1;
+#endif
+}
+
+bool AppRuntime::startConsoleAsyncTcpProbe(uint32_t ipRaw, uint8_t portIdx, uint32_t nowMs) {
+    closeConsoleProbeSocket();
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (ipRaw == 0U || portIdx > 1U) {
+        return false;
+    }
+    const uint16_t port = (portIdx == 0U)
+        ? core::ConsolePresencePolicy::PRIMARY_PROBE_PORT
+        : core::ConsolePresencePolicy::FALLBACK_PROBE_PORT;
+
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return false;
+    }
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = ipRaw;
+    addr.sin_port = htons(port);
+
+    int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+    if (rc == 0) {
+        ::close(fd);
+        m_consoleProbeResolvedIpRaw.store(ipRaw, std::memory_order_release);
+        m_consoleProbeReachable.store(true, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return true;
+    }
+    const int err = errno;
+    if (err != EINPROGRESS) {
+        ::close(fd);
+        if (core::ConsolePresencePolicy::isTcpConnectErrAlive(err) || err == ECONNREFUSED) {
+            m_consoleProbeResolvedIpRaw.store(ipRaw, std::memory_order_release);
+            m_consoleProbeReachable.store(true, std::memory_order_release);
+            m_consoleProbeResultReady.store(true, std::memory_order_release);
+            return true;
+        }
+        if (portIdx == 0U) {
+            return startConsoleAsyncTcpProbe(ipRaw, 1U, nowMs);
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return true;
+    }
+
+    m_consoleProbeSockFd = fd;
+    m_consoleProbePortIdx = portIdx;
+    m_consoleProbeStartedMs = nowMs;
+    return true;
+#else
+    (void)ipRaw;
+    (void)portIdx;
+    (void)nowMs;
+    return false;
+#endif
+}
+
+void AppRuntime::pollConsoleAsyncTcpProbe(uint32_t nowMs) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (m_consoleProbeSockFd < 0) {
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        closeConsoleProbeSocket();
+        return;
+    }
+
+    fd_set wfds;
+    fd_set efds;
+    FD_ZERO(&wfds);
+    FD_ZERO(&efds);
+    FD_SET(m_consoleProbeSockFd, &wfds);
+    FD_SET(m_consoleProbeSockFd, &efds);
+    struct timeval zeroTv{0, 0};
+
+    const int sel = ::select(m_consoleProbeSockFd + 1, nullptr, &wfds, &efds, &zeroTv);
+    if (sel > 0) {
+        int sockerr = ETIMEDOUT;
+        socklen_t len = sizeof(sockerr);
+        ::getsockopt(m_consoleProbeSockFd, SOL_SOCKET, SO_ERROR, &sockerr, &len);
+        const uint8_t curIdx = m_consoleProbePortIdx;
+        closeConsoleProbeSocket();
+
+        if (core::ConsolePresencePolicy::isTcpConnectErrAlive(sockerr) || sockerr == ECONNREFUSED) {
+            m_consoleProbeResolvedIpRaw.store(m_consoleCachedIpRaw, std::memory_order_release);
+            m_consoleProbeReachable.store(true, std::memory_order_release);
+            m_consoleProbeResultReady.store(true, std::memory_order_release);
+            return;
+        }
+        if (curIdx == 0U && m_consoleCachedIpRaw != 0U) {
+            (void)startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 1U, nowMs);
+            return;
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return;
+    }
+
+    if (sel < 0 ||
+        static_cast<uint32_t>(nowMs - m_consoleProbeStartedMs) >= core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS) {
+        const uint8_t curIdx = m_consoleProbePortIdx;
+        closeConsoleProbeSocket();
+        if (curIdx == 0U && m_consoleCachedIpRaw != 0U) {
+            (void)startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 1U, nowMs);
+            return;
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+    }
+#else
+    (void)nowMs;
+#endif
+}
+
 void AppRuntime::consolePresenceProbeTaskFunc(void* param) {
     AppRuntime* self = static_cast<AppRuntime*>(param);
     bool reachable = false;
-    if (self && self->m_consoleProbeHostBuf[0] != '\0') {
-        WiFiClient probeClient;
+    uint32_t resolvedIpRaw = 0U;
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    auto probeBlockingIpv4 = [](uint32_t ipRaw) -> bool {
+        if (ipRaw == 0U || ipRaw == 0xFFFFFFFFU) {
+            return false;
+        }
         const uint16_t ports[2] = {
             core::ConsolePresencePolicy::PRIMARY_PROBE_PORT,
             core::ConsolePresencePolicy::FALLBACK_PROBE_PORT,
         };
         for (uint16_t port : ports) {
-            if (probeClient.connect(
-                    self->m_consoleProbeHostBuf,
-                    port,
-                    core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
-                probeClient.stop();
+            int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                continue;
+            }
+            int flags = ::fcntl(fd, F_GETFL, 0);
+            if (flags >= 0) {
+                ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            }
+            struct sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = ipRaw;
+            addr.sin_port = htons(port);
+
+            int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+            if (rc == 0) {
+                ::close(fd);
+                return true;
+            }
+            if (errno != EINPROGRESS) {
+                const int err = errno;
+                ::close(fd);
+                if (core::ConsolePresencePolicy::isTcpConnectErrAlive(err) || err == ECONNREFUSED) {
+                    return true;
+                }
+                continue;
+            }
+
+            fd_set wfds;
+            fd_set efds;
+            FD_ZERO(&wfds);
+            FD_ZERO(&efds);
+            FD_SET(fd, &wfds);
+            FD_SET(fd, &efds);
+            struct timeval tv{};
+            tv.tv_sec = core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS / 1000U;
+            tv.tv_usec = (core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS % 1000U) * 1000U;
+
+            const int sel = ::select(fd + 1, nullptr, &wfds, &efds, &tv);
+            if (sel > 0) {
+                int sockerr = ETIMEDOUT;
+                socklen_t len = sizeof(sockerr);
+                ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &sockerr, &len);
+                ::close(fd);
+                if (core::ConsolePresencePolicy::isTcpConnectErrAlive(sockerr) || sockerr == ECONNREFUSED) {
+                    return true;
+                }
+            } else {
+                ::close(fd);
+            }
+        }
+        return false;
+    };
+
+    auto resolveHostToIpRaw = [](const char* rawHost) -> uint32_t {
+        if (!rawHost || rawHost[0] == '\0') {
+            return 0U;
+        }
+        IPAddress ip;
+        if (ip.fromString(rawHost)) {
+            const uint32_t raw = static_cast<uint32_t>(ip);
+            return (raw != 0U && raw != 0xFFFFFFFFU) ? raw : 0U;
+        }
+        char mdnsBase[64] = "";
+        if (core::ConsolePresencePolicy::extractMdnsBaseName(rawHost, mdnsBase, sizeof(mdnsBase))) {
+            IPAddress mip = MDNS.queryHost(mdnsBase, 550);
+            const uint32_t mraw = static_cast<uint32_t>(mip);
+            if (mraw != 0U && mraw != 0xFFFFFFFFU) {
+                return mraw;
+            }
+        }
+        if (strchr(rawHost, '.') != nullptr && WiFi.hostByName(rawHost, ip)) {
+            const uint32_t draw = static_cast<uint32_t>(ip);
+            if (draw != 0U && draw != 0xFFFFFFFFU) {
+                return draw;
+            }
+        }
+        return 0U;
+    };
+
+    if (self) {
+        if (self->m_consoleProbeHostBuf[0] != '\0') {
+            const uint32_t ipRaw = resolveHostToIpRaw(self->m_consoleProbeHostBuf);
+            if (ipRaw != 0U && probeBlockingIpv4(ipRaw)) {
+                resolvedIpRaw = ipRaw;
                 reachable = true;
-                break;
+            }
+        } else {
+            // Zero-config cabinet auto-discovery when `console_host` is left empty
+            static const char* const kStandardCabinetMdns[3] = {
+                "recalbox",
+                "batocera",
+                "retropie",
+            };
+            for (const char* cand : kStandardCabinetMdns) {
+                IPAddress mip = MDNS.queryHost(cand, 450);
+                const uint32_t mraw = static_cast<uint32_t>(mip);
+                if (mraw != 0U && mraw != 0xFFFFFFFFU && probeBlockingIpv4(mraw)) {
+                    resolvedIpRaw = mraw;
+                    reachable = true;
+                    break;
+                }
             }
         }
     }
+#endif
+
     if (self) {
+        self->m_consoleProbeResolvedIpRaw.store(reachable ? resolvedIpRaw : 0U, std::memory_order_release);
         self->m_consoleProbeReachable.store(reachable, std::memory_order_release);
         self->m_consoleProbeResultReady.store(true, std::memory_order_release);
         self->m_consoleProbeInFlight.store(false, std::memory_order_release);
@@ -1030,6 +1264,9 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
         snapshot.mqtt.console_host != m_lastConsoleHost) {
         m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
         m_lastConsoleHost = snapshot.mqtt.console_host;
+        closeConsoleProbeSocket();
+        m_consoleCachedIpRaw = 0U;
+        m_consoleHostIsLiteralIp = false;
         m_consolePresence.reset(nowMs);
         m_consoleProbeResultReady.store(false, std::memory_order_release);
     }
@@ -1038,16 +1275,32 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
             snapshot.mqtt.enabled,
             snapshot.mqtt.auto_sync_console_power,
             snapshot.mqtt.console_host.c_str())) {
+        closeConsoleProbeSocket();
         return;
     }
 
+    pollConsoleAsyncTcpProbe(nowMs);
+
     if (m_consoleProbeResultReady.exchange(false, std::memory_order_acq_rel)) {
         const bool reachable = m_consoleProbeReachable.load(std::memory_order_acquire);
-        if (m_consolePresence.recordProbeResult(reachable, nowMs)) {
+        const uint32_t resolvedRaw = m_consoleProbeResolvedIpRaw.load(std::memory_order_acquire);
+        if (reachable && resolvedRaw != 0U) {
+            m_consoleCachedIpRaw = resolvedRaw;
+        }
+        const bool stateChanged = m_consolePresence.recordProbeResult(reachable, nowMs);
+        if (!reachable && !m_consolePresence.consoleOnline && !m_consoleHostIsLiteralIp) {
+            // Clear stale mDNS IP once confirmed offline so DHCP IP changes are picked up on next boot
+            m_consoleCachedIpRaw = 0U;
+        }
+        if (stateChanged) {
+            IPAddress dispIp(m_consoleCachedIpRaw);
+            String dispHost = snapshot.mqtt.console_host.length() > 0
+                ? snapshot.mqtt.console_host
+                : (m_consoleCachedIpRaw != 0U ? dispIp.toString() : String("auto"));
             LOGI(
                 "RetroFrontend",
                 "Console '%s' %s -> sync %s",
-                snapshot.mqtt.console_host.c_str(),
+                dispHost.c_str(),
                 reachable ? "ONLINE" : "OFFLINE",
                 reachable ? "ON" : "PAUSED"
             );
@@ -1056,25 +1309,59 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
     }
 
     if (WiFi.status() != WL_CONNECTED ||
+        m_consoleProbeSockFd >= 0 ||
         m_consoleProbeInFlight.load(std::memory_order_acquire) ||
         !m_consolePresence.shouldProbeNow(nowMs)) {
         return;
     }
 
-    if (WebUiSyncEngine::isRequested() ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 16384U) {
-        // Defer gently by 5 s during WebUI sync or tight heap without altering online state
+    if (WebUiSyncEngine::isRequested()) {
         m_consolePresence.lastEventMs = nowMs;
         m_consolePresence.nextDelayMs = 5000U;
         return;
     }
 
-    const char* hostSrc = snapshot.mqtt.console_host.c_str();
-    if (!core::ConsolePresencePolicy::isValidHostString(hostSrc)) {
+    // Derive effective target host: explicit `console_host`, else external `mqtt.broker`, else auto-mDNS (`""`).
+    const char* effectiveHost = snapshot.mqtt.console_host.c_str();
+    if (effectiveHost[0] == '\0' &&
+        !snapshot.mqtt.use_showcase_broker &&
+        snapshot.mqtt.broker.length() > 0 &&
+        snapshot.mqtt.broker != "127.0.0.1" &&
+        !snapshot.mqtt.broker.equalsIgnoreCase("localhost") &&
+        core::ConsolePresencePolicy::isValidHostString(snapshot.mqtt.broker.c_str())) {
+        effectiveHost = snapshot.mqtt.broker.c_str();
+    }
+
+    if (m_consoleCachedIpRaw == 0U && effectiveHost[0] != '\0') {
+        IPAddress litIp;
+        if (litIp.fromString(effectiveHost)) {
+            const uint32_t raw = static_cast<uint32_t>(litIp);
+            if (raw != 0U && raw != 0xFFFFFFFFU) {
+                m_consoleCachedIpRaw = raw;
+                m_consoleHostIsLiteralIp = true;
+            }
+        }
+    }
+
+    // Fast 0-byte non-blocking LwIP path whenever a literal or previously resolved IPv4 is cached
+    // (never blocked by heap fragmentation during 8-bit Showcase streams or AnimatedGIF playback!).
+    if (m_consoleCachedIpRaw != 0U) {
+        m_consolePresence.lastEventMs = nowMs;
+        if (!startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 0U, nowMs)) {
+            m_consolePresence.nextDelayMs = 5000U;
+        }
         return;
     }
 
-    strncpy(m_consoleProbeHostBuf, hostSrc, sizeof(m_consoleProbeHostBuf) - 1U);
+    // mDNS / hostname resolution path (runs on Core 0 only while console IP is not yet cached):
+    // requires only 6 KB contiguous block (`3072 B` stack + UDP packet), never 16 KB.
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 6144U) {
+        m_consolePresence.lastEventMs = nowMs;
+        m_consolePresence.nextDelayMs = 5000U;
+        return;
+    }
+
+    strncpy(m_consoleProbeHostBuf, effectiveHost, sizeof(m_consoleProbeHostBuf) - 1U);
     m_consoleProbeHostBuf[sizeof(m_consoleProbeHostBuf) - 1U] = '\0';
     m_consoleProbeInFlight.store(true, std::memory_order_release);
     m_consolePresence.lastEventMs = nowMs;

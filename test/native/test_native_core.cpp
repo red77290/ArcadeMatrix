@@ -6999,12 +6999,28 @@ void test_console_presence_policy_60s_cadence_and_confirm_retry(void) {
     // 1. Disabled by default -> manual sync behavior unchanged
     TEST_ASSERT_FALSE(ConsolePresencePolicy::isGatingActive(true, false, "192.168.1.133"));
     TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, false, "192.168.1.133", false));
-    // Empty host -> safe fallback to active
-    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, true, "", false));
-    // Host validation
+    // Empty host -> zero-config auto-discovery gating IS active (starts paused until recalbox/batocera/retropie answers)
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isGatingActive(true, true, ""));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, true, "", false));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::resolveEffectiveSyncEnabled(true, true, "", true));
+    // Host validation & mDNS base-name extraction
     TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("192.168.1.133"));
     TEST_ASSERT_TRUE(ConsolePresencePolicy::isValidHostString("recalbox.local"));
     TEST_ASSERT_FALSE(ConsolePresencePolicy::isValidHostString("192.168.1.133; rm -rf /"));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isGatingActive(true, true, "192.168.1.133; rm -rf /"));
+
+    char mdnsBase[32] = "";
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::extractMdnsBaseName("recalbox.local", mdnsBase, sizeof(mdnsBase)));
+    TEST_ASSERT_EQUAL_STRING("recalbox", mdnsBase);
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::extractMdnsBaseName("batocera", mdnsBase, sizeof(mdnsBase)));
+    TEST_ASSERT_EQUAL_STRING("batocera", mdnsBase);
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::extractMdnsBaseName("192.168.1.133", mdnsBase, sizeof(mdnsBase)));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::extractMdnsBaseName("cabinet.home.arpa", mdnsBase, sizeof(mdnsBase)));
+
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isTcpConnectErrAlive(0));
+    TEST_ASSERT_TRUE(ConsolePresencePolicy::isTcpConnectErrAlive(111));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isTcpConnectErrAlive(113));
+    TEST_ASSERT_FALSE(ConsolePresencePolicy::isTcpConnectErrAlive(116));
 
     // 2. Active auto-power state machine: 3s boot probe -> 60s steady -> 3s offline confirm retry
     ConsolePresencePolicy p;
@@ -7722,6 +7738,14 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_TRUE(syncCpp.find("const bool showcaseRenderCfgChanged =") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_isInLaunchedGame") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("strcasecmp(job.offlinePath, finalPersistPath) != 0") != std::string::npos);
+
+    // Animated `.gif` marquee RAM headroom guard + `-fno-exceptions` Core 0 `PixelcadeArtResolver` guard + non-blocking mDNS/TCP console power probe:
+    const std::string resolverCpp = readRepoFileForNativeTest("src/engines/PixelcadeArtResolver.cpp");
+    TEST_ASSERT_TRUE(gifCpp.find("deferDecoderForDmaHeadroom") != std::string::npos);
+    TEST_ASSERT_TRUE(resolverCpp.find("const size_t maxFit = (largest8 - 2048U) / sizeof(PixelcadeSystemVariant);") != std::string::npos);
+    TEST_ASSERT_TRUE(appCpp.find("startConsoleAsyncTcpProbe") != std::string::npos);
+    TEST_ASSERT_TRUE(appCpp.find("extractMdnsBaseName") != std::string::npos);
+    TEST_ASSERT_TRUE(appCpp.find("< 16384U") == std::string::npos);
 }
 
 // =========================================================================

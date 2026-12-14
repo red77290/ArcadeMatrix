@@ -85,6 +85,12 @@ private:
     std::atomic<bool> m_consoleProbeInFlight{false};
     std::atomic<bool> m_consoleProbeResultReady{false};
     std::atomic<bool> m_consoleProbeReachable{false};
+    std::atomic<uint32_t> m_consoleProbeResolvedIpRaw{0};
+    uint32_t m_consoleCachedIpRaw = 0;
+    bool m_consoleHostIsLiteralIp = false;
+    int m_consoleProbeSockFd = -1;
+    uint8_t m_consoleProbePortIdx = 0;
+    uint32_t m_consoleProbeStartedMs = 0;
     char m_consoleProbeHostBuf[64] = "";
 
     struct ProducerSyncState {
@@ -102,6 +108,9 @@ private:
     MatrixRecoveryStatus m_matrixRecovery;
 
     bool handleNightMode(const ConfigSnapshot& snapshot);
+    void closeConsoleProbeSocket();
+    bool startConsoleAsyncTcpProbe(uint32_t ipRaw, uint8_t portIdx, uint32_t nowMs);
+    void pollConsoleAsyncTcpProbe(uint32_t nowMs);
     void tickConsolePresenceProbe(const ConfigSnapshot& snapshot);
     static void consolePresenceProbeTaskFunc(void* param);
     void syncMqtt(const ConfigSnapshot& snapshot);
