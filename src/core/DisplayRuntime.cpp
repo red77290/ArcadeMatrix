@@ -498,13 +498,14 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         if (desc) {
             reqs = desc->requirements;
         } else if (strcmp(descId, "ingame_showcase") == 0) {
-            // SyncShowcaseWkr stack is already deducted and TCP staging scratch is freed before
+            // SyncShowcaseWkr (8 KB stack) is already deducted and TCP staging scratch is freed before
             // onBeforeLiveStream; on 128x32 CANVAS_BURST_SINGLE decoding is zero-copy into the shared
-            // canvas, so the only remaining transient allocation is the SPSC ring (8,448 B).
+            // canvas, and ShowcaseStreamPlayer::allocateSpscRing scales down cleanly to 4,096 B
+            // (SRAM_SPSC_MIN_RING_BYTES) after 8-bit HUB75 DMA is locked.
             reqs.needsNetwork = false;
             reqs.preferredColorDepth = 8;
-            reqs.internalPersistentBytes = 8448;
-            reqs.internalContiguousBytes = 8448;
+            reqs.internalPersistentBytes = 4096;
+            reqs.internalContiguousBytes = 4096;
             reqs.scalesRgb565FrameWithGeometry = false;
         } else if (strcmp(descId, "sync_celebration") == 0) {
             reqs.needsNetwork = false;

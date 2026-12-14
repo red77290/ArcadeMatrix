@@ -477,8 +477,8 @@ bool ShowcaseStreamPlayer::allocateSpscRing(size_t preferredBytes, bool hasPsram
     const size_t postAllocMinFree8[4] = {
         14336U,
         8192U,
-        6144U,
-        4096U
+        5120U,
+        3584U
     };
     for (size_t i = 0U; i < 4U; ++i) {
         const size_t cand = candidates[i];

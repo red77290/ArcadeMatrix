@@ -7546,14 +7546,14 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_EQUAL_UINT8(8, pngKeepDepth);
 
     // 2. `.dmdz` Showcase video (both Online after TCP/ioScratch close and MicroSD `/showcase/.../*.dmdz`)
-    //    on esp32dev (128x32): only the 8,448 B SPSC ring remains transient (`SyncShowcaseWkr` 6 KB stack
-    //    is already deducted from free heap). Must resolve 8-bit on emptied zone (58 KB) AND keep 8-bit
-    //    without teardown when 8-bit DMA is already active (`freeInternal` ~ 18.5..19.5 KB).
+    //    on esp32dev (128x32) with `SyncShowcaseWkr` 8 KB stack (`8.56 KB` incl. TCB) + `m_mqttRxBuf` (`2 KB`)
+    //    + LwIP `TIME_WAIT` PCBs already deducted (`freeInternal` ~ 9.5..11.5 KB with 8-bit DMA active, or
+    //    ~49.8..52 KB on Stage-2 emptied zone): must stay locked at 8-bit with zero teardown!
     EngineRequirements dmdzShowcaseReqs;
     dmdzShowcaseReqs.needsNetwork = false;
     dmdzShowcaseReqs.preferredColorDepth = 8;
-    dmdzShowcaseReqs.internalPersistentBytes = 8448;
-    dmdzShowcaseReqs.internalContiguousBytes = 8448;
+    dmdzShowcaseReqs.internalPersistentBytes = 4096;
+    dmdzShowcaseReqs.internalContiguousBytes = 4096;
     dmdzShowcaseReqs.scalesRgb565FrameWithGeometry = false;
     const uint8_t dmdzEmptiedDepth = PipelineSelectionPolicy::resolveTargetDepth(
         /*configuredDepth=*/4,
@@ -7563,9 +7563,9 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
         /*hasPsram=*/false,
         dmdzShowcaseReqs,
         /*currentDepth=*/4,
-        /*currentLargestBlock=*/42000,
-        /*currentFreeInternalHeap=*/58000,
-        /*currentFreeDma=*/52000,
+        /*currentLargestBlock=*/31000,
+        /*currentFreeInternalHeap=*/49800,
+        /*currentFreeDma=*/45000,
         /*isDoubleBuffer=*/false,
         /*hasCanvas=*/true,
         /*panelReleased=*/true
@@ -7578,9 +7578,9 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
         /*hasPsram=*/false,
         dmdzShowcaseReqs,
         /*currentDepth=*/8,
-        /*currentLargestBlock=*/13500,
-        /*currentFreeInternalHeap=*/18500,
-        /*currentFreeDma=*/14000,
+        /*currentLargestBlock=*/7800,
+        /*currentFreeInternalHeap=*/9500,
+        /*currentFreeDma=*/8200,
         /*isDoubleBuffer=*/false,
         /*hasCanvas=*/true,
         /*panelReleased=*/false
@@ -7629,9 +7629,9 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_TRUE(beforeLivePos != std::string::npos && closeHookPos < beforeLivePos);
     TEST_ASSERT_TRUE(syncCpp.find("c->self->freeStreamIoScratch();") != std::string::npos);
 
-    // `DisplayRuntime` consumes stale reeval flags across RESUME/PREEMPT/REPLACE and models 8,448 B post-worker SPSC ring
+    // `DisplayRuntime` consumes stale reeval flags across RESUME/PREEMPT/REPLACE and models 4,096 B post-worker SPSC ring
     TEST_ASSERT_TRUE(dispCpp.find("(void)targetEngine->consumePipelineReevalRequest();") != std::string::npos);
-    TEST_ASSERT_TRUE(dispCpp.find("reqs.internalPersistentBytes = 8448;") != std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("reqs.internalPersistentBytes = 4096;") != std::string::npos);
     TEST_ASSERT_TRUE(dispCpp.find("strcmp(descId, \"sync_celebration\") == 0") != std::string::npos);
 
     // `GifEngine::setKeepDecoderWarm(false)` frees warm decoder and requests pipeline re-eval back to 8-bit on static PNG

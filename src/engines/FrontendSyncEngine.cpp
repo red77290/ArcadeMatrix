@@ -600,11 +600,11 @@ uint32_t InGameShowcaseEngine::nextFrameDueInMs() const {
 }
 
 void InGameShowcaseEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
+    reqs.needsNetwork = false;
+    reqs.scalesRgb565FrameWithGeometry = false;
     if (!m_streamPlayer.isCore1Streaming() &&
         m_activeFramePtr.load(std::memory_order_acquire) == nullptr &&
         activeCardMode() != SyncCardMode::None) {
-        reqs.needsNetwork = false;
-        reqs.scalesRgb565FrameWithGeometry = false;
         if (m_preserveGifDmaBudget.load(std::memory_order_acquire)) {
             reqs.preferredColorDepth = 0;
             reqs.internalPersistentBytes = 12288;
@@ -614,7 +614,14 @@ void InGameShowcaseEngine::refineDynamicRequirements(EngineRequirements& reqs) c
             reqs.internalPersistentBytes = 0;
             reqs.internalContiguousBytes = 0;
         }
+        return;
     }
+    reqs.preferredColorDepth = 8;
+    const size_t ringNeeded = (m_streamPlayer.spscRing().capacity() > 0U)
+        ? 0U
+        : engines::showcase::ShowcaseStreamPlayer::SRAM_SPSC_MIN_RING_BYTES;
+    reqs.internalPersistentBytes = ringNeeded;
+    reqs.internalContiguousBytes = ringNeeded;
 }
 
 void InGameShowcaseEngine::update(EngineContext* context) {
