@@ -2024,8 +2024,57 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.4.0",
+      latest_version: "v4.4.1",
       posts: [
+        {
+          version: "v4.4.1",
+          date: "2026-12-14",
+          tags: ["FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.4.1",
+          title: {
+            en: "True 8-Bit FrontendSync Lock on esp32dev, Animated GIF Marquee OOM Guard & Zero-Config 60s Console Power Auto-Switch",
+            fr: "Verrouillage 8 Bits FrontendSync sur esp32dev, Protection RAM Marquees GIF & Bascule Auto Borne 60 s Zéro-Config",
+            es: "Bloqueo de 8 Bits en FrontendSync para esp32dev, Protección RAM en Marquees GIF y Cambio Auto de Consola 60 s Cero-Config"
+          },
+          summary: {
+            en: "Locks full 8-bit HUB75 color depth across In-Game Showcase .dmdz streams and static PNG marquees on non-PSRAM esp32dev, eliminates Core 0 bad_alloc reboots when scrolling across animated .gif marquees, fixes 60s Console Power Auto-Switch with zero-stack non-blocking TCP + mDNS auto-discovery, and enables live Smart Showcase config reloads.",
+            fr: "Verrouille l'affichage HUB75 en 8 bits sur les flux Showcase .dmdz en jeu et les marquees PNG sur esp32dev sans PSRAM, élimine le reboot bad_alloc lors de la navigation sur des marquees .gif animés, fiabilise la bascule auto Borne Allumée/Éteinte (60 s) en TCP non-bloquant + mDNS zéro-config, et active le rechargement à chaud de Showcase Intelligent.",
+            es: "Mantiene 8 bits reales HUB75 en streams Showcase .dmdz en juego y marquees PNG en esp32dev sin PSRAM, elimina reinicios bad_alloc al navegar por marquees .gif animados, corrige el cambio automático por encendido/apagado de consola (60 s) con TCP no bloqueante + mDNS cero-config, y activa la recarga en vivo de Showcase Inteligente."
+          },
+          before_after: {
+            before: {
+              en: "Late singleton/worker allocations fragmented DRAM1 on esp32dev, opening an animated .gif marquee on top of 8-bit DMA starved Core 0 into std::bad_alloc, and the 60s console power probe stalled behind a 16 KB contiguous heap check or DNS lookup on .local hostnames.",
+              fr: "Les allocations tardives fragmentaient DRAM1 sur esp32dev, l'ouverture d'un marquee .gif animé par-dessus le DMA 8 bits affamait Core 0 (std::bad_alloc), et la sonde d'alimentation borne 60 s restait bloquée par un seuil de 16 Ko contigus ou échouait sur les noms .local.",
+              es: "Las asignaciones tardías fragmentaban DRAM1 en esp32dev, abrir un marquee .gif animado sobre DMA de 8 bits agotaba Core 0 (std::bad_alloc), y el sondeo de consola cada 60 s quedaba bloqueado por el umbral de 16 KB contiguos o fallaba con nombres .local."
+            },
+            after: {
+              en: "Showcase .dmdz videos run locked at 8-bit with ~23 KB free SRAM on esp32dev, animated .gif marquees step DMA down safely without re-scanning FAT32 or aborting Core 0, and cabinet power-on/off auto-switches reliably every 60s via 0-byte non-blocking TCP + mDNS.",
+              fr: "Les vidéos Showcase .dmdz tournent verrouillées en 8 bits avec ~23 Ko de SRAM libre sur esp32dev, les marquees .gif abaissent proprement le DMA sans rescanner la SD ni faire planter Core 0, et l'allumage/extinction de la borne bascule automatiquement en 60 s via TCP non-bloquant + mDNS.",
+              "es": "Los vídeos Showcase .dmdz corren fijos a 8 bits con ~23 KB libres en esp32dev, los marquees .gif ajustan el DMA sin reescanear FAT32 ni abortar Core 0, y el encendido/apagado de la consola conmuta cada 60 s mediante TCP no bloqueante + mDNS."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF — Locked 8-Bit HUB75 DMA on `esp32dev` (`AppRuntime` + `DisplayRuntime` + `FrontendSyncEngine`): Persistent Zone singleton placement, pre-worker 8-bit DMA lock, progressive `8→7→6→5→4→2` fallback ladder, and early `.dmdz2` TCP staging scratch release.",
+              "FIX — Animated `.gif` Marquee RAM Headroom & Core 0 `bad_alloc` Guard (`GifEngine` + `PixelcadeArtResolver`): Requires >= 20 KB post-decoder SRAM before allocating `AnimatedGIF` (22.6 KB) while preserving pre-opened `FsFile` handles, plus `-fno-exceptions` heap guards on Core 0.",
+              "FIX — Zero-Config 60s Console Power Auto-Switch (`AppRuntime` + `ConsolePresencePolicy`): Zero-stack `O_NONBLOCK` LwIP TCP probe (`22`/`80` + `ECONNREFUSED` host-alive detection), local `MDNS.queryHost` resolution, and automatic `recalbox` / `batocera` / `retropie` discovery when `console_host` is blank.",
+              "FIX — Smart Showcase Live Reload & SD Cache Cleanup (`FrontendSyncEngine`): Live in-game regeneration when card/video options change and automatic cleanup of stale cross-alias `.dmdz` / `.gif` files on microSD."
+            ],
+            fr: [
+              "PERF — Verrouillage DMA HUB75 8 Bits sur `esp32dev` (`AppRuntime` + `DisplayRuntime` + `FrontendSyncEngine`) : Placement des singletons en Persistent Zone, verrouillage 8 bits avant `SyncShowcaseWkr`, échelle progressive `8→7→6→5→4→2` et libération anticipée du buffer TCP `.dmdz2`.",
+              "FIX — Garde Mémoire Marquees `.gif` Animés & Protection `bad_alloc` Core 0 (`GifEngine` + `PixelcadeArtResolver`) : Garantit >= 20 Ko de SRAM libre après `AnimatedGIF` (22,6 Ko) en conservant le `FsFile` pré-ouvert, avec garde mémoire sans exception sur Core 0.",
+              "FIX — Bascule Auto Borne 60 s Zéro-Config (`AppRuntime` + `ConsolePresencePolicy`) : Sonde TCP LwIP `O_NONBLOCK` zéro-pile (`22`/`80` + détection `TCP RST`), résolution locale `MDNS.queryHost`, et auto-découverte `recalbox` / `batocera` / `retropie` si `console_host` est vide.",
+              "FIX — Rechargement Live Showcase Intelligent & Nettoyage Cache SD (`FrontendSyncEngine`) : Régénération immédiate en jeu lors d'un changement d'options de carte/vidéo et suppression automatique des anciens fichiers `.dmdz` / `.gif` obsolètes."
+            ],
+            es: [
+              "PERF — Bloqueo DMA HUB75 de 8 Bits en `esp32dev` (`AppRuntime` + `DisplayRuntime` + `FrontendSyncEngine`): Singletons en Persistent Zone, bloqueo de 8 bits previo a `SyncShowcaseWkr`, escala progresiva `8→7→6→5→4→2` y liberación temprana del buffer TCP `.dmdz2`.",
+              "FIX — Margen RAM en Marquees `.gif` Animados y Protección `bad_alloc` en Core 0 (`GifEngine` + `PixelcadeArtResolver`): Exige >= 20 KB libres tras `AnimatedGIF` (22,6 KB) conservando el `FsFile` preabierto, más guardias de heap bajo `-fno-exceptions`.",
+              "FIX — Cambio Auto de Consola 60 s Cero-Config (`AppRuntime` + `ConsolePresencePolicy`): Sondeo TCP LwIP `O_NONBLOCK` sin pila (`22`/`80` + detección `TCP RST`), resolución local `MDNS.queryHost`, y autodescubrimiento `recalbox` / `batocera` / `retropie` si `console_host` está vacío.",
+              "FIX — Recarga en Vivo de Showcase Inteligente y Limpieza SD (`FrontendSyncEngine`): Regeneración inmediata en juego al cambiar opciones de tarjeta/vídeo y limpieza automática de `.dmdz` / `.gif` antiguos."
+            ]
+          }
+        },
         {
           version: "v4.4.0",
           date: "2026-12-13",

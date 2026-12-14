@@ -4,6 +4,21 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.1] - 2026-12-14
+
+### Fixed & Performance
+- **Locked 8-Bit HUB75 DMA Across `FrontendSync` & Showcase `.dmdz` Streams on `esp32dev` (`AppRuntime` + `DisplayRuntime` + `PipelineSelectionPolicy` + `FrontendSyncEngine` + `ShowcaseStreamPlayer`)**:
+  - Pre-allocates permanent runtime singletons (`InGameShowcaseEngine`, `SyncCelebrationEngine`, `WebUiSyncEngine`, `FrontendSyncEngine`, `RotationManager`) in the Persistent System Zone below the Matrix DMA Sandbox so DRAM1 Pool 3 (`0x3FFE_0000+`) stays contiguous, and delays `FrontendSyncEngine::begin()` until after the boot IP banner.
+  - Locks 8-bit HUB75 DMA (`40.3 KB` on `128x32`) *before* spawning `SyncShowcaseWkr` (`8 KB` stack), closes the `.dmdz2` staging TCP socket and frees `m_streamIoScratch` before `allocateSpscRing`, replaces cliff `8 → 4`-bit fallbacks with a progressive `8 → 7 → 6 → 5 → 4 → 2` ladder, and eliminates `<= 6-bit` CIE near-black (`cie <= 3`) red LSB floor noise.
+- **Animated `.gif` Marquee RAM Headroom & `-fno-exceptions` Core 0 Hardening (`GifEngine` + `PixelcadeArtResolver`)**:
+  - Prevents `GifEngine::playGif()` on non-PSRAM `esp32dev` from allocating the `22.6 KB` `AnimatedGIF` decoder on top of `40.3 KB` 8-bit DMA when `< 20 KB` of post-decoder internal 8-bit SRAM would remain — defers decoder allocation by 1 tick (preserving the pre-opened `FsFile` so large folders like `/pixelcade/mame/` are never re-walked) while `DisplayRuntime` steps DMA down, then upgrades back to 8-bit automatically on `.png` marquees and `.dmdz` streams.
+  - Hardens `PixelcadeArtResolver` against low-heap `std::bad_alloc` aborts under `-fno-exceptions` on Core 0 (`largest_free_block` guards + zero-clone `std::move` variant assembly).
+- **60-Second Zero-Config Console Power Auto-Switch (`ConsolePresencePolicy` + `AppRuntime`)**:
+  - Replaces blocking `16 KB`-heap-gated probe tasks (which stalled indefinitely during Showcase or GIF playback) with a zero-stack non-blocking LwIP `O_NONBLOCK` TCP socket state machine on ports `22` / `80` (`900 ms` Wi-Fi timeout + `TCP RST` / `ECONNREFUSED` live-stack detection + `3 s` offline confirmation retry).
+  - Adds local mDNS (`MDNS.queryHost`) resolution for `.local` / single-label LAN hostnames (`recalbox`, `recalbox.local`, `batocera.local`, `retropie.local`) and zero-config cabinet auto-discovery when `console_host` is left empty.
+- **Smart Showcase (`ingame_override_existing`) Live Config Reload & SD Cache Hygiene (`FrontendSyncEngine`)**:
+  - Immediately re-queues online Showcase regeneration when card/video presentation settings (scroll speed, layout, theme, FPS, video mode, color boost) are edited in-game, and purges stale cross-alias `.dmdz` / legacy `.gif` cache files when persisting a fresh `.dmdz` to microSD.
+
 ## [4.4.0] - 2026-12-13
 
 ### Added
