@@ -50,11 +50,14 @@ struct ScratchSessionGuard {
             ptr = new (scratch) T();
         }
     }
-    ~ScratchSessionGuard() {
+    void reset() {
         if (ptr) {
             ptr->~T();
             ptr = nullptr;
         }
+    }
+    ~ScratchSessionGuard() {
+        reset();
     }
     ScratchSessionGuard(const ScratchSessionGuard&) = delete;
     ScratchSessionGuard& operator=(const ScratchSessionGuard&) = delete;
@@ -985,23 +988,34 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
             }
         } else {
-            // `FrontendSyncEngine` Late Preemption: download while local marquee plays uninterrupted
+            // `FrontendSyncEngine` Late Preemption: finish staging the `.dmdz2` clip onto SD while the
+            // local marquee plays uninterrupted so TCP & ioScratch close completely BEFORE 8-bit DMA eval!
             const uint32_t syncDlT0 = millis();
+            uint32_t syncLastRxMs = syncDlT0;
             while (!tcpClosedCleanly &&
                    checkStop() == net::StreamStopReason::Continue &&
-                   (millis() - syncDlT0) < 4000U) {
-                if (!pumpTcpToSd(4096U, 15U, false)) {
+                   (millis() - syncDlT0) < 15000U) {
+                const size_t prevTotal = sdWritePos + stageLen;
+                if (!pumpTcpToSd(8192U, 20U, false)) {
+                    break;
+                }
+                const uint32_t nowMs = millis();
+                if ((sdWritePos + stageLen) != prevTotal) {
+                    syncLastRxMs = nowMs;
+                } else if ((nowMs - syncLastRxMs) >= 2000U) {
                     break;
                 }
                 vTaskDelay(1);
             }
         }
-        if (sdWritePos <= 16U && stageLen > 0U) {
+        if ((sdWritePos <= 16U || (httpGuard.ptr && httpGuard.ptr->streamEof)) && stageLen > 0U) {
             (void)flushStageToSd();
         }
 
         if (checkStop() != net::StreamStopReason::Continue || sdWritePos <= 16U) {
-            httpGuard.ptr->close();
+            if (httpGuard.ptr) {
+                httpGuard.ptr->close();
+            }
             sdCache.closeAndRemove();
             if (sdWritePos <= 16U) {
                 maybePurgeHttp();
@@ -1009,15 +1023,33 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             return false;
         }
 
+        applyParsedHeader(httpGuard.ptr->header);
+
+        bool preClosedComplete100 = false;
+        if (tcpClosedCleanly && httpGuard.ptr) {
+            preClosedComplete100 =
+                m_streamHeaderIsDmdz &&
+                !httpGuard.ptr->sockError &&
+                httpGuard.ptr->streamEof &&
+                sdWritePos > 16U &&
+                ((httpGuard.ptr->hasContentLength && sdWritePos == httpGuard.ptr->contentLength) ||
+                 (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone()));
+            httpGuard.ptr->close();
+            if (opts.onTcpClosedBeforeLive) {
+                httpGuard.reset();
+                opts.onTcpClosedBeforeLive(opts.userCtx);
+            }
+        }
+
         // 2. Free poster (`+2 KB`) & allocate `8,448–9,216 B` SPSC ring for atomic `128x32` frames
         if (opts.onBeforeLiveStream) {
             opts.onBeforeLiveStream(opts.userCtx);
         }
 
-        applyParsedHeader(httpGuard.ptr->header);
-
         if (m_spscRingStorage == nullptr && !allocateSpscRing(SRAM_SPSC_HI_RING_BYTES, false)) {
-            httpGuard.ptr->close();
+            if (httpGuard.ptr) {
+                httpGuard.ptr->close();
+            }
             sdCache.closeAndRemove();
             maybePurgeHttp();
             return false;
@@ -1025,7 +1057,9 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
 
         bool tempFallback = false;
         if (!ensureFallbackBufferForHeader(m_streamHeaderW, m_streamHeaderH, tempFallback)) {
-            httpGuard.ptr->close();
+            if (httpGuard.ptr) {
+                httpGuard.ptr->close();
+            }
             sdCache.closeAndRemove();
             freeSpscRing();
             maybePurgeHttp();
@@ -1063,7 +1097,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
             while (!hasBufferedFrameInSpscRing() &&
                    checkStop() == net::StreamStopReason::Continue &&
                    (millis() - firstFrameT0) < 1000U) {
-                if (!tcpClosedCleanly) {
+                if (!tcpClosedCleanly && httpGuard.ptr) {
                     (void)pumpTcpToSd(4096U, 12U, true);
                 }
                 (void)pumpSdToRing(4096U);
@@ -1072,7 +1106,9 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
             }
             if (checkStop() != net::StreamStopReason::Continue || m_spscRing.empty()) {
-                httpGuard.ptr->close();
+                if (httpGuard.ptr) {
+                    httpGuard.ptr->close();
+                }
                 sdCache.closeAndRemove();
                 if (tempFallback) {
                     freeFallbackFrameBuffer();
@@ -1116,7 +1152,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                     sdReadPos = sdWritePos;
                 }
             }
-            if (!tcpClosedCleanly) {
+            if (!tcpClosedCleanly && httpGuard.ptr) {
                 const bool ringNeedsCore0 = m_spscConsumerNeedsTopUp.load(std::memory_order_acquire);
                 const size_t sdAhead = (sdWritePos > sdReadPos) ? (sdWritePos - sdReadPos) : 0U;
                 const uint32_t tcpNowMs = millis();
@@ -1170,6 +1206,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
         if (opts.persistSdTargetPath &&
             opts.persistSdTargetPath[0] != '\0' &&
             !tcpClosedCleanly &&
+            httpGuard.ptr &&
             !httpGuard.ptr->sockError &&
             checkStop() == net::StreamStopReason::Continue &&
             (!httpGuard.ptr->hasContentLength ||
@@ -1177,6 +1214,7 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
               (httpGuard.ptr->contentLength - (sdWritePos + stageLen)) <= 16384U))) {
             const uint32_t tailT0 = millis();
             while (!tcpClosedCleanly &&
+                   httpGuard.ptr &&
                    !httpGuard.ptr->sockError &&
                    checkStop() == net::StreamStopReason::Continue &&
                    (millis() - tailT0) < 350U) {
@@ -1185,19 +1223,23 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                 }
             }
         }
-        if (stageLen > 0U && httpGuard.ptr->streamEof) {
+        if (stageLen > 0U && httpGuard.ptr && httpGuard.ptr->streamEof) {
             (void)flushStageToSd();
         }
 
         const uint32_t framesShown = m_presentedFrames.load(std::memory_order_acquire);
         const bool httpComplete100 =
-            m_streamHeaderIsDmdz &&
-            !httpGuard.ptr->sockError &&
-            httpGuard.ptr->streamEof &&
-            sdWritePos > 16U &&
-            ((httpGuard.ptr->hasContentLength && sdWritePos == httpGuard.ptr->contentLength) ||
-             (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone()));
-        httpGuard.ptr->close();
+            preClosedComplete100 ||
+            (httpGuard.ptr != nullptr &&
+             m_streamHeaderIsDmdz &&
+             !httpGuard.ptr->sockError &&
+             httpGuard.ptr->streamEof &&
+             sdWritePos > 16U &&
+             ((httpGuard.ptr->hasContentLength && sdWritePos == httpGuard.ptr->contentLength) ||
+              (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone())));
+        if (httpGuard.ptr) {
+            httpGuard.ptr->close();
+        }
         m_execMode.store(static_cast<uint8_t>(ShowcaseStreamExecMode::LegacyFramePtr), std::memory_order_release);
         m_nextFrameDueMs.store(0U, std::memory_order_relaxed);
         if (opts.onExitLiveStream) {

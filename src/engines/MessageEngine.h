@@ -48,6 +48,18 @@ public:
     /// (auto-scaled to panel height, centered when it fits, smooth RTL scroll otherwise).
     void displayArcadeMarquee(const String& text, unsigned long timeoutSeconds = 0);
     bool isArcadeMarqueeStyle() const { return m_arcade3dStyle; }
+    void refineDynamicRequirements(EngineRequirements& reqs) const override {
+        if (m_arcade3dStyle) {
+            reqs.preferredColorDepth = 8;
+            reqs.internalPersistentBytes = 0;
+            reqs.internalContiguousBytes = 0;
+        }
+    }
+    bool consumePipelineReevalRequest() override {
+        const bool pending = m_needsPipelineReeval;
+        m_needsPipelineReeval = false;
+        return pending;
+    }
 
 private:
     enum class ScrollDir : uint8_t {
@@ -80,6 +92,7 @@ private:
     portMUX_TYPE pendingMux = portMUX_INITIALIZER_UNLOCKED;
     bool active;
     bool m_arcade3dStyle = false;
+    bool m_needsPipelineReeval = false;
     const GFXfont* m_arcadeFont = nullptr;
     uint8_t m_arcadeScale = 1;
     uint8_t m_arcadeDepth = 2;

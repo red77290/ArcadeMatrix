@@ -290,6 +290,9 @@ void MessageEngine::displayArcadeMarquee(const String& text, unsigned long timeo
     currentMsg.timeoutSeconds = timeoutSeconds;
     currentMsg.offsetY = 0;
 
+    if (!m_arcade3dStyle) {
+        m_needsPipelineReeval = true;
+    }
     m_arcade3dStyle = true;
     active = true;
     startTime = millis();

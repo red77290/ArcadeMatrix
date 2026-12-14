@@ -48,6 +48,7 @@ struct ShowcaseStreamRunOptions {
 
     void* userCtx = nullptr;
     net::StreamStopReason (*checkStop)(void* ctx) = nullptr;
+    void (*onTcpClosedBeforeLive)(void* ctx) = nullptr;
     void (*onBeforeLiveStream)(void* ctx) = nullptr;
     void (*onEnterLiveStream)(void* ctx) = nullptr;
     void (*onExitLiveStream)(void* ctx) = nullptr;

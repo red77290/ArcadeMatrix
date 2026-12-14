@@ -321,6 +321,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
             m_session.lifecycle
         };
         if (targetEngine && !sameEngine) {
+            (void)targetEngine->consumePipelineReevalRequest();
             maybeReconfigurePipelineFor(targetEngine, decision.engineHandle, decision.sourceId);
             targetEngine->activate();
         }
@@ -371,6 +372,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
     }
     if (targetEngine && !sameEngine) {
         if (!isInternalRotationSwitch) {
+            (void)targetEngine->consumePipelineReevalRequest();
             maybeReconfigurePipelineFor(targetEngine, decision.engineHandle, decision.sourceId);
             targetEngine->activate();
         }
@@ -496,11 +498,20 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         if (desc) {
             reqs = desc->requirements;
         } else if (strcmp(descId, "ingame_showcase") == 0) {
-            reqs.needsNetwork = true;
+            // SyncShowcaseWkr stack is already deducted and TCP staging scratch is freed before
+            // onBeforeLiveStream; on 128x32 CANVAS_BURST_SINGLE decoding is zero-copy into the shared
+            // canvas, so the only remaining transient allocation is the SPSC ring (8,448 B).
+            reqs.needsNetwork = false;
             reqs.preferredColorDepth = 8;
-            reqs.internalPersistentBytes = 14000;
-            reqs.internalContiguousBytes = 8192;
-            reqs.scalesRgb565FrameWithGeometry = true;
+            reqs.internalPersistentBytes = 8448;
+            reqs.internalContiguousBytes = 8448;
+            reqs.scalesRgb565FrameWithGeometry = false;
+        } else if (strcmp(descId, "sync_celebration") == 0) {
+            reqs.needsNetwork = false;
+            reqs.preferredColorDepth = 8;
+            reqs.internalPersistentBytes = 0;
+            reqs.internalContiguousBytes = 0;
+            reqs.scalesRgb565FrameWithGeometry = false;
         }
     }
 

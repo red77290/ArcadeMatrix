@@ -691,8 +691,9 @@ void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
     // stays at 8-bit with zero DMA teardowns, while extreme low-RAM configurations step down cleanly
     // so the next `LitePngDecoder` pass and LwIP TCP RX never starve.
     if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm) {
-        reqs.minFreeInternalHeapBytes = 18432;
-        reqs.internalContiguousBytes = 10240;
+        reqs.preferredColorDepth = 8;
+        reqs.minFreeInternalHeapBytes = 8192;
+        reqs.internalContiguousBytes = 8192;
     } else if (m_keepDecoderWarm && gif != nullptr) {
         // AnimatedGIF (22.6 KB) is already deducted from free internal heap: keep 4-bit DMA
         // locked in place (reject 8-bit upgrade, avoid 2-bit downgrade) with zero teardowns.
@@ -734,7 +735,8 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
 
     if (!filepath || filepath[0] == '\0') return false;
     String path = String(filepath);
-    const bool wasAnimGif = isPlaying && !isPng && !isRaw;
+    const bool hadGifDecoder = (gif != nullptr);
+    const bool wasAnimGif = (isPlaying && !isPng && !isRaw) || hadGifDecoder;
     instance = this;
     stop();
     ensureCanvasBuffer();
@@ -1372,6 +1374,17 @@ void GifEngine::setDefaultPlaylists(std::vector<String> playlistPaths) {
     expandPlaylists(playlistPaths, expanded);
     defaultPlaylists = expanded;
     LOGI("GifEngine", "Set %u default playlist folders.", (unsigned int)expanded.size());
+}
+
+void GifEngine::setKeepDecoderWarm(bool keep) {
+    if (m_keepDecoderWarm == keep) {
+        return;
+    }
+    m_keepDecoderWarm = keep;
+    if (!keep && !m_hasPsram && gif != nullptr && isPlaying && !playlistMode && isPng) {
+        freeGifDecoder();
+        m_needsPipelineReeval = true;
+    }
 }
 
 String GifEngine::sanitizePlaylistPath(String p) {

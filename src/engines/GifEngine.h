@@ -97,7 +97,7 @@ public:
      * @brief Set default playlists to fall back to when idle.
      */
     void setDefaultPlaylists(std::vector<String> playlistPaths);
-    void setKeepDecoderWarm(bool keep) { m_keepDecoderWarm = keep; }
+    void setKeepDecoderWarm(bool keep);
     
     bool hasDefaultPlaylists() const { return !defaultPlaylists.empty(); }
     

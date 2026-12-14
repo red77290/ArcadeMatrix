@@ -5614,7 +5614,7 @@ void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
-    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t stackBytes = hasPsram ? 16384U : 8192U;") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t stackBytes = hasPsram ? 16384U : 6144U;") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("struct WorkerArtScratch") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("probeOrPreopenOnWorker") != std::string::npos);
     TEST_ASSERT_TRUE(gifCpp.find("m_pngFreshInSurfaceCanvas") != std::string::npos);
@@ -7446,6 +7446,7 @@ void test_v4329_ingame_showcase_records_unified_lifecycle() {
     const std::string gifSrc = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     TEST_ASSERT_TRUE(gifSrc.find("if (!m_keepDecoderWarm) {\n            freeGifDecoder();\n        }") != std::string::npos);
     TEST_ASSERT_TRUE(gifSrc.find("if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm)") != std::string::npos);
+    TEST_ASSERT_TRUE(gifSrc.find("const bool wasAnimGif = (isPlaying && !isPng && !isRaw) || hadGifDecoder;") != std::string::npos);
     TEST_ASSERT_TRUE(gifSrc.find("if (!m_hasPsram && wasAnimGif && !m_keepDecoderWarm)") != std::string::npos);
     TEST_ASSERT_TRUE(gifSrc.find("if (!decodedOk && !m_hasPsram && m_keepDecoderWarm && gif != nullptr)") != std::string::npos);
 
@@ -7500,6 +7501,148 @@ void test_v4329_ingame_showcase_records_unified_lifecycle() {
     );
     TEST_ASSERT_EQUAL_UINT8(4, keptDepthNominal);
     TEST_ASSERT_EQUAL_UINT8(4, keptDepthTight);
+}
+
+void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
+    // 1. Static PNG marquee on esp32dev (128x32, 0 KB PSRAM):
+    //    Once LitePngDecoder finishes drawing into the shared Canvas (0 B persistent RAM),
+    //    `preferredColorDepth = 8` upgrades from 2-bit/4-bit (e.g. post-WEBUI_SYNC or post-GIF)
+    //    at 58 KB emptied zone (`panelReleased = true`) AND keeps 8-bit locked across rapid browsing.
+    EngineRequirements pngMarqueeReqs;
+    pngMarqueeReqs.preferredColorDepth = 8;
+    pngMarqueeReqs.minFreeInternalHeapBytes = 8192;
+    pngMarqueeReqs.internalContiguousBytes = 8192;
+    const uint8_t pngUpgradeDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        pngMarqueeReqs,
+        /*currentDepth=*/2,
+        /*currentLargestBlock=*/42000,
+        /*currentFreeInternalHeap=*/58000,
+        /*currentFreeDma=*/52000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/true
+    );
+    const uint8_t pngKeepDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        pngMarqueeReqs,
+        /*currentDepth=*/8,
+        /*currentLargestBlock=*/14000,
+        /*currentFreeInternalHeap=*/24000,
+        /*currentFreeDma=*/18000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    TEST_ASSERT_EQUAL_UINT8(8, pngUpgradeDepth);
+    TEST_ASSERT_EQUAL_UINT8(8, pngKeepDepth);
+
+    // 2. `.dmdz` Showcase video (both Online after TCP/ioScratch close and MicroSD `/showcase/.../*.dmdz`)
+    //    on esp32dev (128x32): only the 8,448 B SPSC ring remains transient (`SyncShowcaseWkr` 6 KB stack
+    //    is already deducted from free heap). Must resolve 8-bit on emptied zone (58 KB) AND keep 8-bit
+    //    without teardown when 8-bit DMA is already active (`freeInternal` ~ 18.5..19.5 KB).
+    EngineRequirements dmdzShowcaseReqs;
+    dmdzShowcaseReqs.needsNetwork = false;
+    dmdzShowcaseReqs.preferredColorDepth = 8;
+    dmdzShowcaseReqs.internalPersistentBytes = 8448;
+    dmdzShowcaseReqs.internalContiguousBytes = 8448;
+    dmdzShowcaseReqs.scalesRgb565FrameWithGeometry = false;
+    const uint8_t dmdzEmptiedDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        dmdzShowcaseReqs,
+        /*currentDepth=*/4,
+        /*currentLargestBlock=*/42000,
+        /*currentFreeInternalHeap=*/58000,
+        /*currentFreeDma=*/52000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/true
+    );
+    const uint8_t dmdzKeepDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        dmdzShowcaseReqs,
+        /*currentDepth=*/8,
+        /*currentLargestBlock=*/13500,
+        /*currentFreeInternalHeap=*/18500,
+        /*currentFreeDma=*/14000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    TEST_ASSERT_EQUAL_UINT8(8, dmdzEmptiedDepth);
+    TEST_ASSERT_EQUAL_UINT8(8, dmdzKeepDepth);
+
+    // 3. Hall of Fame / RetroAchievements cards & 3D Arcade fallback banner during PNG / `.dmdz` games
+    //    (`!m_preserveGifDmaBudget`, 0 B transient heap): stay locked at 8-bit even if user configured manual 4-bit.
+    EngineRequirements zeroHeap8BitReqs;
+    zeroHeap8BitReqs.needsNetwork = false;
+    zeroHeap8BitReqs.preferredColorDepth = 8;
+    zeroHeap8BitReqs.internalPersistentBytes = 0;
+    zeroHeap8BitReqs.internalContiguousBytes = 0;
+    const uint8_t card8BitDepth = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        zeroHeap8BitReqs,
+        /*currentDepth=*/8,
+        /*currentLargestBlock=*/12000,
+        /*currentFreeInternalHeap=*/19000,
+        /*currentFreeDma=*/14000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    TEST_ASSERT_EQUAL_UINT8(8, card8BitDepth);
+
+    // 4. Structural invariants across ShowcaseStreamPlayer, DisplayRuntime, GifEngine, MessageEngine & FrontendSyncEngine:
+    const std::string playerHdr = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.h");
+    const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
+    const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
+    const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
+    const std::string msgHdr = readRepoFileForNativeTest("src/engines/MessageEngine.h");
+    const std::string syncHdr = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.h");
+    const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+
+    // Online `.dmdz2` Late Preemption closes TCP and frees `m_streamIoScratch` BEFORE `onBeforeLiveStream` & `allocateSpscRing`
+    TEST_ASSERT_TRUE(playerHdr.find("void (*onTcpClosedBeforeLive)(void* ctx) = nullptr;") != std::string::npos);
+    const size_t closeHookPos = playerCpp.find("opts.onTcpClosedBeforeLive(opts.userCtx);");
+    const size_t beforeLivePos = playerCpp.find("opts.onBeforeLiveStream(opts.userCtx);", closeHookPos);
+    TEST_ASSERT_TRUE(closeHookPos != std::string::npos);
+    TEST_ASSERT_TRUE(beforeLivePos != std::string::npos && closeHookPos < beforeLivePos);
+    TEST_ASSERT_TRUE(syncCpp.find("c->self->freeStreamIoScratch();") != std::string::npos);
+
+    // `DisplayRuntime` consumes stale reeval flags across RESUME/PREEMPT/REPLACE and models 8,448 B post-worker SPSC ring
+    TEST_ASSERT_TRUE(dispCpp.find("(void)targetEngine->consumePipelineReevalRequest();") != std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("reqs.internalPersistentBytes = 8448;") != std::string::npos);
+    TEST_ASSERT_TRUE(dispCpp.find("strcmp(descId, \"sync_celebration\") == 0") != std::string::npos);
+
+    // `GifEngine::setKeepDecoderWarm(false)` frees warm decoder and requests pipeline re-eval back to 8-bit on static PNG
+    TEST_ASSERT_TRUE(gifCpp.find("void GifEngine::setKeepDecoderWarm(bool keep)") != std::string::npos);
+    TEST_ASSERT_TRUE(msgHdr.find("if (m_arcade3dStyle)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncHdr.find("bool consumePipelineReevalRequest() override") != std::string::npos);
+
+    // Non-PSRAM `SyncShowcaseWkr` exits immediately when an offline `.gif` is pinned (preventing 6 KB mid-heap split)
+    // and waits 1 tick after `WEBUI_SYNC` exit so 8-bit DMA (`40.3 KB`) rebuilds before `SyncShowcaseWkr` respawns.
+    TEST_ASSERT_TRUE(syncCpp.find("m_offlineGifPinActive.load(std::memory_order_acquire)") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("healAction != engines::SyncPresenterRecoveryAction::RestoreMarqueeOrBanner") != std::string::npos);
 }
 
 // =========================================================================
@@ -7639,6 +7782,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_console_presence_policy_60s_cadence_and_confirm_retry);
     RUN_TEST(test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade);
     RUN_TEST(test_v4329_ingame_showcase_records_unified_lifecycle);
+    RUN_TEST(test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery);
 
     return UNITY_END();
 }

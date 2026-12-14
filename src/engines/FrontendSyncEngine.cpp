@@ -603,13 +603,14 @@ void InGameShowcaseEngine::refineDynamicRequirements(EngineRequirements& reqs) c
     if (!m_streamPlayer.isCore1Streaming() &&
         m_activeFramePtr.load(std::memory_order_acquire) == nullptr &&
         activeCardMode() != SyncCardMode::None) {
-        reqs.preferredColorDepth = 0;
         reqs.needsNetwork = false;
         reqs.scalesRgb565FrameWithGeometry = false;
         if (m_preserveGifDmaBudget.load(std::memory_order_acquire)) {
+            reqs.preferredColorDepth = 0;
             reqs.internalPersistentBytes = 12288;
             reqs.internalContiguousBytes = 8192;
         } else {
+            reqs.preferredColorDepth = 8;
             reqs.internalPersistentBytes = 0;
             reqs.internalContiguousBytes = 0;
         }
@@ -1317,8 +1318,8 @@ void FrontendSyncEngine::ensureShowcaseWorkerRunning() {
         return;
     }
     const bool hasPsram = syncHasPsram();
-    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 8 KB (SD-only + heap scratch).
-    const uint32_t stackBytes = hasPsram ? 16384U : 8192U;
+    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 6 KB (SD + HTTP heap scratch).
+    const uint32_t stackBytes = hasPsram ? 16384U : 6144U;
     m_workerStopRequested.store(false, std::memory_order_release);
     if (xTaskCreatePinnedToCore(showcaseWorkerTaskFunc, "SyncShowcaseWkr", stackBytes, this, 2, &m_showcaseWorkerHandle, 0) != pdPASS) {
         m_showcaseWorkerHandle = nullptr;
@@ -1766,6 +1767,8 @@ bool FrontendSyncEngine::loop() {
 
         const uint32_t yieldedTok = m_webUiYieldedJobToken.load(std::memory_order_acquire);
         if (yieldedTok != 0U && yieldedTok == m_playSessionToken.load(std::memory_order_acquire) &&
+            (gifActive || msgActive) &&
+            healAction != engines::SyncPresenterRecoveryAction::RestoreMarqueeOrBanner &&
             (m_webUiResumeRetryAtMs == 0U || static_cast<int32_t>(nowHealMs - m_webUiResumeRetryAtMs) >= 0)) {
             m_workerWakeLatch.store(true, std::memory_order_seq_cst);
             ensureShowcaseWorkerRunning();
@@ -2461,6 +2464,14 @@ bool FrontendSyncEngine::ensureStreamScratchAllocated() {
     return true;
 }
 
+void FrontendSyncEngine::freeStreamIoScratch() {
+    if (m_streamIoScratch) {
+        free(m_streamIoScratch);
+        m_streamIoScratch = nullptr;
+    }
+    m_streamIoScratchCap = 0U;
+}
+
 void FrontendSyncEngine::freeStreamBuffersSafely() {
     m_wantsInGameDisplay.store(false, std::memory_order_release);
     if (m_inGameEngine) {
@@ -2475,11 +2486,7 @@ void FrontendSyncEngine::freeStreamBuffersSafely() {
 #endif
         m_inGameEngine->streamPlayer().releaseAll();
     }
-    if (m_streamIoScratch) {
-        free(m_streamIoScratch);
-        m_streamIoScratch = nullptr;
-    }
-    m_streamIoScratchCap = 0U;
+    freeStreamIoScratch();
 }
 
 void FrontendSyncEngine::freeCatalogPsramCache() {
@@ -2519,6 +2526,10 @@ void FrontendSyncEngine::deleteAllShowcaseQueueHttp(
 
 void FrontendSyncEngine::engageInGameDisplayForStream(uint32_t expectedToken, bool hasPsram) {
 #if defined(ESP32) && !defined(UNIT_TEST)
+    if (m_inGameEngine) {
+        m_inGameEngine->setActiveCardMode(SyncCardMode::None);
+        m_inGameEngine->requestPipelineReeval();
+    }
     if (!hasPsram && m_inGameEngine) {
         // Pause GifEngine on Core 1 so it frees ~22-30 KB internal SRAM before SPSC ring allocation
         m_wantsInGameDisplay.store(true, std::memory_order_release);
@@ -2655,6 +2666,10 @@ bool FrontendSyncEngine::streamReadyItemOnce(
     runOpts.outPersistedToSd = outPersistedToSd;
     runOpts.userCtx = &cbCtx;
     runOpts.checkStop = checkStopFn;
+    runOpts.onTcpClosedBeforeLive = [](void* rawCtx) {
+        auto* c = static_cast<StreamCallbackCtx*>(rawCtx);
+        c->self->freeStreamIoScratch();
+    };
     runOpts.onBeforeLiveStream = [](void* rawCtx) {
         auto* c = static_cast<StreamCallbackCtx*>(rawCtx);
         c->self->engageInGameDisplayForStream(c->expectedToken, c->hasPsram);
@@ -3556,7 +3571,10 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                 break;
             }
             const bool shouldExitIdle = [&]() __attribute__((noinline)) -> bool {
-                if ((millis() - lastWorkerBusyMs) < NON_PSRAM_WORKER_IDLE_MS) {
+                const bool offlineGifPinned =
+                    m_offlineGifPinActive.load(std::memory_order_acquire) ||
+                    m_offlineGifFallbackPending.load(std::memory_order_acquire);
+                if (!offlineGifPinned && (millis() - lastWorkerBusyMs) < NON_PSRAM_WORKER_IDLE_MS) {
                     return false;
                 }
                 InGameJobSlot latestJob;
@@ -3564,6 +3582,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                 ArtDownloadJobSlot latestArt;
                 readArtJobSlot(latestArt);
                 const bool brokerCheckSettled =
+                    offlineGifPinned ||
                     !(wcfg.mqttEnabled && wcfg.showcaseEnabled && wcfg.useShowcaseBroker) ||
                     currentShowcaseOnline ||
                     (consecutiveHealthFailures >= 2);
@@ -3606,11 +3625,15 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
 
 void FrontendSyncEngine::setOfflineGifPinning(bool enabled) {
     const bool pin = enabled && !syncHasPsram();
+    m_offlineGifPinActive.store(pin, std::memory_order_release);
     if (gif) {
         gif->setKeepDecoderWarm(pin);
     }
     if (m_inGameEngine) {
         m_inGameEngine->setPreserveGifDmaBudget(pin);
+    }
+    if (m_celebrationEngine) {
+        m_celebrationEngine->setPreserveGifDmaBudget(pin);
     }
 }
 
