@@ -1318,8 +1318,8 @@ void FrontendSyncEngine::ensureShowcaseWorkerRunning() {
         return;
     }
     const bool hasPsram = syncHasPsram();
-    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 6 KB (SD + HTTP heap scratch).
-    const uint32_t stackBytes = hasPsram ? 16384U : 6144U;
+    // Live HTTPS Pixelcade downloads run only on PSRAM boards (16 KB stack); non-PSRAM esp32dev uses 8 KB (required for game-launch queue + SD stream call chain).
+    const uint32_t stackBytes = hasPsram ? 16384U : 8192U;
     m_workerStopRequested.store(false, std::memory_order_release);
     if (xTaskCreatePinnedToCore(showcaseWorkerTaskFunc, "SyncShowcaseWkr", stackBytes, this, 2, &m_showcaseWorkerHandle, 0) != pdPASS) {
         m_showcaseWorkerHandle = nullptr;
@@ -3237,48 +3237,48 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                     activeQueueId[0] = '\0';
                     remoteSyncDirtyOnWorker = true;
 
-                    MqttConfig reqMqttCfg;
-                    reqMqttCfg.card_style_source = wcfg.cardStyleSource;
-                    reqMqttCfg.include_card_intro = wcfg.includeCardIntro;
-                    reqMqttCfg.card_layout = wcfg.cardLayout;
-                    reqMqttCfg.card_theme = wcfg.cardTheme;
-                    reqMqttCfg.show_poster = wcfg.showPoster;
-                    reqMqttCfg.show_synopsis = wcfg.showSynopsis;
-                    reqMqttCfg.text_scroll_speed = wcfg.textScrollSpeed;
-                    reqMqttCfg.jacket_panorama = wcfg.jacketPanorama;
-                    reqMqttCfg.marquee_panorama = wcfg.marqueePanorama;
-                    reqMqttCfg.snapshot_panorama_count = wcfg.snapshotPanoramaCount;
-                    reqMqttCfg.show_video = wcfg.showVideo;
-                    reqMqttCfg.video_max_duration_s = wcfg.videoMaxDurationS;
-                    reqMqttCfg.video_fps = wcfg.videoFps;
-                    reqMqttCfg.video_mode = wcfg.videoMode;
-                    reqMqttCfg.color_boost = wcfg.colorBoost;
-
-                    String postBody = buildShowcaseQueueRequestJson(
-                        reqMqttCfg,
-                        String(job.system),
-                        String(job.game),
-                        targetW,
-                        targetH,
-                        String(wcfg.lang),
-                        String(job.title),
-                        (existingSig[0] != '\0') ? existingSig : nullptr
-                    );
-
                     net::SecureHttpOptions qOpts;
                     qOpts.ownerId = net::OWNER_INGAME_SYNC;
                     qOpts.requestTimeoutMs = (job.offlinePath[0] != '\0') ? 1800 : 3500;
                     qOpts.keepAlive = false;
-
-                    char endpointUrl[192];
-                    snprintf(endpointUrl, sizeof(endpointUrl), "%s/api/v1/clients/%s/queue/async", baseServerUrl, syncClientId);
 
                     char readyItemId[80] = "";
                     char serverTargetRelpath[128] = "";
                     bool enqueuedOk = false;
                     bool isNotModified = false;
                     int postHttpStatus = 0;
-                    {
+                    [&]() __attribute__((noinline)) {
+                        MqttConfig reqMqttCfg;
+                        reqMqttCfg.card_style_source = wcfg.cardStyleSource;
+                        reqMqttCfg.include_card_intro = wcfg.includeCardIntro;
+                        reqMqttCfg.card_layout = wcfg.cardLayout;
+                        reqMqttCfg.card_theme = wcfg.cardTheme;
+                        reqMqttCfg.show_poster = wcfg.showPoster;
+                        reqMqttCfg.show_synopsis = wcfg.showSynopsis;
+                        reqMqttCfg.text_scroll_speed = wcfg.textScrollSpeed;
+                        reqMqttCfg.jacket_panorama = wcfg.jacketPanorama;
+                        reqMqttCfg.marquee_panorama = wcfg.marqueePanorama;
+                        reqMqttCfg.snapshot_panorama_count = wcfg.snapshotPanoramaCount;
+                        reqMqttCfg.show_video = wcfg.showVideo;
+                        reqMqttCfg.video_max_duration_s = wcfg.videoMaxDurationS;
+                        reqMqttCfg.video_fps = wcfg.videoFps;
+                        reqMqttCfg.video_mode = wcfg.videoMode;
+                        reqMqttCfg.color_boost = wcfg.colorBoost;
+
+                        String postBody = buildShowcaseQueueRequestJson(
+                            reqMqttCfg,
+                            String(job.system),
+                            String(job.game),
+                            targetW,
+                            targetH,
+                            String(wcfg.lang),
+                            String(job.title),
+                            (existingSig[0] != '\0') ? existingSig : nullptr
+                        );
+
+                        char endpointUrl[192];
+                        snprintf(endpointUrl, sizeof(endpointUrl), "%s/api/v1/clients/%s/queue/async", baseServerUrl, syncClientId);
+
                         auto qResp = net::SecureHttpClient::post(endpointUrl, "application/json", postBody, qOpts);
                         postHttpStatus = qResp.statusCode();
                         if (qResp.ok()) {
@@ -3317,7 +3317,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 }
                             }
                         }
-                    }
+                    }();
 
                     if (isNotModified && job.offlinePath[0] != '\0') {
                         remoteSyncDirtyOnWorker = false;
@@ -3347,7 +3347,6 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                             qOpts.requestTimeoutMs = 3500;
                             uint32_t waitStartMs = millis();
                             bool endedWithoutStreamableItem = false;
-                            snprintf(endpointUrl, sizeof(endpointUrl), "%s/api/v1/clients/%s/queue", baseServerUrl, syncClientId);
                             while (readyItemId[0] == '\0' &&
                                    !m_workerStopRequested.load(std::memory_order_acquire) &&
                                    m_playSessionToken.load(std::memory_order_acquire) == job.token &&
@@ -3366,8 +3365,10 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                 }
 
                                 bool keepPolling = true;
-                                {
-                                    auto pResp = net::SecureHttpClient::get(endpointUrl, qOpts);
+                                [&]() __attribute__((noinline)) {
+                                    char pollUrl[192];
+                                    snprintf(pollUrl, sizeof(pollUrl), "%s/api/v1/clients/%s/queue", baseServerUrl, syncClientId);
+                                    auto pResp = net::SecureHttpClient::get(pollUrl, qOpts);
                                     if (pResp.ok()) {
                                         StaticJsonDocument<160> pFilter;
                                         pFilter["items"][0]["queue_id"] = true;
@@ -3403,7 +3404,7 @@ void FrontendSyncEngine::showcaseWorkerLoop() {
                                             }
                                         }
                                     }
-                                }
+                                }();
                                 if (!keepPolling) break;
                             }
 

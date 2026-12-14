@@ -1036,6 +1036,9 @@ bool ShowcaseStreamPlayer::runStreamSession(const ShowcaseStreamRunOptions& opts
                  (httpGuard.ptr->isChunked && httpGuard.ptr->chunkDec.isDone()));
             httpGuard.ptr->close();
             if (opts.onTcpClosedBeforeLive) {
+                sdStageBuf = fallbackStage;
+                sdStageCap = sizeof(fallbackStage);
+                stageLen = 0U;
                 httpGuard.reset();
                 opts.onTcpClosedBeforeLive(opts.userCtx);
             }

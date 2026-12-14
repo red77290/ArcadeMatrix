@@ -5614,7 +5614,7 @@ void test_static_png_marquee_zero_teardown_and_zero_map_oom_on_esp32dev() {
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
     const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
-    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t stackBytes = hasPsram ? 16384U : 6144U;") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("const uint32_t stackBytes = hasPsram ? 16384U : 8192U;") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("struct WorkerArtScratch") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("probeOrPreopenOnWorker") != std::string::npos);
     TEST_ASSERT_TRUE(gifCpp.find("m_pngFreshInSurfaceCanvas") != std::string::npos);
