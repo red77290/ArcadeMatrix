@@ -32,12 +32,20 @@ static uint8_t scaleChannelToDepth(uint8_t c8, uint8_t depth, uint16_t maxVal) {
         const uint16_t scaled = static_cast<uint16_t>((cie + round) >> shift);
         return (scaled > maxVal) ? static_cast<uint8_t>(maxVal) : static_cast<uint8_t>(scaled);
     }
-    // At <= 6-bit depth, pure gamma-2.2 CIE crushes the bottom ~22% of sRGB to 0, turning cinema
-    // shadows into pure red/green channel-clipping artifacts. Blend CIE with linear sRGB proportionally
-    // to bit-depth reduction so dark gradients stay visible and balanced while black (0) stays 0.
+    // Near-black perceptual noise floor (`cie <= 3`, i.e. `c8 <= 30`, `r5 <= 3`, < 1.2% luminance):
+    // Keep pure truncating CIE scaling with zero linear sRGB lift so dark Showcase card tints
+    // (`RGB(18,7,6)`), `amber_dmd` (`RGB(10,4,0)`), and auto-colorimetry lifted BT.601/H.264 video
+    // black noise (`r5 <= 3, g6 <= 7`) stay at 0 instead of lighting up coarse low-depth LSBs as red dots.
+    if (cie <= 3U) {
+        const uint32_t scaledFloor = (static_cast<uint32_t>(cie) * static_cast<uint32_t>(maxVal)) / 255U;
+        return (scaledFloor > maxVal) ? static_cast<uint8_t>(maxVal) : static_cast<uint8_t>(scaledFloor);
+    }
+    // Above the near-black noise floor (`c8 > 30`), ramp linear sRGB shadow lift smoothly from 0 at `c8 = 30`
+    // to 255 at `c8 = 255` so dark sprite gradients (`r5 >= 5`) remain visible and strictly monotonic.
+    const uint32_t linRamp = ((static_cast<uint32_t>(c8) - 30U) * 255U) / (255U - 30U);
     const uint32_t cieW = static_cast<uint32_t>(depth - 1U);
     const uint32_t linW = static_cast<uint32_t>(7U - depth);
-    const uint32_t eff8 = (static_cast<uint32_t>(cie) * cieW + static_cast<uint32_t>(c8) * linW + 3U) / 6U;
+    const uint32_t eff8 = (static_cast<uint32_t>(cie) * cieW + linRamp * linW + 3U) / 6U;
     const uint32_t scaled = (eff8 * static_cast<uint32_t>(maxVal) + 127U) / 255U;
     return (scaled > maxVal) ? static_cast<uint8_t>(maxVal) : static_cast<uint8_t>(scaled);
 }

@@ -41,10 +41,12 @@ void MessageEngine::activate() {
         measureCurrentMessage(matrixW, matrixH);
         return;
     }
+    const bool preserveSyncLock = m_sync8BitLock;
     active = true;
     startTime = millis();
     lastUpdate = millis();
     displayMessage(currentMsg);
+    m_sync8BitLock = preserveSyncLock;
 }
 
 void MessageEngine::deactivate() {
@@ -54,6 +56,7 @@ void MessageEngine::deactivate() {
     portEXIT_CRITICAL(&pendingMux);
     active = false;
     m_arcade3dStyle = false;
+    m_sync8BitLock = false;
     if (m_customAmfPath.length() > 0) {
         fontLoader.unload();
         customFont = nullptr;
@@ -265,6 +268,7 @@ void MessageEngine::measureCurrentMessage(int matrixW, int matrixH) {
 
 void MessageEngine::displayMessage(const MessageConfig& config) {
     m_arcade3dStyle = false;
+    m_sync8BitLock = false;
     currentMsg = config;
     if (currentMsg.size == 0) currentMsg.size = 1;
     active = true;
@@ -279,6 +283,12 @@ void MessageEngine::displayMessage(const MessageConfig& config) {
     measureCurrentMessage(matrixW, matrixH);
 }
 
+void MessageEngine::displaySyncWaitingMessage(const MessageConfig& config) {
+    displayMessage(config);
+    m_sync8BitLock = true;
+    m_needsPipelineReeval = true;
+}
+
 void MessageEngine::displayArcadeMarquee(const String& text, unsigned long timeoutSeconds) {
     char cleanBuf[128];
     const size_t len = core::drawing::normalizeArcadeBannerTitle(text.c_str(), cleanBuf, sizeof(cleanBuf));
@@ -290,7 +300,9 @@ void MessageEngine::displayArcadeMarquee(const String& text, unsigned long timeo
     currentMsg.timeoutSeconds = timeoutSeconds;
     currentMsg.offsetY = 0;
 
+    m_needsPipelineReeval = true;
     m_arcade3dStyle = true;
+    m_sync8BitLock = false;
     active = true;
     startTime = millis();
     lastUpdate = millis();

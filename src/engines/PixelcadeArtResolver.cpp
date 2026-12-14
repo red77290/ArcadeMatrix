@@ -2,6 +2,10 @@
 #include "BuiltinSystemMaps.h"
 #include <cctype>
 #include <cstring>
+#include <utility>
+#if defined(ESP32) && !defined(UNIT_TEST)
+#include <esp_heap_caps.h>
+#endif
 
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 #pragma GCC optimize("Os")
@@ -186,6 +190,12 @@ const char* skipFourDigitReleasePrefix(const char* s) {
 }
 
 void pushUniqueString(std::vector<String>& out, const String& val) {
+    if (val.length() == 0U) return;
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 4096U) {
+        return;
+    }
+#endif
     for (const auto& existing : out) {
         if (existing == val) return;
     }
@@ -193,6 +203,11 @@ void pushUniqueString(std::vector<String>& out, const String& val) {
 }
 
 void appendPrefixedVariant(std::vector<String>& out, const char* prefix, const String& suffix, const char* tail = nullptr) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 4096U) {
+        return;
+    }
+#endif
     String s(prefix);
     s += suffix;
     if (tail) s += tail;
@@ -706,9 +721,30 @@ static std::vector<PixelcadeSystemVariant> buildSystemNameVariantsImpl(
     }
 
     std::vector<PixelcadeSystemVariant> list;
-    list.reserve(nameVariants.size());
-    for (const auto& n : nameVariants) {
-        list.push_back({ "console", n });
+    size_t emitCount = nameVariants.size();
+#if defined(ESP32) && !defined(UNIT_TEST)
+    const size_t largest8 = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    if (largest8 <= 2048U) {
+        return list;
+    }
+    const size_t maxFit = (largest8 - 2048U) / sizeof(PixelcadeSystemVariant);
+    if (emitCount > maxFit) {
+        emitCount = maxFit;
+    }
+#endif
+    if (emitCount > 0U) {
+        list.reserve(emitCount);
+        for (size_t i = 0U; i < emitCount; ++i) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+            if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 1024U) {
+                break;
+            }
+#endif
+            PixelcadeSystemVariant v;
+            v.folder = "console";
+            v.name = std::move(nameVariants[i]);
+            list.push_back(std::move(v));
+        }
     }
     return list;
 }

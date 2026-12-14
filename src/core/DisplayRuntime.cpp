@@ -321,6 +321,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
             m_session.lifecycle
         };
         if (targetEngine && !sameEngine) {
+            (void)targetEngine->consumePipelineReevalRequest();
             maybeReconfigurePipelineFor(targetEngine, decision.engineHandle, decision.sourceId);
             targetEngine->activate();
         }
@@ -371,6 +372,7 @@ void DisplayRuntime::transitionSession(const DisplayDecision& decision) {    // 
     }
     if (targetEngine && !sameEngine) {
         if (!isInternalRotationSwitch) {
+            (void)targetEngine->consumePipelineReevalRequest();
             maybeReconfigurePipelineFor(targetEngine, decision.engineHandle, decision.sourceId);
             targetEngine->activate();
         }
@@ -496,11 +498,21 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         if (desc) {
             reqs = desc->requirements;
         } else if (strcmp(descId, "ingame_showcase") == 0) {
-            reqs.needsNetwork = true;
+            // SyncShowcaseWkr (8 KB stack) is already deducted and TCP staging scratch is freed before
+            // onBeforeLiveStream; on 128x32 CANVAS_BURST_SINGLE decoding is zero-copy into the shared
+            // canvas, and ShowcaseStreamPlayer::allocateSpscRing scales down cleanly to 4,096 B
+            // (SRAM_SPSC_MIN_RING_BYTES) after 8-bit HUB75 DMA is locked.
+            reqs.needsNetwork = false;
             reqs.preferredColorDepth = 8;
-            reqs.internalPersistentBytes = 14000;
-            reqs.internalContiguousBytes = 8192;
-            reqs.scalesRgb565FrameWithGeometry = true;
+            reqs.internalPersistentBytes = 4096;
+            reqs.internalContiguousBytes = 4096;
+            reqs.scalesRgb565FrameWithGeometry = false;
+        } else if (strcmp(descId, "sync_celebration") == 0) {
+            reqs.needsNetwork = false;
+            reqs.preferredColorDepth = 8;
+            reqs.internalPersistentBytes = 0;
+            reqs.internalContiguousBytes = 0;
+            reqs.scalesRgb565FrameWithGeometry = false;
         }
     }
 
@@ -524,11 +536,23 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         if (matrixCfg.colorDepth > 0 && currentDepth > 0 && currentDepth != matrixCfg.colorDepth && m_matrixEngine) {
             if (m_surface) {
                 m_surface->setPresentationBackend(nullptr);
+                if (!m_surface->hasCanvas()) {
+                    static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(nullptr, m_matrixEngine);
+                }
+            }
+            if (m_ctx) {
+                m_ctx->setMatrix(nullptr);
             }
             m_matrixEngine->releasePanel();
             auto res = m_matrixEngine->reconfigurePresentationPipeline(matrixCfg.colorDepth);
+            if (m_ctx) {
+                m_ctx->setMatrix(m_matrixEngine->getDisplay());
+            }
             if (m_surface) {
                 m_surface->setPresentationBackend(m_matrixEngine->getPresentationBackend());
+                if (!m_surface->hasCanvas()) {
+                    static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(m_matrixEngine->getDisplay(), m_matrixEngine);
+                }
             }
             if (m_orientationManager) {
                 m_orientationManager->begin(m_matrixEngine->getDisplay());
@@ -590,6 +614,12 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     if (needTeardown) {
         if (m_surface) {
             m_surface->setPresentationBackend(nullptr);
+            if (!m_surface->hasCanvas()) {
+                static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(nullptr, m_matrixEngine);
+            }
+        }
+        if (m_ctx) {
+            m_ctx->setMatrix(nullptr);
         }
         m_matrixEngine->releasePanel();
         measure();
@@ -630,13 +660,20 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         }
 
         auto res = m_matrixEngine->reconfigurePresentationPipeline(targetDepth);
+        if (m_ctx) {
+            m_ctx->setMatrix(m_matrixEngine->getDisplay());
+        }
         if (m_surface) {
             m_surface->setPresentationBackend(m_matrixEngine->getPresentationBackend());
+            if (!m_surface->hasCanvas()) {
+                static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(m_matrixEngine->getDisplay(), m_matrixEngine);
+            }
         }
         if (m_orientationManager) {
             m_orientationManager->begin(m_matrixEngine->getDisplay());
             m_orientationManager->setSurface(m_surface);
         }
+        (void)res;
     }
     SystemWatchdog::instance().recordEngineState(
         descId,

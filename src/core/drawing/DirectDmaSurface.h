@@ -41,6 +41,10 @@ public:
     uint32_t flipCount() const override;
 
     MatrixPanel_I2S_DMA* getUnderlyingMatrix() const { return _matrix; }
+    void bindDisplay(MatrixPanel_I2S_DMA* matrix, MatrixEngine* engine) {
+        _matrix = matrix;
+        _matrixEngine = engine;
+    }
 
 private:
     MatrixPanel_I2S_DMA* _matrix = nullptr;

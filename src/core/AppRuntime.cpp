@@ -542,29 +542,143 @@ void AppRuntime::initialize() {
     audioHub.begin();
     Core0LifecycleDispatcher::instance().begin();
 
-    // =========================================================================
-    // STEP 4: INITIALIZE MATRIX DISPLAY
-    // =========================================================================
+    // Step 3e: Pre-allocate ALL permanent runtime & engine singletons in the Persistent System Zone
+    // BEFORE Step 4 (`matrixEngine.begin()`) touches DRAM1 Pool 3 (`docs/MEMORY_OPTIMIZATIONS_FR.md` §2.11).
+    // Placing every permanent object below HUB75 DMA guarantees `releasePanel()` always coalesces 100%
+    // of the Volatile Sandbox Zone (`~52 KB` contiguous `MALLOC_CAP_DMA`) for `4-bit <-> 8-bit` upgrades.
     uint16_t totalWidth = snapshot.matrix.width * (snapshot.matrix.chainLength > 0 ? snapshot.matrix.chainLength : 1);
+    uint16_t totalHeight = snapshot.matrix.height;
     bool hasPsram = hardwareHAL.capabilities().hasPsram;
 
-    // Aggregate requirements across all enabled engines in the active rotation
-    EngineRequirements rotationReq;
-    for (const auto& entry : snapshot.rotation) {
-        for (const auto& inst : snapshot.instances) {
-            if (inst.instance_id == entry.instance_id) {
-                const EngineDescriptor* desc = EngineRegistry::getDescriptor(inst.engine_id.c_str());
-                if (desc) {
-                    rotationReq.mergeWith(desc->requirements.scaledForGeometry(totalWidth, snapshot.matrix.height, hasPsram));
+    auto surfaceResult = DisplaySurfaceFactory::createSurface(
+        nullptr,
+        totalWidth,
+        totalHeight,
+        snapshot.matrix.render_pipeline,
+        m_preallocatedCanvasBuffer
+    );
+    m_drawingSurface = std::move(surfaceResult.surface);
+    LOGI("AppRuntime", "Display surface pre-allocated in Persistent Zone: %s (%s)",
+         m_drawingSurface ? "OK" : "FAILED", surfaceResult.reasonText);
+
+    rotationManager = new RotationManager();
+    m_appCtx = new AppEngineContext(m_drawingSurface.get(), nullptr, nullptr);
+    rotationManager->setEngineContext(m_appCtx);
+    rotationManager->setSlotTransition(snapshot.matrix.slot_transition, snapshot.matrix.slot_transition_duration_ms);
+    overlayManager.initialize(m_appCtx, &config);
+
+    m_displayRuntime.begin(m_appCtx, &matrixEngine, rotationManager,
+                           &overlayManager, &displayOrientationManager, &m_displayArbiter);
+    m_displayRuntime.setSurface(m_drawingSurface.get());
+    MemTrace::mark("after display runtime");
+
+    auto desc = EngineRegistry::getDescriptor("audiovisualizer");
+    if (desc && desc->available && desc->factory) {
+        auto visPtr = desc->factory();
+        visualizerEngine = static_cast<VisualizerEngine*>(visPtr.release());
+    }
+    MemTrace::mark("after visualizer engine");
+
+    auto msgDesc = EngineRegistry::getDescriptor("message");
+    if (msgDesc && msgDesc->factory) {
+        auto msgPtr = msgDesc->factory();
+        m_messageEngine = static_cast<MessageEngine*>(msgPtr.release());
+    }
+    MemTrace::mark("after message engine");
+
+    auto gifDesc = EngineRegistry::getDescriptor("gifs");
+    if (gifDesc && gifDesc->factory) {
+        auto gifPtr = gifDesc->factory();
+        gifEngine = static_cast<GifEngine*>(gifPtr.release());
+    }
+    MemTrace::mark("after gif engine");
+
+    const auto* clockInst = snapshot.getInstance("clock_main");
+    String fontPath = clockInst ? clockInst->config.getString("clock_font_path") : "";
+    if (fontPath.length() > 0 && m_messageEngine) {
+        if (m_customFontLoader.loadFromSD(fontPath.c_str())) {
+            m_messageEngine->setCustomFont(m_customFontLoader.getFont());
+            Serial.println("Custom font applied to MessageEngine.");
+        } else {
+            Serial.println("Warning: custom_font_path set but failed to load; using default font.");
+        }
+    }
+
+    auto marqueeDesc = EngineRegistry::getDescriptor("marquee");
+    if (marqueeDesc && marqueeDesc->factory) {
+        auto marqPtr = marqueeDesc->factory();
+        m_marqueeEngine = static_cast<MarqueeEngine*>(marqPtr.release());
+    }
+    MemTrace::mark("after marquee engine");
+
+    m_inGameShowcaseEngine = new InGameShowcaseEngine();
+    m_syncCelebrationEngine = new SyncCelebrationEngine();
+    m_webUiSyncEngine = new WebUiSyncEngine();
+
+    m_webServer->setMessageEngine(m_messageEngine);
+    m_webServer->setVisualizerEngine(visualizerEngine);
+    m_webServer->setMarqueeEngine(m_marqueeEngine);
+
+    m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
+    m_lastConsoleHost = snapshot.mqtt.console_host;
+    m_consolePresence.reset(millis());
+    const bool bootEffectiveMqtt = core::ConsolePresencePolicy::resolveEffectiveSyncEnabled(
+        snapshot.mqtt.enabled,
+        snapshot.mqtt.auto_sync_console_power,
+        snapshot.mqtt.console_host.c_str(),
+        m_consolePresence.consoleOnline
+    );
+    m_lastMqttEnabled = bootEffectiveMqtt;
+    m_lastMqttBroker = snapshot.mqtt.broker;
+    m_lastMqttPort = snapshot.mqtt.port;
+    m_lastMqttUser = snapshot.mqtt.user;
+    m_lastMqttPass = snapshot.mqtt.pass;
+    if (snapshot.mqtt.enabled) {
+        m_frontendListener = new FrontendSyncEngine(
+            snapshot.mqtt,
+            gifEngine,
+            m_messageEngine,
+            m_inGameShowcaseEngine,
+            m_syncCelebrationEngine
+        );
+        m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
+    }
+
+    rotationManager->begin(config);
+    audioSessionManager.begin();
+    audioSessionManager.update(snapshot);
+    MemTrace::mark("after persistent singletons");
+
+    // =========================================================================
+    // STEP 4: INITIALIZE MATRIX DISPLAY (TOP OF VOLATILE SANDBOX ZONE)
+    // =========================================================================
+    EngineRequirements bootReq;
+    if (bootEffectiveMqtt) {
+        // Console Sync immediately takes ownership after the IP banner: boot directly into 8-bit HUB75 DMA
+        // instead of sizing for background rotation TLS/GIF slots that will be evicted on tick 1.
+        bootReq.preferredColorDepth = 8;
+    } else {
+        // Aggregate requirements across all enabled engines in the active rotation
+        for (const auto& entry : snapshot.rotation) {
+            for (const auto& inst : snapshot.instances) {
+                if (inst.instance_id == entry.instance_id) {
+                    const EngineDescriptor* rDesc = EngineRegistry::getDescriptor(inst.engine_id.c_str());
+                    if (rDesc) {
+                        bootReq.mergeWith(rDesc->requirements.scaledForGeometry(totalWidth, snapshot.matrix.height, hasPsram));
+                    }
                 }
             }
         }
     }
 
+    const int bootColorDepth = (bootEffectiveMqtt && snapshot.matrix.colorDepth < 8)
+        ? 8
+        : snapshot.matrix.colorDepth;
+
     auto sel = PipelineSelectionPolicy::evaluate(
         totalWidth,
         snapshot.matrix.height,
-        snapshot.matrix.colorDepth,
+        bootColorDepth,
         snapshot.matrix.render_pipeline,
         hasPsram,
 #if defined(ESP32)
@@ -578,7 +692,7 @@ void AppRuntime::initialize() {
 #else
         MemoryBudgetConstraints(),
 #endif
-        rotationReq,
+        bootReq,
         m_preallocatedCanvasBuffer != nullptr
     );
 
@@ -587,6 +701,7 @@ void AppRuntime::initialize() {
          snapshot.matrix.panelType.c_str(), snapshot.matrix.colorDepth, sel.effectiveColorDepth, sel.reasonText);
 
     bool matrixReady = false;
+    bool tier3GeometryChanged = false;
     if (sel.valid && matrixEngine.begin(snapshot.matrix, sel.effectiveColorDepth)) {
         matrixReady = true;
     } else {
@@ -636,6 +751,7 @@ void AppRuntime::initialize() {
         }
 
         if (!matrixReady) {
+            m_drawingSurface.reset();
             if (m_preallocatedCanvasBuffer && (curTotalW != 64U || workingMat.height != 32)) {
                 heap_caps_free(m_preallocatedCanvasBuffer);
                 m_preallocatedCanvasBuffer = nullptr;
@@ -643,6 +759,7 @@ void AppRuntime::initialize() {
             workingMat.width = 64;
             workingMat.height = 32;
             workingMat.chainLength = 1;
+            tier3GeometryChanged = true;
             for (uint8_t d : safeDepths) {
                 esp_task_wdt_reset();
                 if (matrixEngine.begin(workingMat, d)) {
@@ -662,6 +779,11 @@ void AppRuntime::initialize() {
             snapPtr = &guardHolder->get();
         } else {
             m_matrixRecovery.headlessMode = true;
+            m_drawingSurface.reset();
+            if (m_appCtx) {
+                m_appCtx->setSurface(nullptr);
+            }
+            m_displayRuntime.setSurface(nullptr);
             if (m_preallocatedCanvasBuffer) {
                 heap_caps_free(m_preallocatedCanvasBuffer);
                 m_preallocatedCanvasBuffer = nullptr;
@@ -676,6 +798,31 @@ void AppRuntime::initialize() {
         MemTrace::arm();
         LOGW("System", "Setup complete in Headless Safe Recovery Mode. Open WebUI Hardware tab to revert settings.");
         return;
+    }
+
+    totalWidth = snapshot.matrix.width * (snapshot.matrix.chainLength > 0 ? snapshot.matrix.chainLength : 1);
+    totalHeight = snapshot.matrix.height;
+    if (tier3GeometryChanged || !m_drawingSurface) {
+        auto fbSurfRes = DisplaySurfaceFactory::createSurface(
+            &matrixEngine,
+            totalWidth,
+            totalHeight,
+            snapshot.matrix.render_pipeline,
+            m_preallocatedCanvasBuffer
+        );
+        m_drawingSurface = std::move(fbSurfRes.surface);
+        if (m_appCtx) {
+            m_appCtx->setSurface(m_drawingSurface.get());
+        }
+        m_displayRuntime.setSurface(m_drawingSurface.get());
+    } else {
+        m_drawingSurface->setPresentationBackend(matrixEngine.getPresentationBackend());
+        if (!m_drawingSurface->hasCanvas()) {
+            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(matrixEngine.getDisplay(), &matrixEngine);
+        }
+    }
+    if (m_appCtx) {
+        m_appCtx->setMatrix(matrixEngine.getDisplay());
     }
 
     // Commit Frame 0 (deterministic black frame) via backend as sole presentation authority
@@ -700,132 +847,51 @@ void AppRuntime::initialize() {
         ? (gyroHAL.getOrientation().suggestedRotation + snapshot.matrix.rotation_offset) % 4
         : (snapshot.matrix.rotation_offset % 4);
     displayOrientationManager.setRotation(initialRotation, false);
-
-    // AudioHub and Core0LifecycleDispatcher were initialized in Step 3d before HUB75 DMA
-    
-    // Initialize v4 Display Surface SPI via Abstract Factory
-    totalWidth = snapshot.matrix.width * (snapshot.matrix.chainLength > 0 ? snapshot.matrix.chainLength : 1);
-    uint16_t totalHeight = snapshot.matrix.height;
-    auto surfaceResult = DisplaySurfaceFactory::createSurface(
-        &matrixEngine,
-        totalWidth,
-        totalHeight,
-        snapshot.matrix.render_pipeline,
-        m_preallocatedCanvasBuffer
-    );
-    m_drawingSurface = std::move(surfaceResult.surface);
-    LOGI("AppRuntime", "Display surface initialized: %s (%s)",
-         m_drawingSurface ? "OK" : "FAILED", surfaceResult.reasonText);
     displayOrientationManager.setSurface(m_drawingSurface.get());
     if (m_drawingSurface) {
         m_drawingSurface->setRotation(displayOrientationManager.getRotation());
     }
 
-    rotationManager = new RotationManager();
-    m_appCtx = new AppEngineContext(m_drawingSurface.get(), matrixEngine.getDisplay(), m_frontendListener);
-    rotationManager->setEngineContext(m_appCtx);
-    rotationManager->setSlotTransition(snapshot.matrix.slot_transition, snapshot.matrix.slot_transition_duration_ms);
-    overlayManager.initialize(m_appCtx, &config);
-
-    m_displayRuntime.begin(m_appCtx, &matrixEngine, rotationManager,
-                           &overlayManager, &displayOrientationManager, &m_displayArbiter);
-    m_displayRuntime.setSurface(m_drawingSurface.get());
-    MemTrace::mark("after display runtime");
-
-    auto desc = EngineRegistry::getDescriptor("audiovisualizer");
-    if (desc && desc->available && desc->factory) {
-        auto visPtr = desc->factory();
-        visualizerEngine = static_cast<VisualizerEngine*>(visPtr.release());
+    // Bind pre-allocated preemption engines now that `displayOrientationManager` holds the live panel geometry
+    if (visualizerEngine) {
         static_cast<IEngine*>(visualizerEngine)->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::VISUALIZER, visualizerEngine, EngineHandle("audiovisualizer", "visualizer_main"));
     }
-    MemTrace::mark("after visualizer engine");
-
-    auto msgDesc = EngineRegistry::getDescriptor("message");
-    if (msgDesc && msgDesc->factory) {
-        auto msgPtr = msgDesc->factory();
-        m_messageEngine = static_cast<MessageEngine*>(msgPtr.release());
+    if (m_messageEngine) {
         m_messageEngine->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::MQTT, m_messageEngine, EngineHandle("message", "message_main"));
     }
-    MemTrace::mark("after message engine");
-
-    auto gifDesc = EngineRegistry::getDescriptor("gifs");
-    if (gifDesc && gifDesc->factory) {
-        auto gifPtr = gifDesc->factory();
-        gifEngine = static_cast<GifEngine*>(gifPtr.release());
+    if (gifEngine) {
         gifEngine->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::GIF, gifEngine, EngineHandle("gifs", "gifs_marquee"));
     }
-    MemTrace::mark("after gif engine");
-
-    const auto* clockInst = snapshot.getInstance("clock_main");
-    String fontPath = clockInst ? clockInst->config.getString("clock_font_path") : "";
-    if (fontPath.length() > 0) {
-        if (m_customFontLoader.loadFromSD(fontPath.c_str())) {
-            m_messageEngine->setCustomFont(m_customFontLoader.getFont());
-            Serial.println("Custom font applied to MessageEngine.");
-        } else {
-            Serial.println("Warning: custom_font_path set but failed to load; using default font.");
-        }
-    }
-
-    auto marqueeDesc = EngineRegistry::getDescriptor("marquee");
-    if (marqueeDesc && marqueeDesc->factory) {
-        auto marqPtr = marqueeDesc->factory();
-        m_marqueeEngine = static_cast<MarqueeEngine*>(marqPtr.release());
+    if (m_marqueeEngine) {
         m_marqueeEngine->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::MARQUEE, m_marqueeEngine, EngineHandle("marquee", "marquee_main"));
     }
-    MemTrace::mark("after marquee engine");
-
-    m_inGameShowcaseEngine = new InGameShowcaseEngine();
-    m_inGameShowcaseEngine->initialize(m_appCtx, nullptr);
-    m_displayRuntime.registerSourceEngine(
-        DisplaySourceId::INGAME_SHOWCASE,
-        m_inGameShowcaseEngine,
-        EngineHandle("ingame_showcase", "ingame_showcase_main")
-    );
-
-    m_syncCelebrationEngine = new SyncCelebrationEngine();
-    m_syncCelebrationEngine->initialize(m_appCtx, nullptr);
-    m_displayRuntime.registerSourceEngine(
-        DisplaySourceId::SYNC_CELEBRATION,
-        m_syncCelebrationEngine,
-        EngineHandle("sync_celebration", "sync_celebration_main")
-    );
-
-    m_webUiSyncEngine = new WebUiSyncEngine();
-    m_webUiSyncEngine->initialize(m_appCtx, nullptr);
-    m_displayRuntime.registerSourceEngine(
-        DisplaySourceId::WEBUI_SYNC,
-        m_webUiSyncEngine,
-        EngineHandle("webui_sync", "webui_sync_main")
-    );
-
-    m_webServer->setMessageEngine(m_messageEngine);
-    m_webServer->setVisualizerEngine(visualizerEngine);
-    m_webServer->setMarqueeEngine(m_marqueeEngine);
-
-    m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
-    m_lastConsoleHost = snapshot.mqtt.console_host;
-    m_consolePresence.reset(millis());
-    const bool bootEffectiveMqtt = core::ConsolePresencePolicy::resolveEffectiveSyncEnabled(
-        snapshot.mqtt.enabled,
-        snapshot.mqtt.auto_sync_console_power,
-        snapshot.mqtt.console_host.c_str(),
-        m_consolePresence.consoleOnline
-    );
-    m_lastMqttEnabled = bootEffectiveMqtt;
-    m_lastMqttBroker = snapshot.mqtt.broker;
-    m_lastMqttPort = snapshot.mqtt.port;
-    m_lastMqttUser = snapshot.mqtt.user;
-    m_lastMqttPass = snapshot.mqtt.pass;
-    if (bootEffectiveMqtt) {
-        m_frontendListener = new FrontendSyncEngine(snapshot.mqtt, gifEngine, m_messageEngine, m_inGameShowcaseEngine, m_syncCelebrationEngine);
-        m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
-        m_frontendListener->begin();
-        if (m_appCtx) m_appCtx->setEventBus(m_frontendListener);
+    if (m_inGameShowcaseEngine) {
+        m_inGameShowcaseEngine->initialize(m_appCtx, nullptr);
+        m_displayRuntime.registerSourceEngine(
+            DisplaySourceId::INGAME_SHOWCASE,
+            m_inGameShowcaseEngine,
+            EngineHandle("ingame_showcase", "ingame_showcase_main")
+        );
+    }
+    if (m_syncCelebrationEngine) {
+        m_syncCelebrationEngine->initialize(m_appCtx, nullptr);
+        m_displayRuntime.registerSourceEngine(
+            DisplaySourceId::SYNC_CELEBRATION,
+            m_syncCelebrationEngine,
+            EngineHandle("sync_celebration", "sync_celebration_main")
+        );
+    }
+    if (m_webUiSyncEngine) {
+        m_webUiSyncEngine->initialize(m_appCtx, nullptr);
+        m_displayRuntime.registerSourceEngine(
+            DisplaySourceId::WEBUI_SYNC,
+            m_webUiSyncEngine,
+            EngineHandle("webui_sync", "webui_sync_main")
+        );
     }
 
     if (wifiConnected) {
@@ -872,13 +938,18 @@ void AppRuntime::initialize() {
         m_drawingSurface->present();
     }
     LOGD("System", "MessageEngine finished.");
-    
-    LOGD("System", "Starting rotationManager...");
-    rotationManager->begin(config);
-    LOGD("System", "rotationManager started.");
 
-    audioSessionManager.begin();
-    audioSessionManager.update(snapshot);
+    // Start FrontendSyncEngine AFTER the boot IP scroll so `m_beginMs` (3.5s Showcase broker probe window)
+    // starts fresh on entry into `loop()`, with `m_frontendListener` already pinned in the Persistent Zone.
+    if (bootEffectiveMqtt && m_frontendListener) {
+        const uint16_t curW = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->width()) : totalWidth;
+        const uint16_t curH = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->height()) : totalHeight;
+        m_frontendListener->updateRuntimeConfig(snapshot.mqtt, snapshot.showcase, snapshot.system.lang, curW, curH);
+        m_frontendListener->begin();
+        if (m_appCtx) {
+            m_appCtx->setEventBus(m_frontendListener);
+        }
+    }
 
     m_lastReconciledVersion = snapshot.version;
     #undef snapshot
@@ -925,27 +996,261 @@ bool AppRuntime::handleNightMode(const ConfigSnapshot& snapshot) {
     return true;
 }
 
+void AppRuntime::closeConsoleProbeSocket() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (m_consoleProbeSockFd >= 0) {
+        ::close(m_consoleProbeSockFd);
+        m_consoleProbeSockFd = -1;
+    }
+#else
+    m_consoleProbeSockFd = -1;
+#endif
+}
+
+bool AppRuntime::startConsoleAsyncTcpProbe(uint32_t ipRaw, uint8_t portIdx, uint32_t nowMs) {
+    closeConsoleProbeSocket();
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (ipRaw == 0U || portIdx > 1U) {
+        return false;
+    }
+    const uint16_t port = (portIdx == 0U)
+        ? core::ConsolePresencePolicy::PRIMARY_PROBE_PORT
+        : core::ConsolePresencePolicy::FALLBACK_PROBE_PORT;
+
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return false;
+    }
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = ipRaw;
+    addr.sin_port = htons(port);
+
+    int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+    if (rc == 0) {
+        ::close(fd);
+        m_consoleProbeResolvedIpRaw.store(ipRaw, std::memory_order_release);
+        m_consoleProbeReachable.store(true, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return true;
+    }
+    const int err = errno;
+    if (err != EINPROGRESS) {
+        ::close(fd);
+        if (core::ConsolePresencePolicy::isTcpConnectErrAlive(err) || err == ECONNREFUSED) {
+            m_consoleProbeResolvedIpRaw.store(ipRaw, std::memory_order_release);
+            m_consoleProbeReachable.store(true, std::memory_order_release);
+            m_consoleProbeResultReady.store(true, std::memory_order_release);
+            return true;
+        }
+        if (portIdx == 0U) {
+            return startConsoleAsyncTcpProbe(ipRaw, 1U, nowMs);
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return true;
+    }
+
+    m_consoleProbeSockFd = fd;
+    m_consoleProbePortIdx = portIdx;
+    m_consoleProbeStartedMs = nowMs;
+    return true;
+#else
+    (void)ipRaw;
+    (void)portIdx;
+    (void)nowMs;
+    return false;
+#endif
+}
+
+void AppRuntime::pollConsoleAsyncTcpProbe(uint32_t nowMs) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (m_consoleProbeSockFd < 0) {
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        closeConsoleProbeSocket();
+        return;
+    }
+
+    fd_set wfds;
+    fd_set efds;
+    FD_ZERO(&wfds);
+    FD_ZERO(&efds);
+    FD_SET(m_consoleProbeSockFd, &wfds);
+    FD_SET(m_consoleProbeSockFd, &efds);
+    struct timeval zeroTv{0, 0};
+
+    const int sel = ::select(m_consoleProbeSockFd + 1, nullptr, &wfds, &efds, &zeroTv);
+    if (sel > 0) {
+        int sockerr = ETIMEDOUT;
+        socklen_t len = sizeof(sockerr);
+        ::getsockopt(m_consoleProbeSockFd, SOL_SOCKET, SO_ERROR, &sockerr, &len);
+        const uint8_t curIdx = m_consoleProbePortIdx;
+        closeConsoleProbeSocket();
+
+        if (core::ConsolePresencePolicy::isTcpConnectErrAlive(sockerr) || sockerr == ECONNREFUSED) {
+            m_consoleProbeResolvedIpRaw.store(m_consoleCachedIpRaw, std::memory_order_release);
+            m_consoleProbeReachable.store(true, std::memory_order_release);
+            m_consoleProbeResultReady.store(true, std::memory_order_release);
+            return;
+        }
+        if (curIdx == 0U && m_consoleCachedIpRaw != 0U) {
+            (void)startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 1U, nowMs);
+            return;
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+        return;
+    }
+
+    if (sel < 0 ||
+        static_cast<uint32_t>(nowMs - m_consoleProbeStartedMs) >= core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS) {
+        const uint8_t curIdx = m_consoleProbePortIdx;
+        closeConsoleProbeSocket();
+        if (curIdx == 0U && m_consoleCachedIpRaw != 0U) {
+            (void)startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 1U, nowMs);
+            return;
+        }
+        m_consoleProbeResolvedIpRaw.store(0U, std::memory_order_release);
+        m_consoleProbeReachable.store(false, std::memory_order_release);
+        m_consoleProbeResultReady.store(true, std::memory_order_release);
+    }
+#else
+    (void)nowMs;
+#endif
+}
+
 void AppRuntime::consolePresenceProbeTaskFunc(void* param) {
     AppRuntime* self = static_cast<AppRuntime*>(param);
     bool reachable = false;
-    if (self && self->m_consoleProbeHostBuf[0] != '\0') {
-        WiFiClient probeClient;
+    uint32_t resolvedIpRaw = 0U;
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    auto probeBlockingIpv4 = [](uint32_t ipRaw) -> bool {
+        if (ipRaw == 0U || ipRaw == 0xFFFFFFFFU) {
+            return false;
+        }
         const uint16_t ports[2] = {
             core::ConsolePresencePolicy::PRIMARY_PROBE_PORT,
             core::ConsolePresencePolicy::FALLBACK_PROBE_PORT,
         };
         for (uint16_t port : ports) {
-            if (probeClient.connect(
-                    self->m_consoleProbeHostBuf,
-                    port,
-                    core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS)) {
-                probeClient.stop();
+            int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                continue;
+            }
+            int flags = ::fcntl(fd, F_GETFL, 0);
+            if (flags >= 0) {
+                ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+            }
+            struct sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = ipRaw;
+            addr.sin_port = htons(port);
+
+            int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+            if (rc == 0) {
+                ::close(fd);
+                return true;
+            }
+            if (errno != EINPROGRESS) {
+                const int err = errno;
+                ::close(fd);
+                if (core::ConsolePresencePolicy::isTcpConnectErrAlive(err) || err == ECONNREFUSED) {
+                    return true;
+                }
+                continue;
+            }
+
+            fd_set wfds;
+            fd_set efds;
+            FD_ZERO(&wfds);
+            FD_ZERO(&efds);
+            FD_SET(fd, &wfds);
+            FD_SET(fd, &efds);
+            struct timeval tv{};
+            tv.tv_sec = core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS / 1000U;
+            tv.tv_usec = (core::ConsolePresencePolicy::TCP_PROBE_TIMEOUT_MS % 1000U) * 1000U;
+
+            const int sel = ::select(fd + 1, nullptr, &wfds, &efds, &tv);
+            if (sel > 0) {
+                int sockerr = ETIMEDOUT;
+                socklen_t len = sizeof(sockerr);
+                ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &sockerr, &len);
+                ::close(fd);
+                if (core::ConsolePresencePolicy::isTcpConnectErrAlive(sockerr) || sockerr == ECONNREFUSED) {
+                    return true;
+                }
+            } else {
+                ::close(fd);
+            }
+        }
+        return false;
+    };
+
+    auto resolveHostToIpRaw = [](const char* rawHost) -> uint32_t {
+        if (!rawHost || rawHost[0] == '\0') {
+            return 0U;
+        }
+        IPAddress ip;
+        if (ip.fromString(rawHost)) {
+            const uint32_t raw = static_cast<uint32_t>(ip);
+            return (raw != 0U && raw != 0xFFFFFFFFU) ? raw : 0U;
+        }
+        char mdnsBase[64] = "";
+        if (core::ConsolePresencePolicy::extractMdnsBaseName(rawHost, mdnsBase, sizeof(mdnsBase))) {
+            IPAddress mip = MDNS.queryHost(mdnsBase, 550);
+            const uint32_t mraw = static_cast<uint32_t>(mip);
+            if (mraw != 0U && mraw != 0xFFFFFFFFU) {
+                return mraw;
+            }
+        }
+        if (strchr(rawHost, '.') != nullptr && WiFi.hostByName(rawHost, ip)) {
+            const uint32_t draw = static_cast<uint32_t>(ip);
+            if (draw != 0U && draw != 0xFFFFFFFFU) {
+                return draw;
+            }
+        }
+        return 0U;
+    };
+
+    if (self) {
+        if (self->m_consoleProbeHostBuf[0] != '\0') {
+            const uint32_t ipRaw = resolveHostToIpRaw(self->m_consoleProbeHostBuf);
+            if (ipRaw != 0U && probeBlockingIpv4(ipRaw)) {
+                resolvedIpRaw = ipRaw;
                 reachable = true;
-                break;
+            }
+        } else {
+            // Zero-config cabinet auto-discovery when `console_host` is left empty
+            static const char* const kStandardCabinetMdns[3] = {
+                "recalbox",
+                "batocera",
+                "retropie",
+            };
+            for (const char* cand : kStandardCabinetMdns) {
+                IPAddress mip = MDNS.queryHost(cand, 450);
+                const uint32_t mraw = static_cast<uint32_t>(mip);
+                if (mraw != 0U && mraw != 0xFFFFFFFFU && probeBlockingIpv4(mraw)) {
+                    resolvedIpRaw = mraw;
+                    reachable = true;
+                    break;
+                }
             }
         }
     }
+#endif
+
     if (self) {
+        self->m_consoleProbeResolvedIpRaw.store(reachable ? resolvedIpRaw : 0U, std::memory_order_release);
         self->m_consoleProbeReachable.store(reachable, std::memory_order_release);
         self->m_consoleProbeResultReady.store(true, std::memory_order_release);
         self->m_consoleProbeInFlight.store(false, std::memory_order_release);
@@ -959,6 +1264,9 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
         snapshot.mqtt.console_host != m_lastConsoleHost) {
         m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
         m_lastConsoleHost = snapshot.mqtt.console_host;
+        closeConsoleProbeSocket();
+        m_consoleCachedIpRaw = 0U;
+        m_consoleHostIsLiteralIp = false;
         m_consolePresence.reset(nowMs);
         m_consoleProbeResultReady.store(false, std::memory_order_release);
     }
@@ -967,16 +1275,32 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
             snapshot.mqtt.enabled,
             snapshot.mqtt.auto_sync_console_power,
             snapshot.mqtt.console_host.c_str())) {
+        closeConsoleProbeSocket();
         return;
     }
 
+    pollConsoleAsyncTcpProbe(nowMs);
+
     if (m_consoleProbeResultReady.exchange(false, std::memory_order_acq_rel)) {
         const bool reachable = m_consoleProbeReachable.load(std::memory_order_acquire);
-        if (m_consolePresence.recordProbeResult(reachable, nowMs)) {
+        const uint32_t resolvedRaw = m_consoleProbeResolvedIpRaw.load(std::memory_order_acquire);
+        if (reachable && resolvedRaw != 0U) {
+            m_consoleCachedIpRaw = resolvedRaw;
+        }
+        const bool stateChanged = m_consolePresence.recordProbeResult(reachable, nowMs);
+        if (!reachable && !m_consolePresence.consoleOnline && !m_consoleHostIsLiteralIp) {
+            // Clear stale mDNS IP once confirmed offline so DHCP IP changes are picked up on next boot
+            m_consoleCachedIpRaw = 0U;
+        }
+        if (stateChanged) {
+            IPAddress dispIp(m_consoleCachedIpRaw);
+            String dispHost = snapshot.mqtt.console_host.length() > 0
+                ? snapshot.mqtt.console_host
+                : (m_consoleCachedIpRaw != 0U ? dispIp.toString() : String("auto"));
             LOGI(
                 "RetroFrontend",
                 "Console '%s' %s -> sync %s",
-                snapshot.mqtt.console_host.c_str(),
+                dispHost.c_str(),
                 reachable ? "ONLINE" : "OFFLINE",
                 reachable ? "ON" : "PAUSED"
             );
@@ -985,25 +1309,59 @@ void AppRuntime::tickConsolePresenceProbe(const ConfigSnapshot& snapshot) {
     }
 
     if (WiFi.status() != WL_CONNECTED ||
+        m_consoleProbeSockFd >= 0 ||
         m_consoleProbeInFlight.load(std::memory_order_acquire) ||
         !m_consolePresence.shouldProbeNow(nowMs)) {
         return;
     }
 
-    if (WebUiSyncEngine::isRequested() ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 16384U) {
-        // Defer gently by 5 s during WebUI sync or tight heap without altering online state
+    if (WebUiSyncEngine::isRequested()) {
         m_consolePresence.lastEventMs = nowMs;
         m_consolePresence.nextDelayMs = 5000U;
         return;
     }
 
-    const char* hostSrc = snapshot.mqtt.console_host.c_str();
-    if (!core::ConsolePresencePolicy::isValidHostString(hostSrc)) {
+    // Derive effective target host: explicit `console_host`, else external `mqtt.broker`, else auto-mDNS (`""`).
+    const char* effectiveHost = snapshot.mqtt.console_host.c_str();
+    if (effectiveHost[0] == '\0' &&
+        !snapshot.mqtt.use_showcase_broker &&
+        snapshot.mqtt.broker.length() > 0 &&
+        snapshot.mqtt.broker != "127.0.0.1" &&
+        !snapshot.mqtt.broker.equalsIgnoreCase("localhost") &&
+        core::ConsolePresencePolicy::isValidHostString(snapshot.mqtt.broker.c_str())) {
+        effectiveHost = snapshot.mqtt.broker.c_str();
+    }
+
+    if (m_consoleCachedIpRaw == 0U && effectiveHost[0] != '\0') {
+        IPAddress litIp;
+        if (litIp.fromString(effectiveHost)) {
+            const uint32_t raw = static_cast<uint32_t>(litIp);
+            if (raw != 0U && raw != 0xFFFFFFFFU) {
+                m_consoleCachedIpRaw = raw;
+                m_consoleHostIsLiteralIp = true;
+            }
+        }
+    }
+
+    // Fast 0-byte non-blocking LwIP path whenever a literal or previously resolved IPv4 is cached
+    // (never blocked by heap fragmentation during 8-bit Showcase streams or AnimatedGIF playback!).
+    if (m_consoleCachedIpRaw != 0U) {
+        m_consolePresence.lastEventMs = nowMs;
+        if (!startConsoleAsyncTcpProbe(m_consoleCachedIpRaw, 0U, nowMs)) {
+            m_consolePresence.nextDelayMs = 5000U;
+        }
         return;
     }
 
-    strncpy(m_consoleProbeHostBuf, hostSrc, sizeof(m_consoleProbeHostBuf) - 1U);
+    // mDNS / hostname resolution path (runs on Core 0 only while console IP is not yet cached):
+    // requires only 6 KB contiguous block (`3072 B` stack + UDP packet), never 16 KB.
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 6144U) {
+        m_consolePresence.lastEventMs = nowMs;
+        m_consolePresence.nextDelayMs = 5000U;
+        return;
+    }
+
+    strncpy(m_consoleProbeHostBuf, effectiveHost, sizeof(m_consoleProbeHostBuf) - 1U);
     m_consoleProbeHostBuf[sizeof(m_consoleProbeHostBuf) - 1U] = '\0';
     m_consoleProbeInFlight.store(true, std::memory_order_release);
     m_consolePresence.lastEventMs = nowMs;
@@ -1030,13 +1388,18 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
         snapshot.mqtt.console_host.c_str(),
         m_consolePresence.consoleOnline
     );
-    bool needsInit = (effectiveMqttEnabled && m_frontendListener == nullptr);
-    bool needsStop = (!effectiveMqttEnabled && m_frontendListener != nullptr);
-    if (needsInit || needsStop || effectiveMqttEnabled != m_lastMqttEnabled ||
-        (effectiveMqttEnabled && (snapshot.mqtt.broker != m_lastMqttBroker ||
-                                  snapshot.mqtt.port != m_lastMqttPort ||
-                                  snapshot.mqtt.user != m_lastMqttUser ||
-                                  snapshot.mqtt.pass != m_lastMqttPass))) {
+    const uint16_t curW = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->width()) : 128;
+    const uint16_t curH = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->height()) : 32;
+    const bool needsInit = (effectiveMqttEnabled && m_frontendListener == nullptr);
+    const bool needsTeardownObj = (!snapshot.mqtt.enabled && m_frontendListener != nullptr);
+    const bool credsChanged = effectiveMqttEnabled && (
+        snapshot.mqtt.broker != m_lastMqttBroker ||
+        snapshot.mqtt.port != m_lastMqttPort ||
+        snapshot.mqtt.user != m_lastMqttUser ||
+        snapshot.mqtt.pass != m_lastMqttPass
+    );
+
+    if (needsInit || needsTeardownObj || effectiveMqttEnabled != m_lastMqttEnabled || credsChanged) {
         m_lastMqttEnabled = effectiveMqttEnabled;
         m_lastMqttBroker = snapshot.mqtt.broker;
         m_lastMqttPort = snapshot.mqtt.port;
@@ -1044,22 +1407,66 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
         m_lastMqttPass = snapshot.mqtt.pass;
 
         if (effectiveMqttEnabled) {
-            if (m_frontendListener) {
-                delete m_frontendListener;
-                m_frontendListener = nullptr;
-            }
             if (rotationManager && rotationManager->getActiveEngineCount() > 0) {
                 rotationManager->evictAllActiveEnginesForMemory();
             }
-            m_frontendListener = new FrontendSyncEngine(snapshot.mqtt, gifEngine, m_messageEngine, m_inGameShowcaseEngine, m_syncCelebrationEngine);
-            m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
+            if (!m_frontendListener) {
+                const bool releaseDmaForPersistentPlacement =
+                    !hardwareHAL.capabilities().hasPsram && matrixEngine.getDisplay() != nullptr;
+                if (releaseDmaForPersistentPlacement) {
+                    if (m_drawingSurface) {
+                        m_drawingSurface->setPresentationBackend(nullptr);
+                        if (!m_drawingSurface->hasCanvas()) {
+                            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(nullptr, &matrixEngine);
+                        }
+                    }
+                    if (m_appCtx) {
+                        m_appCtx->setMatrix(nullptr);
+                    }
+                    matrixEngine.releasePanel();
+                }
+
+                m_frontendListener = new FrontendSyncEngine(
+                    snapshot.mqtt,
+                    gifEngine,
+                    m_messageEngine,
+                    m_inGameShowcaseEngine,
+                    m_syncCelebrationEngine
+                );
+                m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
+
+                if (releaseDmaForPersistentPlacement) {
+                    (void)matrixEngine.reconfigurePresentationPipeline(8);
+                    if (m_appCtx) {
+                        m_appCtx->setMatrix(matrixEngine.getDisplay());
+                    }
+                    if (m_drawingSurface) {
+                        m_drawingSurface->setPresentationBackend(matrixEngine.getPresentationBackend());
+                        if (!m_drawingSurface->hasCanvas()) {
+                            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(matrixEngine.getDisplay(), &matrixEngine);
+                        }
+                    }
+                    displayOrientationManager.begin(matrixEngine.getDisplay());
+                    displayOrientationManager.setSurface(m_drawingSurface.get());
+                }
+            } else {
+                m_frontendListener->stop();
+            }
+            m_frontendListener->updateRuntimeConfig(snapshot.mqtt, snapshot.showcase, snapshot.system.lang, curW, curH);
             m_frontendListener->begin();
-            if (m_appCtx) m_appCtx->setEventBus(m_frontendListener);
+            if (m_appCtx) {
+                m_appCtx->setEventBus(m_frontendListener);
+            }
         } else {
             if (m_frontendListener) {
-                delete m_frontendListener;
-                m_frontendListener = nullptr;
-                if (m_appCtx) m_appCtx->setEventBus(nullptr);
+                m_frontendListener->stop();
+                if (m_appCtx) {
+                    m_appCtx->setEventBus(nullptr);
+                }
+                if (!snapshot.mqtt.enabled) {
+                    delete m_frontendListener;
+                    m_frontendListener = nullptr;
+                }
             }
             if (m_messageEngine) {
                 m_messageEngine->deactivate();
@@ -1070,12 +1477,10 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
             m_displayArbiter.cancelRequest(DisplaySourceId::SYNC_CELEBRATION);
         }
     } else if (m_frontendListener && effectiveMqttEnabled) {
-        uint16_t curW = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->width()) : 128;
-        uint16_t curH = m_drawingSurface ? static_cast<uint16_t>(m_drawingSurface->height()) : 32;
         m_frontendListener->updateRuntimeConfig(snapshot.mqtt, snapshot.showcase, snapshot.system.lang, curW, curH);
     }
 
-    if (m_frontendListener) {
+    if (m_frontendListener && effectiveMqttEnabled) {
         m_frontendListener->loop();
     }
 }
@@ -1261,12 +1666,12 @@ void AppRuntime::update() {
         m_consolePresence.consoleOnline
     );
     if (snapshot.version != m_lastReconciledVersion ||
+        (effectiveMqtt != m_lastMqttEnabled) ||
         (effectiveMqtt && !m_frontendListener) ||
-        (!effectiveMqtt && m_frontendListener)) {
+        (!snapshot.mqtt.enabled && m_frontendListener)) {
         m_lastReconciledVersion = snapshot.version;
         syncMqtt(snapshot);
-    }
-    if (m_frontendListener) {
+    } else if (m_frontendListener && effectiveMqtt) {
         m_frontendListener->loop();
     }
     evaluateDisplayRequests(snapshot);

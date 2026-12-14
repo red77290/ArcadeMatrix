@@ -104,6 +104,16 @@ public:
     bool allowsOverlay() const override { return false; }
     uint32_t nextFrameDueInMs() const override { return 16U; }
     bool allowRotation() const override { return false; }
+    void refineDynamicRequirements(EngineRequirements& reqs) const override {
+        reqs.needsNetwork = false;
+        reqs.preferredColorDepth = m_preserveGifDmaBudget.load(std::memory_order_acquire) ? 0 : 8;
+        reqs.internalPersistentBytes = 0;
+        reqs.internalContiguousBytes = 0;
+        reqs.scalesRgb565FrameWithGeometry = false;
+    }
+    void setPreserveGifDmaBudget(bool preserve) {
+        m_preserveGifDmaBudget.store(preserve, std::memory_order_release);
+    }
 
     void triggerCelebration(const SyncCelebrationPayloadPod& payload);
     uint32_t pendingTriggerSeq() const { return m_seq.load(std::memory_order_acquire) >> 1U; }
@@ -119,6 +129,7 @@ private:
     std::atomic<uint32_t> m_seq{0};
     SyncCelebrationPayloadPod m_pendingPayload{};
     SyncCelebrationPayloadPod m_activePayload{};
+    std::atomic<bool> m_preserveGifDmaBudget{false};
     uint32_t m_lastUpdateMs = 0;
     uint16_t m_tickCount = 0;
     bool m_dirty = false;
@@ -158,6 +169,12 @@ public:
     bool allowsOverlay() const override { return false; }
     uint32_t nextFrameDueInMs() const override;
     void refineDynamicRequirements(EngineRequirements& reqs) const override;
+    bool consumePipelineReevalRequest() override {
+        return m_needsPipelineReeval.exchange(false, std::memory_order_acq_rel);
+    }
+    void requestPipelineReeval() {
+        m_needsPipelineReeval.store(true, std::memory_order_release);
+    }
     bool allowRotation() const override { return false; }
 
     // Lock-free Core 0 -> Core 1 frame handoff (EVEN = published, ODD = Core 0 updating single buffer)
@@ -236,7 +253,9 @@ public:
     void clearSyncMeta();
     void setActiveCardMode(SyncCardMode mode);
     void setPreserveGifDmaBudget(bool preserve) {
-        m_preserveGifDmaBudget.store(preserve, std::memory_order_release);
+        if (m_preserveGifDmaBudget.exchange(preserve, std::memory_order_acq_rel) != preserve) {
+            m_needsPipelineReeval.store(true, std::memory_order_release);
+        }
     }
     SyncCardMode activeCardMode() const {
         return static_cast<SyncCardMode>(m_activeCardMode.load(std::memory_order_acquire));
@@ -268,6 +287,7 @@ private:
     uint32_t m_latchedSyncMetaSeq = 0;
     std::atomic<uint8_t> m_activeCardMode{static_cast<uint8_t>(SyncCardMode::None)};
     std::atomic<bool> m_preserveGifDmaBudget{false};
+    std::atomic<bool> m_needsPipelineReeval{false};
     uint32_t m_cardActivatedMs = 0;
     uint32_t m_lastCardFrameMs = 0;
 
@@ -407,6 +427,7 @@ private:
     unsigned long m_beginMs = 0;
     uint32_t currentRequestId = 0;
     bool isGamePlaying = false;
+    bool m_isInLaunchedGame = false;
     bool waitingDisplayed = false;
     bool hasReceivedAnyEvent = false;
     bool m_transportConfigured = false;
@@ -551,6 +572,7 @@ private:
     std::atomic<uint32_t> m_offlineGifFallbackSeq{0};
     OfflineGifFallbackSlot m_offlineGifFallbackSlot{};
     std::atomic<bool> m_offlineGifFallbackPending{false};
+    std::atomic<bool> m_offlineGifPinActive{false};
 
     SyncMetaPayloadPod m_sessionSyncMeta{};
     bool m_hasSessionSyncMeta = false;
@@ -585,6 +607,8 @@ private:
     std::atomic<bool> m_workerStopRequested{false};
     std::atomic<bool> m_workerExited{true};
     std::atomic<bool> m_workerWakeLatch{false};
+    std::atomic<bool> m_pendingConfigShowcaseReload{false};
+    uint8_t m_workerDeferTicks = 0U;
     static constexpr size_t STREAM_SESSION_SCRATCH_BYTES = 2816U;
     TaskHandle_t m_showcaseWorkerHandle = nullptr;
     char* m_streamIoScratch = nullptr;
@@ -595,6 +619,7 @@ private:
 
     static void showcaseWorkerTaskFunc(void* param);
     void showcaseWorkerLoop();
+    bool isNonPsram8BitLockReadyForWorker(bool advanceTick = false);
     void ensureShowcaseWorkerRunning();
     void stopReconnectTask();
     void applyBrokerTransport(bool fromShowcase, const char* host, uint16_t port);
@@ -617,6 +642,7 @@ private:
     );
     void cancelInGameShowcaseSession(bool allowWorkerSpawn = true);
     bool ensureStreamScratchAllocated();
+    void freeStreamIoScratch();
     void freeStreamBuffersSafely();
     void freeCatalogPsramCache();
     void engageInGameDisplayForStream(uint32_t expectedToken, bool hasPsram);
