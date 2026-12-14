@@ -427,6 +427,7 @@ private:
     unsigned long m_beginMs = 0;
     uint32_t currentRequestId = 0;
     bool isGamePlaying = false;
+    bool m_isInLaunchedGame = false;
     bool waitingDisplayed = false;
     bool hasReceivedAnyEvent = false;
     bool m_transportConfigured = false;

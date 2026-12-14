@@ -7643,6 +7643,11 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     // and waits 1 tick after `WEBUI_SYNC` exit so 8-bit DMA (`40.3 KB`) rebuilds before `SyncShowcaseWkr` respawns.
     TEST_ASSERT_TRUE(syncCpp.find("m_offlineGifPinActive.load(std::memory_order_acquire)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("healAction != engines::SyncPresenterRecoveryAction::RestoreMarqueeOrBanner") != std::string::npos);
+
+    // Smart Showcase (`ingame_override_existing`) live config reload & stale cross-alias / legacy `.gif` cleanup on SD:
+    TEST_ASSERT_TRUE(syncCpp.find("const bool showcaseRenderCfgChanged =") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_isInLaunchedGame") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("strcasecmp(job.offlinePath, finalPersistPath) != 0") != std::string::npos);
 }
 
 // =========================================================================
