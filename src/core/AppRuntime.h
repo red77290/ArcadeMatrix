@@ -16,6 +16,7 @@
 #include "../engines/MarqueeEngine.h"
 #include "../engines/GifEngine.h"
 #include "../engines/WebUiSyncEngine.h"
+#include "../engines/SignEngine.h"
 #include "../services/AudioSessionManager.h"
 
 #include "ConsolePresencePolicy.h"
@@ -63,6 +64,7 @@ private:
     InGameShowcaseEngine* m_inGameShowcaseEngine = nullptr;
     SyncCelebrationEngine* m_syncCelebrationEngine = nullptr;
     WebUiSyncEngine* m_webUiSyncEngine = nullptr;
+    SignEngine* m_signPreemptEngine = nullptr;
     WebServerAPI* m_webServer = nullptr;
     FrontendSyncEngine* m_frontendListener = nullptr;
 
@@ -105,6 +107,7 @@ private:
     ProducerSyncState m_syncGif;
     ProducerSyncState m_syncVis;
     ProducerSyncState m_syncInGameShowcase;
+    ProducerSyncState m_syncSignPreempt;
     MatrixRecoveryStatus m_matrixRecovery;
 
     bool handleNightMode(const ConfigSnapshot& snapshot);

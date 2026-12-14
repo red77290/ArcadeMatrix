@@ -1,0 +1,150 @@
+#pragma once
+
+#include "../../include/core/EngineContract.h"
+#include "renderers/VsgSignRenderer.h"
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <vector>
+
+struct SignCatalogItem {
+    char id[48] = "";
+    char category[24] = "";
+    char label[64] = "";
+    uint16_t bytes = 0;
+    bool fromSd = false;
+};
+
+struct DecodedSignScene {
+    char resolvedId[48] = "";
+    char category[24] = "";
+    engines::signs::DecodedVsgSign primary;
+    engines::signs::DecodedVsgSign neighbors[3];
+    uint8_t neighborCount = 0;
+
+    void clearRelease() {
+        resolvedId[0] = '\0';
+        category[0] = '\0';
+        primary.clearRelease();
+        for (int i = 0; i < 3; ++i) {
+            neighbors[i].clearRelease();
+        }
+        neighborCount = 0;
+    }
+};
+
+struct SignLiveStatePod {
+    bool pinned = false;
+    bool carousel = false;
+    uint16_t carouselIntervalSec = 6;
+    char requestedId[48] = "mikado_neon";
+    engines::signs::SignPhysicsParams physics{};
+    uint32_t igniteSeq = 1;
+    uint32_t requestSeq = 0;
+};
+
+/**
+ * @class SignPreemptController
+ * @brief Lock-free Core 0 -> Core 1 bridge for Max-Priority Sign Preemption (`DisplaySourceId::SIGN_PREEMPT`)
+ *        and live 60 FPS Light-Physics & 3D Depth control from the WebUI `Signs` Studio or external Sign Studio.
+ */
+class SignPreemptController {
+public:
+    static SignPreemptController& instance();
+
+    // Core 0 methods (HTTP API / Carousel ticker)
+    bool pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics = nullptr);
+    void unpin();
+    void updateLivePhysics(const engines::signs::SignPhysicsParams& physics, bool triggerIgnite, int carouselToggle = -1);
+    void advanceCarouselIfDue(uint32_t nowMs);
+    void reloadActiveIfMatching(const char* slug);
+
+    // Lock-free snapshot reader (safe on Core 0 and Core 1 — zero mutex, zero heap)
+    SignLiveStatePod readState() const;
+    const DecodedSignScene& activeScene() const {
+        const uint8_t slot = m_activeSlot.load(std::memory_order_acquire) & 1U;
+        return m_scenes[slot];
+    }
+
+private:
+    SignPreemptController();
+    void writeStatePod(const SignLiveStatePod& next);
+
+    mutable std::mutex m_core0Mutex;
+    DecodedSignScene m_scenes[2];
+    std::atomic<uint8_t> m_activeSlot{0};
+
+    std::atomic<uint32_t> m_stateSeq{0}; // Even = stable, Odd = writing
+    SignLiveStatePod m_statePod{};
+    uint32_t m_lastCarouselStepMs = 0;
+    uint32_t m_carouselSalt = 0;
+};
+
+/**
+ * @class SignEngine
+ * @brief Real-time 60 FPS Vector Arcade Sign Engine (`VSG1`) operating in dual mode:
+ *        1) Multi-instance Rotation Engine (`engine_id = "sign"`) with per-instance sign/category
+ *           selection, 3D projection mode, 3D extrusion depth, and full 60 FPS light-physics controls.
+ *        2) Max-Priority Preemption Engine (`DisplaySourceId::SIGN_PREEMPT`, `m_preemptMode = true`)
+ *           driven live by `SignPreemptController`.
+ *
+ * Strictly enforces zero heap allocation, zero String, zero mutex, and zero SD I/O in `update()` / `render()`.
+ */
+class SignEngine : public IEngine {
+public:
+    explicit SignEngine(bool preemptMode = false);
+    ~SignEngine() override;
+
+    EngineError initialize(EngineContext* context, const EngineConfig* config) override;
+    void activate() override;
+    void update(EngineContext* context) override;
+    void render(EngineContext* context) override;
+    void deactivate() override;
+    void pause() override;
+    void resume() override;
+    void onConfigChanged(const EngineConfig* config) override;
+    void onDisplayGeometryChanged(const DisplayGeometry& geometry) override;
+    void prefetchData() override;
+
+    bool isRealtime() const override { return true; }
+    bool needsClear() const override { return false; }
+    bool hasNewFrame() const override { return m_renderedNewFrame; }
+    bool allowsOverlay() const override { return !m_preemptMode; }
+    bool allowRotation() const override { return !m_preemptMode; }
+    uint32_t nextFrameDueInMs() const override { return 16U; }
+
+    // Shared catalog & `.vsg` storage helpers (Core 0 / transition boundary ONLY)
+    static void listCatalog(std::vector<SignCatalogItem>& outItems);
+    static bool loadDecodedScene(const char* slugOrFilter, uint32_t salt, DecodedSignScene& outScene);
+    static bool saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t len, char* outCleanSlug = nullptr, size_t slugCap = 0);
+    static bool deleteVsgFromSd(const char* rawSlug);
+    static void sanitizeSlug(const char* raw, char* out, size_t outCap);
+
+private:
+    void applyConfig(const EngineConfig* config);
+    void ensureLocalSceneLoaded();
+
+    bool m_preemptMode = false;
+    bool m_hasPsram = false;
+    bool m_sceneDirty = true;
+    bool m_paused = false;
+    bool m_renderedNewFrame = false;
+
+    char m_configuredSignId[48] = "random";
+    engines::signs::SignPhysicsParams m_params{};
+    DecodedSignScene m_localScene{};
+    engines::signs::VsgFrameWorkspace m_workspace{};
+
+    DisplayGeometry m_geometry{};
+    uint32_t m_lastTickMs = 0;
+    uint32_t m_ignitionStartMs = 0;
+    uint32_t m_lastSeenIgniteSeq = 0;
+    uint32_t m_visitSalt = 0;
+    float m_autoPhaseSec = 0.0f;
+};
+
+class SignEngineDescriptorHandler : public IEngineDescriptorHandler {
+public:
+    EngineDescriptor getDescriptor() const override;
+};

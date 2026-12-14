@@ -1,0 +1,240 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+class IDrawingSurface;
+
+namespace engines {
+namespace signs {
+
+static constexpr uint32_t kVsgMagic = 0x31475356U; // "VSG1" LE
+static constexpr uint8_t kVsgVersion = 1U;
+static constexpr size_t kVsgMaxFileBytes = 12288U;
+static constexpr size_t kVsgMaxLayers = 64U;
+static constexpr size_t kVsgMaxTotalVertices = 1800U;
+static constexpr size_t kVsgMaxCustomFibers = 255U;
+
+enum class SignMode3D : uint8_t {
+    Front2D = 0,
+    Spin360 = 1,
+    Gimbal  = 2,
+    Cube4   = 3,
+    Auto    = 255
+};
+
+enum class SignFiberStyle : uint8_t {
+    None      = 0,
+    Contour   = 1,
+    Starburst = 2,
+    Stars     = 3,
+    Bulbs     = 4,
+    Custom    = 5
+};
+
+enum class SignWheelMode : uint8_t {
+    Rainbow  = 0,
+    Sega     = 1,
+    GoldCyan = 2,
+    Danmaku  = 3,
+    Xbox     = 4,
+    Auto     = 255
+};
+
+enum SignLayerBits : uint8_t {
+    kSignLayerBody  = 1U << 0,
+    kSignLayerBox   = 1U << 1,
+    kSignLayerNeon  = 1U << 2,
+    kSignLayerFiber = 1U << 3,
+    kSignLayerSweep = 1U << 4,
+    kSignLayersAll  = 0x1FU
+};
+
+struct SignPhysicsParams {
+    SignMode3D mode3d = SignMode3D::Auto;
+    SignWheelMode wheelOverride = SignWheelMode::Auto;
+    uint8_t layerMask = kSignLayersAll;
+    float fiberSpeed = 1.10f;
+    float neonGlow = 1.05f;
+    float speed3d = 1.00f;
+    float depth3d = 1.00f;
+    float gasFlicker = 0.20f;
+    float ledBloom = 0.25f;
+    float coreIntensity = 1.00f;
+    float yawOffset = 0.0f;
+    float pitchOffset = 0.0f;
+};
+
+struct VsgVertexIso {
+    float x;
+    float y;
+};
+
+struct VsgRingDesc {
+    uint16_t startVertex;
+    uint16_t vertexCount;
+    bool closed;
+};
+
+struct VsgLayerDesc {
+    uint8_t group;
+    bool evenOdd;
+    bool strokeOnly;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    float strokeWidthIso;
+    uint16_t startRing;
+    uint16_t ringCount;
+};
+
+struct VsgFiberEmitter {
+    float lx;
+    float ly;
+    float phase;
+    uint8_t kind; // 0=contour, 1=burst, 2=star, 3=bulb, 4=custom
+};
+
+struct DecodedVsgSign {
+    bool valid = false;
+    bool hasBox = false;
+    bool chrome = false;
+    SignFiberStyle fiberStyle = SignFiberStyle::None;
+    SignWheelMode wheelMode = SignWheelMode::Rainbow;
+    SignMode3D default3d = SignMode3D::Front2D;
+    float aspect = 2.0f;
+    float signHalfW = 1.0f;
+    float signHalfH = 0.8f;
+    uint16_t neonColor565 = 0x05BF;
+    uint16_t boxFill565 = 0xE002;
+    uint16_t boxEdge565 = 0x8001;
+    uint16_t boxBorder565 = 0xFFFF;
+    uint16_t boxRim565 = 0xFFFF;
+    uint32_t crc32 = 0;
+
+    std::vector<VsgLayerDesc> layers;
+    std::vector<VsgRingDesc> rings;
+    std::vector<VsgVertexIso> vertices;
+    std::vector<VsgFiberEmitter> fibers;
+
+    void clearRelease() {
+        valid = false;
+        std::vector<VsgLayerDesc>().swap(layers);
+        std::vector<VsgRingDesc>().swap(rings);
+        std::vector<VsgVertexIso>().swap(vertices);
+        std::vector<VsgFiberEmitter>().swap(fibers);
+    }
+};
+
+struct VsgProjPt {
+    float x;
+    float y;
+};
+
+struct VsgSideQuad {
+    float distSq;
+    int16_t axQ4, ayQ4, bxQ4, byQ4;
+    uint16_t color565;
+    uint8_t halfStrokePx;
+};
+
+struct VsgProjFiber {
+    int16_t px;
+    int16_t py;
+    uint16_t phaseQ12;
+    uint8_t kind;
+    uint8_t wheelMode;
+};
+
+struct VsgScanHit {
+    float x;
+    int8_t dir;
+};
+
+struct VsgWorkScratch {
+    static constexpr size_t kMaxProjPts = 1024U;
+    static constexpr size_t kMaxRingSpans = 96U;
+    static constexpr size_t kMaxSideQuads = 384U;
+    static constexpr size_t kMaxProjFibers = 256U;
+    static constexpr size_t kMaxRowWidth = 256U;
+
+    VsgProjPt projPts[kMaxProjPts];
+    uint16_t ringStart[kMaxRingSpans];
+    uint16_t ringCount[kMaxRingSpans];
+    uint8_t ringClosed[kMaxRingSpans];
+    VsgSideQuad sideQuads[kMaxSideQuads];
+    VsgProjFiber projFibers[kMaxProjFibers];
+    VsgScanHit xHits[64];
+    uint16_t outRow[kMaxRowWidth];
+};
+
+/**
+ * @class VsgFrameWorkspace
+ * @brief Pre-allocated zero-hot-path-allocation scratch buffers (`6 bytes/pixel` split across 4 arrays
+ *        + compact geometry scratch so `loopTask` 8 KB stack usage stays `< 640 B` and max single
+ *        contiguous allocation on `esp32dev` `128x64` is strictly `<= 16 KB`).
+ */
+class VsgFrameWorkspace {
+public:
+    VsgFrameWorkspace() = default;
+    ~VsgFrameWorkspace() { release(); }
+
+    VsgFrameWorkspace(const VsgFrameWorkspace&) = delete;
+    VsgFrameWorkspace& operator=(const VsgFrameWorkspace&) = delete;
+
+    bool ensure(uint16_t w, uint16_t h, bool preferPsram);
+    void release();
+
+    uint16_t width() const { return m_w; }
+    uint16_t height() const { return m_h; }
+    bool ready() const {
+        return m_body565 != nullptr && m_near565 != nullptr &&
+               m_distQ2 != nullptr && m_cov8 != nullptr && m_scratch != nullptr;
+    }
+
+    uint16_t* body565() { return m_body565; }
+    uint16_t* near565() { return m_near565; }
+    uint8_t* distQ2() { return m_distQ2; }
+    uint8_t* cov8() { return m_cov8; }
+    VsgWorkScratch* scratch() { return m_scratch; }
+
+private:
+    uint16_t m_w = 0;
+    uint16_t m_h = 0;
+    uint16_t* m_body565 = nullptr;
+    uint16_t* m_near565 = nullptr;
+    uint8_t* m_distQ2 = nullptr;
+    uint8_t* m_cov8 = nullptr;
+    VsgWorkScratch* m_scratch = nullptr;
+};
+
+uint32_t computeVsgCrc32(const uint8_t* data, size_t len);
+bool validateVsgHeaderAndCrc(const uint8_t* data, size_t len, uint32_t* outCrc = nullptr);
+bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign);
+
+SignMode3D parseSignMode3D(const char* str);
+const char* signMode3DToStr(SignMode3D mode);
+SignWheelMode parseSignWheelMode(const char* str);
+const char* signWheelModeToStr(SignWheelMode mode);
+
+/**
+ * @brief Renders one real-time 60 FPS vector sign frame into `surface` with ZERO dynamic allocation.
+ *        Supports 2D Front, 3D 360° Spin (monolithic solid-block extrusion), 3D Gimbal, and
+ *        4-face Akihabara Rooftop Cube (`cubeFaces[0..3]`), plus Chamfer/EDT gas neon halo,
+ *        dichroic fiber-optic wheel, starter ballast micro-flicker, CPS chrome sweep, and SMD LED bloom.
+ */
+void renderVsgVectorFrame(
+    IDrawingSurface* surface,
+    VsgFrameWorkspace& ws,
+    const DecodedVsgSign& primarySign,
+    const DecodedVsgSign* const cubeFaces[4],
+    uint8_t cubeFaceCount,
+    const SignPhysicsParams& params,
+    float autoPhaseSec,
+    float nowSec,
+    uint32_t elapsedIgnitionMs
+);
+
+} // namespace signs
+} // namespace engines

@@ -163,6 +163,7 @@ AppRuntime::~AppRuntime() {
     delete m_inGameShowcaseEngine;
     delete m_syncCelebrationEngine;
     delete m_webUiSyncEngine;
+    delete m_signPreemptEngine;
     if (m_preallocatedCanvasBuffer) {
         free(m_preallocatedCanvasBuffer);
         m_preallocatedCanvasBuffer = nullptr;
@@ -614,6 +615,7 @@ void AppRuntime::initialize() {
     m_inGameShowcaseEngine = new InGameShowcaseEngine();
     m_syncCelebrationEngine = new SyncCelebrationEngine();
     m_webUiSyncEngine = new WebUiSyncEngine();
+    m_signPreemptEngine = new SignEngine(true);
 
     m_webServer->setMessageEngine(m_messageEngine);
     m_webServer->setVisualizerEngine(visualizerEngine);
@@ -891,6 +893,14 @@ void AppRuntime::initialize() {
             DisplaySourceId::WEBUI_SYNC,
             m_webUiSyncEngine,
             EngineHandle("webui_sync", "webui_sync_main")
+        );
+    }
+    if (m_signPreemptEngine) {
+        m_signPreemptEngine->initialize(m_appCtx, nullptr);
+        m_displayRuntime.registerSourceEngine(
+            DisplaySourceId::SIGN_PREEMPT,
+            m_signPreemptEngine,
+            EngineHandle("sign_preempt", "sign_preempt_main")
         );
     }
 
@@ -1636,6 +1646,36 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
                 );
                 m_displayArbiter.submitRequest(req, /*restartTimer=*/true);
             }
+        }
+    }
+
+    if (m_signPreemptEngine) {
+        SignPreemptController::instance().advanceCarouselIfDue(millis());
+        const SignLiveStatePod signLive = SignPreemptController::instance().readState();
+        EngineHandle handle("sign_preempt", "sign_preempt_main");
+        if (signLive.pinned) {
+            if (!m_syncSignPreempt.active || m_syncSignPreempt.requestId != signLive.requestSeq) {
+                m_syncSignPreempt.active = true;
+                m_syncSignPreempt.requestId = signLive.requestSeq;
+                m_syncSignPreempt.handle = handle;
+                DisplayRequest req{
+                    DisplaySourceId::SIGN_PREEMPT,
+                    DisplayPriority::SIGN_PREEMPT,
+                    RequestLifecycle::UNTIL_CANCELLED,
+                    /*pre=*/true
+                };
+                req.requestId = signLive.requestSeq;
+                req.engineHandle = handle;
+                req.allowsOverlay = false;
+                req.needsClear = false;
+                req.isRealtime = true;
+                m_displayArbiter.submitRequest(req);
+            }
+        } else if (m_syncSignPreempt.active) {
+            m_syncSignPreempt.active = false;
+            m_syncSignPreempt.requestId = 0;
+            m_syncSignPreempt.handle = EngineHandle();
+            m_displayArbiter.cancelRequest(DisplaySourceId::SIGN_PREEMPT);
         }
     }
 }

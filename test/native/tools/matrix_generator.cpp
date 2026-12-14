@@ -358,6 +358,20 @@ static std::vector<EngineDescriptor> getCanonicalEngineDescriptors() {
         d.requirements.shadowBytesPerFrame = 0;
         engines.push_back(d);
     }
+    // 24. Vintage Arcade Sign (VSG1)
+    {
+        EngineDescriptor d;
+        d.metadata = {"sign", "Vintage Arcade Sign", "media", FIRMWARE_VERSION};
+        d.requirements.needsPsram = false;
+        d.requirements.needsNetwork = false;
+        d.requirements.needsSd = false;
+        d.requirements.targetFps = 60;
+        d.requirements.prefersDoubleBuffer = true;
+        d.requirements.supportsSingleBuffer = true;
+        d.requirements.internalPersistentBytes = 28000;
+        d.requirements.internalContiguousBytes = 16384;
+        engines.push_back(d);
+    }
 
     return engines;
 }

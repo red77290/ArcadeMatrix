@@ -20,6 +20,9 @@ DisplaySourceId DisplayArbiter::parseSourceId(const String& name) {
     if (name.equalsIgnoreCase("GIF") || name.equalsIgnoreCase("GIFS")) {
         return DisplaySourceId::GIF;
     }
+    if (name.equalsIgnoreCase("SIGN_PREEMPT") || name.equalsIgnoreCase("SIGN")) {
+        return DisplaySourceId::SIGN_PREEMPT;
+    }
     if (name.equalsIgnoreCase("ALERT")) {
         return DisplaySourceId::ALERT;
     }

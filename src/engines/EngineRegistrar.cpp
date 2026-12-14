@@ -23,6 +23,7 @@
 #include "MqttDataEngine.h"
 #include "MediaShowcaseEngines.h"
 #include "AgendaEngine.h"
+#include "SignEngine.h"
 
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 #pragma GCC optimize("Os")
@@ -86,6 +87,7 @@ void EngineRegistrar::registerAll() {
     static const SeriesShowcaseEngineDescriptorHandler seriesShowcaseHandler;
     static const AnimeShowcaseEngineDescriptorHandler animeShowcaseHandler;
     static const AgendaEngineDescriptorHandler agendaHandler;
+    static const SignEngineDescriptorHandler signHandler;
 
     const IEngineDescriptorHandler* handlers[] = {
         &clockHandler,
@@ -110,7 +112,8 @@ void EngineRegistrar::registerAll() {
         &movieShowcaseHandler,
         &seriesShowcaseHandler,
         &animeShowcaseHandler,
-        &agendaHandler
+        &agendaHandler,
+        &signHandler
     };
 
     for (const auto* handler : handlers) {

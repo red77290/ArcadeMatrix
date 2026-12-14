@@ -41,6 +41,7 @@
 #include "../core/net/ShowcaseDiscovery.h"
 #include "../core/AppRuntime.h"
 #include "../engines/WebUiSyncEngine.h"
+#include "SignApiRoutes.h"
 #include <fcntl.h>
 #include <errno.h>
 #include <lwip/inet.h>
@@ -4942,6 +4943,12 @@ void WebServerAPI::setupRoutes() {
         });
         request->send(resp);
     };
+
+    api::signs::registerSignApiRoutes(
+        server,
+        checkAuth,
+        [this](AsyncWebServerRequest* r, JsonDocument& d) { this->sendJsonResponse(r, d); }
+    );
 
     // Handle Preflight CORS & asset routes (e.g. /marquees/...)
     server.onNotFound([serveMarqueeFile](AsyncWebServerRequest *request) {

@@ -22,6 +22,8 @@
 #include "engines/FighterStreamUtils.h"
 #include "engines/PixelcadeArtResolver.h"
 #include "engines/WebUiSyncEngine.h"
+#include "engines/SignEngine.h"
+#include "engines/signs/BuiltinVsgCatalog.h"
 #include "services/IconService.h"
 #include "services/ArtworkService.h"
 #include "../../include/core/EngineContract.h"
@@ -7748,6 +7750,132 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_TRUE(appCpp.find("< 16384U") == std::string::npos);
 }
 
+void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
+    // 1. Validate IEEE 802.3 CRC-32 & VSG1 decoding across every built-in sign
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(6U, static_cast<uint32_t>(engines::signs::kBuiltinVsgSignCount));
+    for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
+        const auto& entry = engines::signs::kBuiltinVsgSigns[i];
+        TEST_ASSERT_TRUE(engines::signs::validateVsgHeaderAndCrc(entry.data, entry.size));
+        engines::signs::DecodedVsgSign decoded;
+        TEST_ASSERT_TRUE(engines::signs::decodeVsgBinary(entry.data, entry.size, decoded));
+        TEST_ASSERT_TRUE(decoded.valid);
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT32(1U, static_cast<uint32_t>(decoded.layers.size()));
+        TEST_ASSERT_GREATER_OR_EQUAL_UINT32(3U, static_cast<uint32_t>(decoded.vertices.size()));
+    }
+
+    // Corrupted CRC-32 must be rejected cleanly
+    std::vector<uint8_t> bad(
+        engines::signs::kBuiltinVsgSigns[0].data,
+        engines::signs::kBuiltinVsgSigns[0].data + engines::signs::kBuiltinVsgSigns[0].size
+    );
+    bad[bad.size() - 1] ^= 0x5AU;
+    TEST_ASSERT_FALSE(engines::signs::validateVsgHeaderAndCrc(bad.data(), bad.size()));
+
+    // 2. Render wide 4:1 (128x32) Akihabara Cube (`cube4`) and verify wide horizontal span (not squashed into narrow square)
+    MockPresentationBackend mockBackend128(128, 32);
+    CanvasBufferedSurface surf128x32(128, 32, CanvasStorage::SRAM, &mockBackend128);
+    TEST_ASSERT_TRUE(surf128x32.hasCanvas());
+    engines::signs::VsgFrameWorkspace ws;
+    TEST_ASSERT_TRUE(ws.ensure(128, 32, false));
+
+    DecodedSignScene cubeScene;
+    TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("mikado_neon", 1U, cubeScene));
+    TEST_ASSERT_TRUE(cubeScene.primary.valid);
+
+    const engines::signs::DecodedVsgSign* faces[4] = {
+        &cubeScene.primary,
+        cubeScene.neighborCount >= 1 ? &cubeScene.neighbors[0] : &cubeScene.primary,
+        cubeScene.neighborCount >= 2 ? &cubeScene.neighbors[1] : &cubeScene.primary,
+        cubeScene.neighborCount >= 3 ? &cubeScene.neighbors[2] : &cubeScene.primary
+    };
+
+    engines::signs::SignPhysicsParams cubeParams;
+    cubeParams.mode3d = engines::signs::SignMode3D::Cube4;
+    cubeParams.depth3d = 1.0f;
+    cubeParams.yawOffset = 0.35f;
+    cubeParams.speed3d = 0.0f;
+
+    engines::signs::renderVsgVectorFrame(&surf128x32, ws, cubeScene.primary, faces, 4U, cubeParams, 0.0f, 1.5f, 2000U);
+
+    const uint16_t* fb = surf128x32.getRawCanvasBuffer();
+    TEST_ASSERT_NOT_NULL(fb);
+    int minLitX = 128;
+    int maxLitX = -1;
+    int litCount = 0;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 128; ++x) {
+            if (fb[y * 128 + x] != 0U) {
+                ++litCount;
+                if (x < minLitX) minLitX = x;
+                if (x > maxLitX) maxLitX = x;
+            }
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(400, litCount);
+    // Wide 4:1 rectangular prism must span well over half the 128px horizontal panel width
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(72, maxLitX - minLitX);
+
+    // 3. Monolithic 3D solid extrusion thickness scales monotonically with `depth3d` at oblique yaw (70 deg)
+    DecodedSignScene channelScene;
+    TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("sega_neon_glass", 2U, channelScene));
+    MockPresentationBackend mockBackend64(64, 32);
+    CanvasBufferedSurface surf64x32(64, 32, CanvasStorage::SRAM, &mockBackend64);
+    TEST_ASSERT_TRUE(ws.ensure(64, 32, false));
+
+    auto countLitForDepth = [&](float depthMul) -> int {
+        engines::signs::SignPhysicsParams p;
+        p.mode3d = engines::signs::SignMode3D::Spin360;
+        p.speed3d = 0.0f;
+        p.yawOffset = 1.22f; // ~70 deg oblique view exposing extruded side walls
+        p.neonGlow = 0.0f;
+        p.ledBloom = 0.0f;
+        p.gasFlicker = 0.0f;
+        p.depth3d = depthMul;
+        engines::signs::renderVsgVectorFrame(&surf64x32, ws, channelScene.primary, nullptr, 0U, p, 0.0f, 1.0f, 2000U);
+        const uint16_t* pix = surf64x32.getRawCanvasBuffer();
+        int n = 0;
+        for (int i = 0; i < 64 * 32; ++i) {
+            if (pix[i] != 0U) ++n;
+        }
+        return n;
+    };
+    const int litThin = countLitForDepth(0.20f);
+    const int litThick = countLitForDepth(2.00f);
+    TEST_ASSERT_GREATER_THAN_INT(litThin, litThick);
+
+    // 4. SignEngine descriptor schema + zero-surviving-bytes `deactivate()` + `SIGN_PREEMPT` arbiter preemption
+    SignEngineDescriptorHandler handler;
+    EngineDescriptor desc = handler.getDescriptor();
+    TEST_ASSERT_EQUAL_STRING("sign", desc.metadata.id);
+    TEST_ASSERT_EQUAL_UINT32(15U, static_cast<uint32_t>(desc.schema.fields.size()));
+
+    TEST_ASSERT_TRUE(SignPreemptController::instance().pinSign("taito_station", nullptr));
+    TEST_ASSERT_TRUE(SignPreemptController::instance().readState().pinned);
+
+    DisplayArbiter arbiter;
+    TEST_ASSERT_EQUAL(DisplaySourceId::SIGN_PREEMPT, DisplayArbiter::parseSourceId("SIGN_PREEMPT"));
+    DisplayRequest signReq;
+    signReq.sourceId = DisplaySourceId::SIGN_PREEMPT;
+    signReq.priority = DisplayPriority::SIGN_PREEMPT;
+    signReq.lifecycle = RequestLifecycle::UNTIL_CANCELLED;
+    signReq.preemptive = true;
+    signReq.engineHandle = EngineHandle("sign", "__sign_preempt__");
+    arbiter.submitRequest(signReq);
+
+    DisplayDecision dPreempt = arbiter.evaluate();
+    TEST_ASSERT_TRUE(dPreempt.valid);
+    TEST_ASSERT_EQUAL(DisplaySourceId::SIGN_PREEMPT, dPreempt.sourceId);
+
+    SignPreemptController::instance().unpin();
+    TEST_ASSERT_FALSE(SignPreemptController::instance().readState().pinned);
+    arbiter.cancelRequest(DisplaySourceId::SIGN_PREEMPT);
+    DisplayDecision dResume = arbiter.evaluate();
+    TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, dResume.sourceId);
+
+    ws.release();
+    TEST_ASSERT_FALSE(ws.ready());
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -7886,6 +8014,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4328_esp32dev_fidx_dirindex_and_recalbox_virtual_arcade);
     RUN_TEST(test_v4329_ingame_showcase_records_unified_lifecycle);
     RUN_TEST(test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery);
+    RUN_TEST(test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption);
 
     return UNITY_END();
 }
