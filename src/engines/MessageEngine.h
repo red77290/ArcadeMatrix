@@ -47,9 +47,12 @@ public:
     /// Displays a full-panel, bi-color 3D extruded arcade marquee fallback banner
     /// (auto-scaled to panel height, centered when it fits, smooth RTL scroll otherwise).
     void displayArcadeMarquee(const String& text, unsigned long timeoutSeconds = 0);
+    /// Displays FrontendSync's initial waiting banner while requesting 8-bit HUB75 DMA pre-lock.
+    void displaySyncWaitingMessage(const MessageConfig& config);
     bool isArcadeMarqueeStyle() const { return m_arcade3dStyle; }
+    bool hasPendingPipelineReeval() const { return m_needsPipelineReeval; }
     void refineDynamicRequirements(EngineRequirements& reqs) const override {
-        if (m_arcade3dStyle) {
+        if (m_arcade3dStyle || m_sync8BitLock) {
             reqs.preferredColorDepth = 8;
             reqs.internalPersistentBytes = 0;
             reqs.internalContiguousBytes = 0;
@@ -92,6 +95,7 @@ private:
     portMUX_TYPE pendingMux = portMUX_INITIALIZER_UNLOCKED;
     bool active;
     bool m_arcade3dStyle = false;
+    bool m_sync8BitLock = false;
     bool m_needsPipelineReeval = false;
     const GFXfont* m_arcadeFont = nullptr;
     uint8_t m_arcadeScale = 1;

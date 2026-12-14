@@ -274,12 +274,12 @@ ReconfigureResult MatrixEngine::reconfigurePresentationPipeline(uint8_t targetDe
         m_panel = nullptr;
     }
 
-    // Progressive Fallback Attempt: Target depth -> 4 bits -> 2 bits
+    // Progressive Fallback Attempt: step gracefully 8 -> 7 -> 6 -> 5 -> 4 -> 2 bits instead of cliff-dropping to 4 bits
     bool allocSuccess = begin(m_cachedConfig, targetDepth);
     uint8_t currentAllocDepth = targetDepth;
 
     if (!allocSuccess) {
-        uint8_t fallbacks[] = {4, 2};
+        uint8_t fallbacks[] = {7, 6, 5, 4, 2};
         for (uint8_t fbDepth : fallbacks) {
             if (fbDepth < currentAllocDepth) {
                 LOGW("MatrixEngine", "Target depth %u failed! Initiating Progressive Fallback Attempt to %u bits...",

@@ -692,8 +692,8 @@ void GifEngine::refineDynamicRequirements(EngineRequirements& reqs) const {
     // so the next `LitePngDecoder` pass and LwIP TCP RX never starve.
     if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm) {
         reqs.preferredColorDepth = 8;
-        reqs.minFreeInternalHeapBytes = 8192;
-        reqs.internalContiguousBytes = 8192;
+        reqs.minFreeInternalHeapBytes = 4096;
+        reqs.internalContiguousBytes = 4096;
     } else if (m_keepDecoderWarm && gif != nullptr) {
         // AnimatedGIF (22.6 KB) is already deducted from free internal heap: keep 4-bit DMA
         // locked in place (reject 8-bit upgrade, avoid 2-bit downgrade) with zero teardowns.
@@ -735,8 +735,6 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
 
     if (!filepath || filepath[0] == '\0') return false;
     String path = String(filepath);
-    const bool hadGifDecoder = (gif != nullptr);
-    const bool wasAnimGif = (isPlaying && !isPng && !isRaw) || hadGifDecoder;
     instance = this;
     stop();
     ensureCanvasBuffer();
@@ -770,7 +768,7 @@ bool GifEngine::playGif(const char* filepath, FsFile* preopenedFile) {
             isPng = true;
             isPlaying = true;
             m_pngFreshInSurfaceCanvas = (matrix && matrix->hasCanvas() && matrix->getRotation() == 0);
-            if (!m_hasPsram && wasAnimGif && !m_keepDecoderWarm) {
+            if (!m_hasPsram && !playlistMode && !m_keepDecoderWarm) {
                 m_needsPipelineReeval = true;
             }
             pngShowStartTime = millis();

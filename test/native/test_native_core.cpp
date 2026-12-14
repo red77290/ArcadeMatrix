@@ -7446,8 +7446,7 @@ void test_v4329_ingame_showcase_records_unified_lifecycle() {
     const std::string gifSrc = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     TEST_ASSERT_TRUE(gifSrc.find("if (!m_keepDecoderWarm) {\n            freeGifDecoder();\n        }") != std::string::npos);
     TEST_ASSERT_TRUE(gifSrc.find("if (isPlaying && !playlistMode && isPng && !m_keepDecoderWarm)") != std::string::npos);
-    TEST_ASSERT_TRUE(gifSrc.find("const bool wasAnimGif = (isPlaying && !isPng && !isRaw) || hadGifDecoder;") != std::string::npos);
-    TEST_ASSERT_TRUE(gifSrc.find("if (!m_hasPsram && wasAnimGif && !m_keepDecoderWarm)") != std::string::npos);
+    TEST_ASSERT_TRUE(gifSrc.find("if (!m_hasPsram && !playlistMode && !m_keepDecoderWarm)") != std::string::npos);
     TEST_ASSERT_TRUE(gifSrc.find("if (!decodedOk && !m_hasPsram && m_keepDecoderWarm && gif != nullptr)") != std::string::npos);
 
     // 3. FrontendSyncEngine unified Showcase -> Records -> RA -> Marquee lifecycle & resilience guards:
@@ -7612,14 +7611,62 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     );
     TEST_ASSERT_EQUAL_UINT8(8, card8BitDepth);
 
-    // 4. Structural invariants across ShowcaseStreamPlayer, DisplayRuntime, GifEngine, MessageEngine & FrontendSyncEngine:
+    // 4. Static PNG marquee keeps 8-bit locked even when `SyncShowcaseWkr` (`8.56 KB`) reduces largest block to ~4.5 KB:
+    EngineRequirements pngWithWorkerReqs;
+    pngWithWorkerReqs.preferredColorDepth = 8;
+    pngWithWorkerReqs.minFreeInternalHeapBytes = 4096;
+    pngWithWorkerReqs.internalContiguousBytes = 4096;
+    const uint8_t pngKeepWithWorker = PipelineSelectionPolicy::resolveTargetDepth(
+        /*configuredDepth=*/4,
+        /*dynamicColorDepth=*/false,
+        /*width=*/128,
+        /*height=*/32,
+        /*hasPsram=*/false,
+        pngWithWorkerReqs,
+        /*currentDepth=*/8,
+        /*currentLargestBlock=*/4500,
+        /*currentFreeInternalHeap=*/16500,
+        /*currentFreeDma=*/12000,
+        /*isDoubleBuffer=*/false,
+        /*hasCanvas=*/true,
+        /*panelReleased=*/false
+    );
+    TEST_ASSERT_EQUAL_UINT8(8, pngKeepWithWorker);
+
+    // 5. HUB75 CIE LUT black-floor accuracy below 8-bit (`FastMatrixPanel::initLuts` -> `Hub75BulkEncoder::generateLuts`):
+    //    Near-black Showcase `tinted` (`RGB888(18,7,6)` -> `r5=2, g6=1, b5=0`) and `amber_dmd` (`RGB888(10,4,0)` -> `r5=1, g6=1, b5=0`)
+    //    card backgrounds & BT.601 black noise (`cie <= 2`) must NEVER light up red LEDs (`lutR[0..2] == 0`, `lutG[0..2] == 0`)
+    //    at 4-bit, 5-bit, or 6-bit depth, while visible dark sprites (`r5 >= 5`) stay non-zero (`>= 1`).
+    for (uint8_t lowDepth : {static_cast<uint8_t>(4), static_cast<uint8_t>(5), static_cast<uint8_t>(6)}) {
+        uint8_t lutR[32] = {0};
+        uint8_t lutG[64] = {0};
+        uint8_t lutB[32] = {0};
+        Hub75BulkEncoder::generateLuts(lowDepth, lutR, lutG, lutB);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutR[0]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutR[1]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutR[2]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutG[0]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutG[1]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutG[2]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutB[0]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutB[1]);
+        TEST_ASSERT_EQUAL_UINT8(0U, lutB[2]);
+        TEST_ASSERT_TRUE(lutR[5] >= 1U);
+    }
+
+    // 6. Structural invariants across MatrixEngine, ShowcaseStreamPlayer, DisplayRuntime, GifEngine, MessageEngine & FrontendSyncEngine:
+    const std::string matrixCpp = readRepoFileForNativeTest("src/core/MatrixEngine.cpp");
     const std::string playerHdr = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.h");
     const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
     const std::string dispCpp = readRepoFileForNativeTest("src/core/DisplayRuntime.cpp");
     const std::string gifCpp = readRepoFileForNativeTest("src/engines/GifEngine.cpp");
     const std::string msgHdr = readRepoFileForNativeTest("src/engines/MessageEngine.h");
+    const std::string msgCpp = readRepoFileForNativeTest("src/engines/MessageEngine.cpp");
     const std::string syncHdr = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.h");
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+
+    // Progressive HUB75 DMA fallback ladder steps `8 -> 7 -> 6 -> 5 -> 4 -> 2` instead of cliff-dropping `8 -> 4`
+    TEST_ASSERT_TRUE(matrixCpp.find("uint8_t fallbacks[] = {7, 6, 5, 4, 2};") != std::string::npos);
 
     // Online `.dmdz2` Late Preemption closes TCP and frees `m_streamIoScratch` BEFORE `onBeforeLiveStream` & `allocateSpscRing`
     TEST_ASSERT_TRUE(playerHdr.find("void (*onTcpClosedBeforeLive)(void* ctx) = nullptr;") != std::string::npos);
@@ -7634,13 +7681,18 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_TRUE(dispCpp.find("reqs.internalPersistentBytes = 4096;") != std::string::npos);
     TEST_ASSERT_TRUE(dispCpp.find("strcmp(descId, \"sync_celebration\") == 0") != std::string::npos);
 
-    // `GifEngine::setKeepDecoderWarm(false)` frees warm decoder and requests pipeline re-eval back to 8-bit on static PNG
+    // Pre-worker 8-bit HUB75 DMA lock on esp32dev (`displaySyncWaitingMessage`, `isNonPsram8BitLockReadyForWorker`, `m_pendingConfigShowcaseReload`)
     TEST_ASSERT_TRUE(gifCpp.find("void GifEngine::setKeepDecoderWarm(bool keep)") != std::string::npos);
-    TEST_ASSERT_TRUE(msgHdr.find("if (m_arcade3dStyle)") != std::string::npos);
+    TEST_ASSERT_TRUE(gifCpp.find("reqs.minFreeInternalHeapBytes = 4096;") != std::string::npos);
+    TEST_ASSERT_TRUE(msgHdr.find("if (m_arcade3dStyle || m_sync8BitLock)") != std::string::npos);
+    TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::displaySyncWaitingMessage(") != std::string::npos);
     TEST_ASSERT_TRUE(syncHdr.find("bool consumePipelineReevalRequest() override") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker()") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("message->displaySyncWaitingMessage(cfg);") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("m_pendingConfigShowcaseReload") != std::string::npos);
 
-    // Non-PSRAM `SyncShowcaseWkr` exits immediately when an offline `.gif` is pinned (preventing 6 KB mid-heap split)
-    // and waits 1 tick after `WEBUI_SYNC` exit so 8-bit DMA (`40.3 KB`) rebuilds before `SyncShowcaseWkr` respawns.
+    // Non-PSRAM `SyncShowcaseWkr` exits immediately when an offline `.gif` is pinned (preventing 8 KB mid-heap split)
+    // and waits 1 tick after `WEBUI_SYNC` exit so 8-bit DMA (`40.8 KB`) rebuilds before `SyncShowcaseWkr` respawns.
     TEST_ASSERT_TRUE(syncCpp.find("m_offlineGifPinActive.load(std::memory_order_acquire)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("healAction != engines::SyncPresenterRecoveryAction::RestoreMarqueeOrBanner") != std::string::npos);
 

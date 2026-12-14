@@ -64,6 +64,8 @@ public:
         m_needsPipelineReeval = false;
         return v;
     }
+    bool hasPendingPipelineReeval() const { return m_needsPipelineReeval; }
+    bool isShowingStaticPng() const { return isPlaying && !playlistMode && isPng; }
     void pause() override;
     void resume() override;
 
