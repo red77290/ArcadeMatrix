@@ -32,6 +32,13 @@ public:
         return m_matrix;
     }
 
+    void setMatrix(MatrixPanel_I2S_DMA* matrix) {
+        if (m_matrix != matrix) {
+            m_fallbackSurface.reset();
+            m_matrix = matrix;
+        }
+    }
+
     void setSurface(IDrawingSurface* surface) {
         m_surface = surface;
     }

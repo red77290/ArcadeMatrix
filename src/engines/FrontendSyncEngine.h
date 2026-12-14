@@ -608,7 +608,7 @@ private:
     std::atomic<bool> m_workerExited{true};
     std::atomic<bool> m_workerWakeLatch{false};
     std::atomic<bool> m_pendingConfigShowcaseReload{false};
-    uint32_t m_workerDeferStartedMs = 0U;
+    uint8_t m_workerDeferTicks = 0U;
     static constexpr size_t STREAM_SESSION_SCRATCH_BYTES = 2816U;
     TaskHandle_t m_showcaseWorkerHandle = nullptr;
     char* m_streamIoScratch = nullptr;
@@ -619,7 +619,7 @@ private:
 
     static void showcaseWorkerTaskFunc(void* param);
     void showcaseWorkerLoop();
-    bool isNonPsram8BitLockReadyForWorker();
+    bool isNonPsram8BitLockReadyForWorker(bool advanceTick = false);
     void ensureShowcaseWorkerRunning();
     void stopReconnectTask();
     void applyBrokerTransport(bool fromShowcase, const char* host, uint16_t port);

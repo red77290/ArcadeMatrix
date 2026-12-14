@@ -1385,7 +1385,7 @@ void FrontendSyncEngine::closePreopenedArtFile() {
     }
 }
 
-bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker() {
+bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker(bool advanceTick) {
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (syncHasPsram()) {
         return true;
@@ -1393,32 +1393,35 @@ bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker() {
     if (NetworkBudget::isOtaUpdateActive() ||
         WebUiSyncEngine::isRequested() ||
         WebUiSyncEngine::isReadyForServing()) {
-        m_workerDeferStartedMs = 0U;
+        m_workerDeferTicks = 0U;
         return false;
     }
     const bool msgActive = (message != nullptr && message->isActive());
     const bool gifActive = (gif != nullptr && gif->isActive());
     const bool inGameActive = wantsInGameShowcaseDisplay() ||
                               (m_inGameEngine != nullptr && m_inGameEngine->isDisplayEngaged());
+    if (!msgActive && !gifActive && !inGameActive) {
+        m_workerDeferTicks = 0U;
+        return false;
+    }
     const bool waitingPresenterCommit =
-        (!msgActive && !gifActive && !inGameActive) ||
         (msgActive && message->hasPendingPipelineReeval()) ||
         (gifActive && gif->isShowingStaticPng() && gif->hasPendingPipelineReeval());
     if (!waitingPresenterCommit) {
-        m_workerDeferStartedMs = 0U;
+        m_workerDeferTicks = 0U;
         return true;
     }
-    const uint32_t nowMs = (millis() == 0U) ? 1U : millis();
-    if (m_workerDeferStartedMs == 0U) {
-        m_workerDeferStartedMs = nowMs;
-        return false;
-    }
-    if ((nowMs - m_workerDeferStartedMs) >= 250U) {
-        m_workerDeferStartedMs = 0U;
+    if (advanceTick) {
+        if (m_workerDeferTicks < 6U) {
+            ++m_workerDeferTicks;
+            return false;
+        }
+        m_workerDeferTicks = 0U;
         return true;
     }
     return false;
 #else
+    (void)advanceTick;
     return true;
 #endif
 }
@@ -1475,7 +1478,7 @@ void FrontendSyncEngine::begin() {
     m_presenterRecovery.reset();
     m_pendingCardsAfterShowcase.store(false, std::memory_order_release);
     m_pendingConfigShowcaseReload.store(false, std::memory_order_release);
-    m_workerDeferStartedMs = 0U;
+    m_workerDeferTicks = 0U;
     m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     m_webUiResumeRetryAtMs = 0U;
     m_wasShowingInGame = false;
@@ -1533,7 +1536,9 @@ void FrontendSyncEngine::begin() {
                 0) &&
             cachedOnline && !net::ShowcaseDiscovery::isAutoDiscoverableHost(cachedHost)) {
             writeSharedBrokerState(true, cachedHost, 1883, true);
-            applyBrokerTransport(true, cachedHost, 1883);
+            if (isNonPsram8BitLockReadyForWorker()) {
+                applyBrokerTransport(true, cachedHost, 1883);
+            }
             adoptedCachedBroker = true;
         }
     }
@@ -1543,10 +1548,9 @@ void FrontendSyncEngine::begin() {
         ensureShowcaseWorkerRunning();
     }
 
-    // Only start local PicoMQTT / static external broker immediately when Showcase broker sharing is disabled.
-    // When Showcase broker sharing is enabled, wait up to 3.5s for Core 0's initial mDNS + Showcase health probe
-    // so PicoMQTT never starts spuriously when Showcase is online (loop() falls back automatically after 3.5s if offline).
-    if (!wantShowcaseBroker) {
+    // Only start local PicoMQTT / static external broker immediately when Showcase broker sharing is disabled
+    // AND 8-bit HUB75 DMA is already committed (loop() applies it 1 tick later on non-PSRAM once 8-bit DMA locks).
+    if (!wantShowcaseBroker && isNonPsram8BitLockReadyForWorker()) {
         applyBrokerTransport(false, mqttConfig.broker.c_str(), static_cast<uint16_t>(mqttConfig.port));
     }
 }
@@ -1588,7 +1592,7 @@ void FrontendSyncEngine::stop() {
     m_presenterRecovery.reset();
     m_pendingCardsAfterShowcase.store(false, std::memory_order_release);
     m_pendingConfigShowcaseReload.store(false, std::memory_order_release);
-    m_workerDeferStartedMs = 0U;
+    m_workerDeferTicks = 0U;
     m_webUiYieldedJobToken.store(0U, std::memory_order_release);
     m_webUiResumeRetryAtMs = 0U;
     m_wasShowingInGame = false;
@@ -1811,7 +1815,7 @@ bool FrontendSyncEngine::loop() {
         }
     }
 
-    if (probedOnce || (millis() - m_beginMs > 3500)) {
+    if ((probedOnce || (millis() - m_beginMs > 3500)) && isNonPsram8BitLockReadyForWorker()) {
         const char* desiredHost = resolvedFromShowcase ? resolvedHost : mqttConfig.broker.c_str();
         uint16_t desiredPort = resolvedFromShowcase
             ? resolvedPort
@@ -1989,6 +1993,7 @@ bool FrontendSyncEngine::loop() {
                         const size_t free8 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
                         const size_t largest8 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
                         canSpawnReconnect = canSpawnReconnect &&
+                            isNonPsram8BitLockReadyForWorker() &&
                             !WebUiSyncEngine::isRequested() &&
                             !WebUiSyncEngine::isReadyForServing() &&
                             (NetworkBudget::getDmdNetActivity() == NetworkBudget::DmdNetActivity::Idle) &&
@@ -2092,10 +2097,13 @@ bool FrontendSyncEngine::loop() {
     }
 
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!syncHasPsram() &&
-        m_workerWakeLatch.load(std::memory_order_acquire) &&
-        m_workerExited.load(std::memory_order_acquire)) {
-        ensureShowcaseWorkerRunning();
+    if (!syncHasPsram()) {
+        const bool lockReady = isNonPsram8BitLockReadyForWorker(/*advanceTick=*/true);
+        if (lockReady &&
+            m_workerWakeLatch.load(std::memory_order_acquire) &&
+            m_workerExited.load(std::memory_order_acquire)) {
+            ensureShowcaseWorkerRunning();
+        }
     }
 #endif
 

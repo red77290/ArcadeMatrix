@@ -7579,7 +7579,7 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
         /*currentDepth=*/8,
         /*currentLargestBlock=*/7800,
         /*currentFreeInternalHeap=*/9500,
-        /*currentFreeDma=*/8200,
+        /*currentFreeDma=*/1800,
         /*isDoubleBuffer=*/false,
         /*hasCanvas=*/true,
         /*panelReleased=*/false
@@ -7611,7 +7611,8 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     );
     TEST_ASSERT_EQUAL_UINT8(8, card8BitDepth);
 
-    // 4. Static PNG marquee keeps 8-bit locked even when `SyncShowcaseWkr` (`8.56 KB`) reduces largest block to ~4.5 KB:
+    // 4. Static PNG marquee keeps 8-bit locked even when `SyncShowcaseWkr` (`8.56 KB`) reduces largest block
+    //    to ~4.5 KB and remaining `MALLOC_CAP_DMA` (`currentFreeDma`) to ~1.8 KB (< 4,096 B):
     EngineRequirements pngWithWorkerReqs;
     pngWithWorkerReqs.preferredColorDepth = 8;
     pngWithWorkerReqs.minFreeInternalHeapBytes = 4096;
@@ -7625,8 +7626,8 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
         pngWithWorkerReqs,
         /*currentDepth=*/8,
         /*currentLargestBlock=*/4500,
-        /*currentFreeInternalHeap=*/16500,
-        /*currentFreeDma=*/12000,
+        /*currentFreeInternalHeap=*/11500,
+        /*currentFreeDma=*/1800,
         /*isDoubleBuffer=*/false,
         /*hasCanvas=*/true,
         /*panelReleased=*/false
@@ -7634,27 +7635,27 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_EQUAL_UINT8(8, pngKeepWithWorker);
 
     // 5. HUB75 CIE LUT black-floor accuracy below 8-bit (`FastMatrixPanel::initLuts` -> `Hub75BulkEncoder::generateLuts`):
-    //    Near-black Showcase `tinted` (`RGB888(18,7,6)` -> `r5=2, g6=1, b5=0`) and `amber_dmd` (`RGB888(10,4,0)` -> `r5=1, g6=1, b5=0`)
-    //    card backgrounds & BT.601 black noise (`cie <= 2`) must NEVER light up red LEDs (`lutR[0..2] == 0`, `lutG[0..2] == 0`)
-    //    at 4-bit, 5-bit, or 6-bit depth, while visible dark sprites (`r5 >= 5`) stay non-zero (`>= 1`).
+    //    Near-black Showcase `tinted` (`RGB888(18,7,6)` -> `r5=2, g6=1, b5=0`), `amber_dmd` (`RGB888(10,4,0)` -> `r5=1, g6=1, b5=0`),
+    //    and auto-colorimetry lifted BT.601/H.264 video black noise (`r5 <= 3, g6 <= 7`, `cie <= 3`) must NEVER light up
+    //    scattered red dots (`lutR[0..3] == 0`, `lutG[0..7] == 0`, `lutB[0..3] == 0`) at 4-bit, 5-bit, or 6-bit depth,
+    //    while visible dark sprites (`r5 >= 5`) stay non-zero (`>= 1`).
     for (uint8_t lowDepth : {static_cast<uint8_t>(4), static_cast<uint8_t>(5), static_cast<uint8_t>(6)}) {
         uint8_t lutR[32] = {0};
         uint8_t lutG[64] = {0};
         uint8_t lutB[32] = {0};
         Hub75BulkEncoder::generateLuts(lowDepth, lutR, lutG, lutB);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutR[0]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutR[1]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutR[2]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutG[0]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutG[1]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutG[2]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutB[0]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutB[1]);
-        TEST_ASSERT_EQUAL_UINT8(0U, lutB[2]);
+        for (uint8_t rIdx = 0; rIdx <= 3U; ++rIdx) {
+            TEST_ASSERT_EQUAL_UINT8(0U, lutR[rIdx]);
+            TEST_ASSERT_EQUAL_UINT8(0U, lutB[rIdx]);
+        }
+        for (uint8_t gIdx = 0; gIdx <= 7U; ++gIdx) {
+            TEST_ASSERT_EQUAL_UINT8(0U, lutG[gIdx]);
+        }
         TEST_ASSERT_TRUE(lutR[5] >= 1U);
     }
 
-    // 6. Structural invariants across MatrixEngine, ShowcaseStreamPlayer, DisplayRuntime, GifEngine, MessageEngine & FrontendSyncEngine:
+    // 6. Structural invariants across AppRuntime, MatrixEngine, ShowcaseStreamPlayer, DisplayRuntime, GifEngine, MessageEngine & FrontendSyncEngine:
+    const std::string appCpp = readRepoFileForNativeTest("src/core/AppRuntime.cpp");
     const std::string matrixCpp = readRepoFileForNativeTest("src/core/MatrixEngine.cpp");
     const std::string playerHdr = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.h");
     const std::string playerCpp = readRepoFileForNativeTest("src/engines/showcase/ShowcaseStreamPlayer.cpp");
@@ -7664,6 +7665,26 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     const std::string msgCpp = readRepoFileForNativeTest("src/engines/MessageEngine.cpp");
     const std::string syncHdr = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.h");
     const std::string syncCpp = readRepoFileForNativeTest("src/engines/FrontendSyncEngine.cpp");
+
+    // Persistent System Zone boot order (`docs/MEMORY_OPTIMIZATIONS_FR.md` §2.11):
+    // Permanent singletons MUST be allocated BEFORE Step 4 (`matrixEngine.begin(`) so they never bisect DRAM1 Pool 3,
+    // and `m_frontendListener->begin()` MUST run AFTER the boot IP scroll (`"MessageEngine finished."`).
+    const size_t step4MatrixPos = appCpp.find("STEP 4: INITIALIZE MATRIX DISPLAY");
+    const size_t matrixBeginPos = appCpp.find("matrixEngine.begin(snapshot.matrix, sel.effectiveColorDepth)");
+    const size_t newInGamePos = appCpp.find("m_inGameShowcaseEngine = new InGameShowcaseEngine();");
+    const size_t newCelebPos = appCpp.find("m_syncCelebrationEngine = new SyncCelebrationEngine();");
+    const size_t newWebUiSyncPos = appCpp.find("m_webUiSyncEngine = new WebUiSyncEngine();");
+    const size_t newFrontendPos = appCpp.find("m_frontendListener = new FrontendSyncEngine(");
+    const size_t rotBeginPos = appCpp.find("rotationManager->begin(config);");
+    const size_t ipScrollDonePos = appCpp.find("MessageEngine finished.");
+    const size_t syncBeginBootPos = appCpp.find("m_frontendListener->begin();");
+    TEST_ASSERT_TRUE(step4MatrixPos != std::string::npos && matrixBeginPos != std::string::npos);
+    TEST_ASSERT_TRUE(newInGamePos != std::string::npos && newInGamePos < step4MatrixPos);
+    TEST_ASSERT_TRUE(newCelebPos != std::string::npos && newCelebPos < step4MatrixPos);
+    TEST_ASSERT_TRUE(newWebUiSyncPos != std::string::npos && newWebUiSyncPos < step4MatrixPos);
+    TEST_ASSERT_TRUE(newFrontendPos != std::string::npos && newFrontendPos < step4MatrixPos);
+    TEST_ASSERT_TRUE(rotBeginPos != std::string::npos && rotBeginPos < step4MatrixPos);
+    TEST_ASSERT_TRUE(ipScrollDonePos != std::string::npos && syncBeginBootPos != std::string::npos && ipScrollDonePos < syncBeginBootPos);
 
     // Progressive HUB75 DMA fallback ladder steps `8 -> 7 -> 6 -> 5 -> 4 -> 2` instead of cliff-dropping `8 -> 4`
     TEST_ASSERT_TRUE(matrixCpp.find("uint8_t fallbacks[] = {7, 6, 5, 4, 2};") != std::string::npos);
@@ -7681,13 +7702,14 @@ void test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery() {
     TEST_ASSERT_TRUE(dispCpp.find("reqs.internalPersistentBytes = 4096;") != std::string::npos);
     TEST_ASSERT_TRUE(dispCpp.find("strcmp(descId, \"sync_celebration\") == 0") != std::string::npos);
 
-    // Pre-worker 8-bit HUB75 DMA lock on esp32dev (`displaySyncWaitingMessage`, `isNonPsram8BitLockReadyForWorker`, `m_pendingConfigShowcaseReload`)
+    // Pre-worker 8-bit HUB75 DMA lock on esp32dev (`displaySyncWaitingMessage`, `isNonPsram8BitLockReadyForWorker`, `m_workerDeferTicks`, `m_pendingConfigShowcaseReload`)
     TEST_ASSERT_TRUE(gifCpp.find("void GifEngine::setKeepDecoderWarm(bool keep)") != std::string::npos);
     TEST_ASSERT_TRUE(gifCpp.find("reqs.minFreeInternalHeapBytes = 4096;") != std::string::npos);
     TEST_ASSERT_TRUE(msgHdr.find("if (m_arcade3dStyle || m_sync8BitLock)") != std::string::npos);
     TEST_ASSERT_TRUE(msgCpp.find("void MessageEngine::displaySyncWaitingMessage(") != std::string::npos);
     TEST_ASSERT_TRUE(syncHdr.find("bool consumePipelineReevalRequest() override") != std::string::npos);
-    TEST_ASSERT_TRUE(syncCpp.find("bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker()") != std::string::npos);
+    TEST_ASSERT_TRUE(syncHdr.find("uint8_t m_workerDeferTicks = 0U;") != std::string::npos);
+    TEST_ASSERT_TRUE(syncCpp.find("bool FrontendSyncEngine::isNonPsram8BitLockReadyForWorker(bool advanceTick)") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("message->displaySyncWaitingMessage(cfg);") != std::string::npos);
     TEST_ASSERT_TRUE(syncCpp.find("m_pendingConfigShowcaseReload") != std::string::npos);
 

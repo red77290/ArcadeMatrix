@@ -536,11 +536,23 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         if (matrixCfg.colorDepth > 0 && currentDepth > 0 && currentDepth != matrixCfg.colorDepth && m_matrixEngine) {
             if (m_surface) {
                 m_surface->setPresentationBackend(nullptr);
+                if (!m_surface->hasCanvas()) {
+                    static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(nullptr, m_matrixEngine);
+                }
+            }
+            if (m_ctx) {
+                m_ctx->setMatrix(nullptr);
             }
             m_matrixEngine->releasePanel();
             auto res = m_matrixEngine->reconfigurePresentationPipeline(matrixCfg.colorDepth);
+            if (m_ctx) {
+                m_ctx->setMatrix(m_matrixEngine->getDisplay());
+            }
             if (m_surface) {
                 m_surface->setPresentationBackend(m_matrixEngine->getPresentationBackend());
+                if (!m_surface->hasCanvas()) {
+                    static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(m_matrixEngine->getDisplay(), m_matrixEngine);
+                }
             }
             if (m_orientationManager) {
                 m_orientationManager->begin(m_matrixEngine->getDisplay());
@@ -602,6 +614,12 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
     if (needTeardown) {
         if (m_surface) {
             m_surface->setPresentationBackend(nullptr);
+            if (!m_surface->hasCanvas()) {
+                static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(nullptr, m_matrixEngine);
+            }
+        }
+        if (m_ctx) {
+            m_ctx->setMatrix(nullptr);
         }
         m_matrixEngine->releasePanel();
         measure();
@@ -642,13 +660,20 @@ void DisplayRuntime::maybeReconfigurePipelineFor(IEngine* targetEngine, const En
         }
 
         auto res = m_matrixEngine->reconfigurePresentationPipeline(targetDepth);
+        if (m_ctx) {
+            m_ctx->setMatrix(m_matrixEngine->getDisplay());
+        }
         if (m_surface) {
             m_surface->setPresentationBackend(m_matrixEngine->getPresentationBackend());
+            if (!m_surface->hasCanvas()) {
+                static_cast<DirectDmaSurface*>(m_surface)->bindDisplay(m_matrixEngine->getDisplay(), m_matrixEngine);
+            }
         }
         if (m_orientationManager) {
             m_orientationManager->begin(m_matrixEngine->getDisplay());
             m_orientationManager->setSurface(m_surface);
         }
+        (void)res;
     }
     SystemWatchdog::instance().recordEngineState(
         descId,

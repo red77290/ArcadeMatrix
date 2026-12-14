@@ -583,9 +583,15 @@ uint8_t PipelineSelectionPolicy::resolveTargetDepth(
         size_t reqBlockThreshold = keepCurrentShowcaseDepth
             ? keepContiguousNeeded
             : minContiguousNeeded;
+        // When keeping the active HUB75 DMA panel in place (`deltaMem == 0`), 100% of bitplanes and
+        // `lldesc_t` chains are ALREADY allocated in `MALLOC_CAP_DMA`, and non-TLS Showcase/Sync buffers
+        // (e.g. `malloc` SPSC ring) draw from general `MALLOC_CAP_8BIT` (including non-DMA SRAM1).
+        size_t reqDmaThreshold = keepCurrentShowcaseDepth
+            ? 0U
+            : minDmaNeeded;
         bool freeOk = (currentFreeInternalHeap == 0) || (estimatedFree >= (int64_t)reqFreeThreshold);
         bool blockOk = (currentLargestBlock == 0) || (estimatedBlock >= (int64_t)reqBlockThreshold);
-        bool dmaOk = (currentFreeDma == 0) || (estimatedDma >= (int64_t)minDmaNeeded);
+        bool dmaOk = (currentFreeDma == 0) || (estimatedDma >= (int64_t)reqDmaThreshold);
         size_t psramDmaDelta = (hasPsram && candidate > currentDepth)
             ? (static_cast<size_t>(candidate - currentDepth) * bytesPerBit)
             : 0U;
