@@ -106,6 +106,38 @@ void AppRuntime::releaseWebUiSyncWindow() {
     m_displayArbiter.cancelRequest(DisplaySourceId::WEBUI_SYNC);
 }
 
+void AppRuntime::requestFullDmdSuspendForTls(bool active) {
+    m_tlsFullSuspendRequested.store(active, std::memory_order_release);
+}
+
+void AppRuntime::releaseDmaPanelOnCore1() {
+    if (m_drawingSurface) {
+        m_drawingSurface->setPresentationBackend(nullptr);
+        if (!m_drawingSurface->hasCanvas()) {
+            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(nullptr, &matrixEngine);
+        }
+    }
+    if (m_appCtx) {
+        m_appCtx->setMatrix(nullptr);
+    }
+    matrixEngine.releasePanel();
+}
+
+void AppRuntime::restoreDmaPanelOnCore1(uint8_t depth) {
+    (void)matrixEngine.reconfigurePresentationPipeline(depth);
+    if (m_appCtx) {
+        m_appCtx->setMatrix(matrixEngine.getDisplay());
+    }
+    if (m_drawingSurface) {
+        m_drawingSurface->setPresentationBackend(matrixEngine.getPresentationBackend());
+        if (!m_drawingSurface->hasCanvas()) {
+            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(matrixEngine.getDisplay(), &matrixEngine);
+        }
+    }
+    displayOrientationManager.begin(matrixEngine.getDisplay());
+    displayOrientationManager.setSurface(m_drawingSurface.get());
+}
+
 String getPosixTimezone(String tz) {
     if (tz == "Europe/Paris" || tz == "Europe/Berlin" || tz == "Europe/Madrid" || tz == "Europe/Rome" || tz == "Europe/Brussels" || tz == "Europe/Amsterdam" || tz == "Europe/Vienna" || tz == "Europe/Zurich" || tz == "Europe/Warsaw" || tz == "Europe/Prague" || tz == "Europe/Stockholm" || tz == "Europe/Oslo" || tz == "Europe/Copenhagen") return "CET-1CEST,M3.5.0,M10.5.0/3";
     if (tz == "Europe/London" || tz == "Europe/Lisbon" || tz == "Atlantic/Canary") return "GMT0BST,M3.5.0/1,M10.5.0";
@@ -1442,16 +1474,7 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
                 const bool releaseDmaForPersistentPlacement =
                     !hardwareHAL.capabilities().hasPsram && matrixEngine.getDisplay() != nullptr;
                 if (releaseDmaForPersistentPlacement) {
-                    if (m_drawingSurface) {
-                        m_drawingSurface->setPresentationBackend(nullptr);
-                        if (!m_drawingSurface->hasCanvas()) {
-                            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(nullptr, &matrixEngine);
-                        }
-                    }
-                    if (m_appCtx) {
-                        m_appCtx->setMatrix(nullptr);
-                    }
-                    matrixEngine.releasePanel();
+                    releaseDmaPanelOnCore1();
                 }
 
                 m_frontendListener = new FrontendSyncEngine(
@@ -1464,18 +1487,7 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
                 m_frontendListener->setPreSyncEvictHook(onPreSyncEvictRotation, this);
 
                 if (releaseDmaForPersistentPlacement) {
-                    (void)matrixEngine.reconfigurePresentationPipeline(8);
-                    if (m_appCtx) {
-                        m_appCtx->setMatrix(matrixEngine.getDisplay());
-                    }
-                    if (m_drawingSurface) {
-                        m_drawingSurface->setPresentationBackend(matrixEngine.getPresentationBackend());
-                        if (!m_drawingSurface->hasCanvas()) {
-                            static_cast<DirectDmaSurface*>(m_drawingSurface.get())->bindDisplay(matrixEngine.getDisplay(), &matrixEngine);
-                        }
-                    }
-                    displayOrientationManager.begin(matrixEngine.getDisplay());
-                    displayOrientationManager.setSurface(m_drawingSurface.get());
+                    restoreDmaPanelOnCore1(8);
                 }
             } else {
                 m_frontendListener->stop();
@@ -1715,6 +1727,38 @@ void AppRuntime::update() {
         }
         delay(25);
         return;
+    }
+
+    if (m_tlsFullSuspendRequested.load(std::memory_order_acquire)) {
+        if (!m_tlsFullSuspended.load(std::memory_order_acquire)) {
+            if (m_frontendListener) {
+                // Allow FrontendSyncEngine to observe NetworkBudget::isOtaUpdateActive() and pause PicoMQTT
+                m_frontendListener->loop();
+            }
+            m_displayRuntime.evictOverlaysForMemory();
+            if (m_signPreemptEngine) {
+                m_displayRuntime.purgeEngineReferences(m_signPreemptEngine, "sign_preempt");
+                m_signPreemptEngine->deactivate();
+            }
+            if (rotationManager) {
+                rotationManager->evictAllActiveEnginesForMemory();
+            }
+            const uint32_t waitStart = millis();
+            while (Core0LifecycleDispatcher::instance().hasPending() && (millis() - waitStart) < 500U) {
+                esp_task_wdt_reset();
+                delay(10);
+            }
+            const uint8_t curDepth = matrixEngine.getActiveColorDepth();
+            m_tlsSavedDepth = (curDepth >= 2U && curDepth <= 8U) ? curDepth : 8U;
+            releaseDmaPanelOnCore1();
+            m_tlsFullSuspended.store(true, std::memory_order_release);
+        }
+        delay(25);
+        return;
+    } else if (m_tlsFullSuspended.load(std::memory_order_acquire)) {
+        restoreDmaPanelOnCore1(m_tlsSavedDepth);
+        m_lastAppliedBrightness = -1;
+        m_tlsFullSuspended.store(false, std::memory_order_release);
     }
 
     tickConsolePresenceProbe(snapshot);

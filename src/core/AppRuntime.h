@@ -51,6 +51,8 @@ public:
     inline bool canEngageWebUiSync() const { return !m_firstLoop && !m_matrixRecovery.headlessMode; }
     void requestWebUiSyncWindow(uint32_t durationMs = WebUiSyncEngine::kLowHeapDeferralWindowMs);
     void releaseWebUiSyncWindow();
+    void requestFullDmdSuspendForTls(bool active);
+    bool isFullDmdSuspendedForTls() const { return m_tlsFullSuspended.load(std::memory_order_acquire); }
 
 private:
     DisplayArbiter m_displayArbiter;
@@ -96,6 +98,10 @@ private:
     uint32_t m_consoleProbeStartedMs = 0;
     char m_consoleProbeHostBuf[64] = "";
 
+    std::atomic<bool> m_tlsFullSuspendRequested{false};
+    std::atomic<bool> m_tlsFullSuspended{false};
+    uint8_t m_tlsSavedDepth = 8;
+
     struct ProducerSyncState {
         bool active = false;
         uint32_t requestId = 0;
@@ -112,6 +118,8 @@ private:
     MatrixRecoveryStatus m_matrixRecovery;
 
     bool handleNightMode(const ConfigSnapshot& snapshot);
+    void releaseDmaPanelOnCore1();
+    void restoreDmaPanelOnCore1(uint8_t depth);
     void closeConsoleProbeSocket();
     bool startConsoleAsyncTcpProbe(uint32_t ipRaw, uint8_t portIdx, uint32_t nowMs);
     void pollConsoleAsyncTcpProbe(uint32_t nowMs);

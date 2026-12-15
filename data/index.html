@@ -12662,33 +12662,39 @@ function _renderSignsCatalogGrid() {
 }
 
 function _startSignsSyncPolling() {
-  if (_signsSyncPollTimer) clearInterval(_signsSyncPollTimer);
+  if (_signsSyncPollTimer) { clearTimeout(_signsSyncPollTimer); _signsSyncPollTimer = null; }
   const $ = id => document.getElementById(id), wrap = $('signs-sync-progress-wrap'), fill = $('signs-sync-progress-fill'), lbl = $('signs-sync-progress-label'), btn = $('btn-signs-sync-gh');
   if (wrap) wrap.style.display = 'block';
   if (btn) btn.disabled = true;
-  _signsSyncPollTimer = setInterval(async () => {
+  if (lbl && !lbl.textContent) lbl.textContent = '0 / 42 (.vsg) — HTTPS...';
+  const tick = async () => {
     try {
-      const st = await API.get('/api/signs/sync-status');
-      const done = Number(st.completed || 0), tot = Math.max(1, Number(st.total || 42));
-      if (fill) fill.style.width = `${Math.min(100, Math.round(done * 100 / tot))}%`;
-      if (lbl) lbl.textContent = `${done} / ${tot} (.vsg)${st.currentSlug ? ' — ' + st.currentSlug + '.vsg' : ''}${st.dmdBlanked ? ' · [' + t('signs_sync_dmd_blanked') + ']' : ''}`;
-      if (st.state === 'done' || st.state === 'error') {
-        clearInterval(_signsSyncPollTimer); _signsSyncPollTimer = null;
-        if (btn) btn.disabled = false;
-        if (st.state === 'done') {
-          if (fill) fill.style.width = '100%';
-          invalidateCachedEndpoint('/api/signs');
-          const list = await API.get('/api/signs');
-          if (Array.isArray(list)) _signsUiState.catalog = list;
-          _renderSignsCatalogGrid();
-          window.showToast(t('signs_toast_synced'), 'success');
-        } else {
-          if (lbl) lbl.textContent = `Error: ${st.error || 'Sync failed'}`;
-          window.showToast(st.error || 'Sync failed', 'error');
+      const st = await API.get('/api/signs/sync-status', 8000, false);
+      if (st) {
+        const done = Number(st.completed || 0), tot = Math.max(1, Number(st.total || 42));
+        if (fill) fill.style.width = `${Math.min(100, Math.round(done * 100 / tot))}%`;
+        if (lbl) lbl.textContent = `${done} / ${tot} (.vsg)${st.currentSlug ? ' — ' + st.currentSlug + '.vsg' : ''}${st.dmdBlanked ? ' · [' + t('signs_sync_dmd_blanked') + ']' : ''}`;
+        if (st.state === 'done' || st.state === 'error') {
+          _signsSyncPollTimer = null;
+          if (btn) btn.disabled = false;
+          if (st.state === 'done') {
+            if (fill) fill.style.width = '100%';
+            invalidateCachedEndpoint('/api/signs');
+            const list = await API.get('/api/signs', 8000, false);
+            if (Array.isArray(list)) _signsUiState.catalog = list;
+            _renderSignsCatalogGrid();
+            window.showToast(t('signs_toast_synced'), 'success');
+          } else {
+            if (lbl) lbl.textContent = `Error: ${st.error || 'Sync failed'}`;
+            window.showToast(st.error || 'Sync failed', 'error');
+          }
+          return;
         }
       }
     } catch (_) {}
-  }, 500);
+    _signsSyncPollTimer = setTimeout(tick, 750);
+  };
+  _signsSyncPollTimer = setTimeout(tick, 500);
 }
 
 async function initSignsStudio() {
