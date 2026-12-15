@@ -51,8 +51,6 @@ public:
     inline bool canEngageWebUiSync() const { return !m_firstLoop && !m_matrixRecovery.headlessMode; }
     void requestWebUiSyncWindow(uint32_t durationMs = WebUiSyncEngine::kLowHeapDeferralWindowMs);
     void releaseWebUiSyncWindow();
-    void requestSignGithubSync(void (*workerFn)(void*));
-    void notifySignGithubSyncDone();
 
 private:
     DisplayArbiter m_displayArbiter;
@@ -97,12 +95,6 @@ private:
     uint8_t m_consoleProbePortIdx = 0;
     uint32_t m_consoleProbeStartedMs = 0;
     char m_consoleProbeHostBuf[64] = "";
-
-    std::atomic<bool> m_signSyncStartPending{false};
-    std::atomic<bool> m_signSyncWorkerActive{false};
-    void (*m_signSyncWorkerFn)(void*) = nullptr;
-    bool m_tlsFullSuspended = false;
-    uint8_t m_tlsSavedDepth = 8;
 
     struct ProducerSyncState {
         bool active = false;

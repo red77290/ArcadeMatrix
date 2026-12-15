@@ -12549,7 +12549,7 @@ async function initSettings() {
 }
 
 // Vintage Arcade Signs Studio — Live HUB75 DMD Preemption & Sync
-let _signsBound = false, _signsLiveTimer = null, _signsSyncPollTimer = null;
+let _signsBound = false, _signsLiveTimer = null, _signsSyncBusy = false;
 const _SIGN_RNGS = [
   ['fiber', 'fiberSpeed', 'x', 'field_sign_fiber_speed', 0, 3, .05],
   ['neon', 'neonGlow', '%', 'field_sign_neon_glow', 0, 2.2, .05],
@@ -12661,40 +12661,96 @@ function _renderSignsCatalogGrid() {
     });
 }
 
-function _startSignsSyncPolling() {
-  if (_signsSyncPollTimer) { clearTimeout(_signsSyncPollTimer); _signsSyncPollTimer = null; }
-  const $ = id => document.getElementById(id), wrap = $('signs-sync-progress-wrap'), fill = $('signs-sync-progress-fill'), lbl = $('signs-sync-progress-label'), btn = $('btn-signs-sync-gh');
+async function _syncSignsViaBrowser() {
+  if (_signsSyncBusy) return;
+  _signsSyncBusy = true;
+  const $ = id => document.getElementById(id), S = _signsUiState;
+  const wrap = $('signs-sync-progress-wrap'), fill = $('signs-sync-progress-fill'), lbl = $('signs-sync-progress-label'), btn = $('btn-signs-sync-gh');
+  const setProg = (done, tot, txt) => {
+    if (fill) fill.style.width = `${Math.min(100, Math.round(done * 100 / Math.max(1, tot)))}%`;
+    if (lbl) lbl.textContent = txt;
+  };
   if (wrap) wrap.style.display = 'block';
   if (btn) btn.disabled = true;
-  if (lbl && !lbl.textContent) lbl.textContent = '0 / 42 (.vsg) — HTTPS...';
-  const tick = async () => {
-    try {
-      const st = await API.get('/api/signs/sync-status', 8000, false);
-      if (st) {
-        const done = Number(st.completed || 0), tot = Math.max(1, Number(st.total || 42));
-        if (fill) fill.style.width = `${Math.min(100, Math.round(done * 100 / tot))}%`;
-        if (lbl) lbl.textContent = `${done} / ${tot} (.vsg)${st.currentSlug ? ' — ' + st.currentSlug + '.vsg' : ''}${st.dmdBlanked ? ' · [' + t('signs_sync_dmd_blanked') + ']' : ''}`;
-        if (st.state === 'done' || st.state === 'error') {
-          _signsSyncPollTimer = null;
-          if (btn) btn.disabled = false;
-          if (st.state === 'done') {
-            if (fill) fill.style.width = '100%';
-            invalidateCachedEndpoint('/api/signs');
-            const list = await API.get('/api/signs', 8000, false);
-            if (Array.isArray(list)) _signsUiState.catalog = list;
-            _renderSignsCatalogGrid();
-            window.showToast(t('signs_toast_synced'), 'success');
-          } else {
-            if (lbl) lbl.textContent = `Error: ${st.error || 'Sync failed'}`;
-            window.showToast(st.error || 'Sync failed', 'error');
-          }
-          return;
-        }
+  setProg(0, 42, '0 / 42 (.vsg) — GitHub...');
+  try {
+    const base = 'https://raw.githubusercontent.com/red77290/arcadematrix_sign_studio/main/_catalog/';
+    invalidateCachedEndpoint('/api/signs');
+    const [tsvRes, curList] = await Promise.all([
+      fetch(base + 'signs.tsv', { cache: 'no-store' }),
+      API.get('/api/signs', 8000, true).catch(() => [])
+    ]);
+    if (!tsvRes.ok) throw new Error(`GitHub HTTP ${tsvRes.status}`);
+    const rows = [];
+    for (const rawLine of (await tsvRes.text()).split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('id\t') || line.startsWith('slug\t')) continue;
+      const cols = line.split('\t');
+      const slug = (cols[0] || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      const bytes = parseInt(cols[2] || '0', 10);
+      if (slug && bytes >= 28 && bytes <= 12288) rows.push({ slug, bytes });
+    }
+    if (!rows.length) throw new Error('Empty signs.tsv');
+    const sdMap = new Map();
+    if (Array.isArray(curList)) curList.forEach(it => { if (it && it.fromSd && it.value) sdMap.set(it.value, Number(it.bytes || 0)); });
+    const needUpload = rows.some(r => sdMap.get(r.slug) !== r.bytes);
+    if (needUpload && S.pinned) {
+      await API.delete('/api/signs/preempt').catch(() => {});
+      S.pinned = false; _syncSignsDomFromState();
+      await new Promise(r => setTimeout(r, 150));
+    }
+    let done = 0;
+    const tot = rows.length;
+    setProg(0, tot, `0 / ${tot} (.vsg)`);
+    for (const r of rows) {
+      if (sdMap.get(r.slug) === r.bytes) {
+        done++;
+        setProg(done, tot, `${done} / ${tot} (.vsg) — ${r.slug}.vsg (SD)`);
+        continue;
       }
-    } catch (_) {}
-    _signsSyncPollTimer = setTimeout(tick, 750);
-  };
-  _signsSyncPollTimer = setTimeout(tick, 500);
+      setProg(done, tot, `${done} / ${tot} (.vsg) — ${r.slug}.vsg`);
+      let buf = null;
+      for (let a = 0; a < 2 && !buf; a++) {
+        try {
+          const gRes = await fetch(`${base}${r.slug}.vsg`, { cache: 'no-store' });
+          if (!gRes.ok) throw new Error(`GitHub ${gRes.status} (${r.slug})`);
+          buf = await gRes.arrayBuffer();
+        } catch (e) { if (a === 1) throw e; await new Promise(w => setTimeout(w, 250)); }
+      }
+      let uploaded = false;
+      for (let a = 0; a < 3 && !uploaded; a++) {
+        try {
+          const uRes = await fetchWith503Retry(() => fetch(`/api/signs/upload?id=${encodeURIComponent(r.slug)}`, {
+            method: 'POST',
+            headers: typeof authHeaders === 'function' ? authHeaders({ 'Content-Type': 'application/octet-stream' }) : { 'Content-Type': 'application/octet-stream' },
+            body: buf,
+            signal: withTimeout(12000)
+          }), true);
+          if (uRes.status === 401) { handleUnauthorized(); throw new Error('HTTP 401: Unauthorized'); }
+          if (!uRes.ok) {
+            const d = await uRes.json().catch(() => ({}));
+            throw new Error(d.message || d.error || `Upload HTTP ${uRes.status} (${r.slug})`);
+          }
+          uploaded = true;
+        } catch (e) { if (a === 2) throw e; await new Promise(w => setTimeout(w, 400)); }
+      }
+      done++;
+      setProg(done, tot, `${done} / ${tot} (.vsg) — ${r.slug}.vsg`);
+      await new Promise(w => setTimeout(w, 35));
+    }
+    invalidateCachedEndpoint('/api/signs');
+    const fresh = await API.get('/api/signs', 8000, true);
+    if (Array.isArray(fresh)) S.catalog = fresh;
+    _renderSignsCatalogGrid();
+    setProg(tot, tot, `${tot} / ${tot} (.vsg) — OK`);
+    window.showToast(t('signs_toast_synced'), 'success');
+  } catch (err) {
+    if (lbl) lbl.textContent = `Error: ${err.message || 'Sync failed'}`;
+    window.showToast(err.message || 'Sync failed', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+    _signsSyncBusy = false;
+  }
 }
 
 async function initSignsStudio() {
@@ -12765,10 +12821,7 @@ async function initSignsStudio() {
         window.showToast(`${t('signs_toast_uploaded')}: ${S.selectedId}`, 'success');
       } catch (err) { window.showToast(err.message || 'Upload failed', 'error'); }
     });
-    on('btn-signs-sync-gh', 'click', async () => {
-      try { await API.post('/api/signs/sync', {}); _startSignsSyncPolling(); }
-      catch (err) { window.showToast(err.message || 'Sync failed', 'error'); }
-    });
+    on('btn-signs-sync-gh', 'click', _syncSignsViaBrowser);
   }
   try {
     const [catalog, st] = await Promise.all([API.get('/api/signs').catch(() => []), API.get('/api/signs/state').catch(() => null)]);
@@ -12782,8 +12835,6 @@ async function initSignsStudio() {
       if (st.layers) Object.assign(S.layers, st.layers);
     }
     _syncSignsDomFromState(); _renderSignsCatalogGrid();
-    const syncSt = await API.get('/api/signs/sync-status').catch(() => null);
-    if (syncSt && syncSt.state === 'running') _startSignsSyncPolling();
   } catch (_) {}
 }
 window.refreshSignsStudioLang = function() { if (document.getElementById('page-signs')) { _syncSignsDomFromState(); _renderSignsCatalogGrid(); } };

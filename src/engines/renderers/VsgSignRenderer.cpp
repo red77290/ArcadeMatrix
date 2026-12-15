@@ -543,7 +543,9 @@ void drawVectorFace3D(
 
         for (uint16_t r = 0; r < ly.ringCount; ++r) {
             if (ringCursor >= VsgWorkScratch::kMaxRingSpans) break;
+            if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
             const VsgRingDesc& rd = sign.rings[ly.startRing + r];
+            if (static_cast<size_t>(rd.startVertex) + rd.vertexCount > sign.vertices.size()) break;
             if (ptCursor + rd.vertexCount > VsgWorkScratch::kMaxProjPts) break;
 
             sc->ringStart[ringCursor] = ptCursor;
@@ -911,7 +913,7 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
     const size_t limitOff = len - 4U;
     size_t totalVerts = 0;
 
-    outSign.layers.reserve(layerCount);
+    if (!outSign.layers.reserve(layerCount)) { outSign.clearRelease(); return false; }
     for (uint8_t l = 0; l < layerCount; ++l) {
         if (off + 8U > limitOff) { outSign.clearRelease(); return false; }
         const uint8_t lf = data[off];
@@ -946,7 +948,7 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
             rd.startVertex = static_cast<uint16_t>(outSign.vertices.size());
             rd.vertexCount = vCount;
             rd.closed = closed;
-            outSign.rings.push_back(rd);
+            if (!outSign.rings.push_back(rd)) { outSign.clearRelease(); return false; }
 
             for (uint16_t i = 0; i < vCount; ++i) {
                 const uint16_t qx = readU16LE(data + off);
@@ -955,11 +957,11 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
                 VsgVertexIso v{};
                 v.x = ((static_cast<float>(qx) / 2048.0f) - 1.0f) * outSign.signHalfW;
                 v.y = ((static_cast<float>(qy) / 2048.0f) - 1.0f) * outSign.signHalfH;
-                outSign.vertices.push_back(v);
+                if (!outSign.vertices.push_back(v)) { outSign.clearRelease(); return false; }
             }
             totalVerts += vCount;
         }
-        outSign.layers.push_back(ly);
+        if (!outSign.layers.push_back(ly)) { outSign.clearRelease(); return false; }
     }
 
     if (off + static_cast<size_t>(customFiberCount) * 6U > limitOff) {
@@ -978,7 +980,7 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
         em.ly = ((static_cast<float>(qy) / 2048.0f) - 1.0f) * outSign.signHalfH;
         em.phase = static_cast<float>(ph & 0x0FFFU) / 4095.0f;
         em.kind = 4U;
-        outSign.fibers.push_back(em);
+        if (!outSign.fibers.push_back(em)) break;
     }
 
     outSign.valid = true;
@@ -1205,8 +1207,9 @@ void renderVsgVectorFrame(
                 const VsgLayerDesc& ly = primarySign.layers[l];
                 const float gEnv = gains[ly.group & 3U];
                 for (uint16_t r = 0; r < ly.ringCount; ++r) {
+                    if (static_cast<size_t>(ly.startRing) + r >= primarySign.rings.size()) break;
                     const VsgRingDesc& rd = primarySign.rings[ly.startRing + r];
-                    if (rd.vertexCount < 2) continue;
+                    if (rd.vertexCount < 2 || static_cast<size_t>(rd.startVertex) + rd.vertexCount > primarySign.vertices.size()) continue;
                     const uint16_t segs = rd.closed ? rd.vertexCount : static_cast<uint16_t>(rd.vertexCount - 1U);
                     const uint16_t step = (segs > 96U) ? 2U : 1U;
                     for (uint16_t i = 0; i < segs && quadCount < VsgWorkScratch::kMaxSideQuads; i = static_cast<uint16_t>(i + step)) {

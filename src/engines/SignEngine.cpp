@@ -5,6 +5,7 @@
 #include "signs/BuiltinVsgCatalog.h"
 #include "../core/Logger.h"
 #if defined(ESP32) && !defined(UNIT_TEST)
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "../core/SdLockGuard.h"
@@ -87,7 +88,8 @@ bool readVsgFileFromSd(const char* cleanSlug, std::vector<uint8_t>& outBytes) {
     FsFile f = sd.open(path, FILE_OPEN_READ);
     if (!f) return false;
     const size_t sz = f.size();
-    if (sz < 28U || sz > engines::signs::kVsgMaxFileBytes) {
+    if (sz < 28U || sz > engines::signs::kVsgMaxFileBytes ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 2048U) {
         f.close();
         return false;
     }
@@ -374,7 +376,15 @@ void SignEngine::sanitizeSlug(const char* raw, char* out, size_t outCap) {
 
 void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     outItems.clear();
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (engines::signs::kBuiltinVsgSignCount > 0U &&
+        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >=
+            engines::signs::kBuiltinVsgSignCount * sizeof(SignCatalogItem) + 2048U) {
+        outItems.reserve(engines::signs::kBuiltinVsgSignCount);
+    }
+#else
     outItems.reserve(48);
+#endif
 
     // 1. Seed with built-in `.rodata` catalog
     for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
@@ -419,6 +429,16 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
                                         }
                                     }
                                     if (!updated) {
+                                        // Under `-fno-exceptions` on non-PSRAM esp32dev, never let std::vector grow
+                                        // when contiguous internal DRAM cannot safely absorb a reallocation.
+                                        if (outItems.size() >= outItems.capacity()) {
+                                            const size_t nextCap = (outItems.capacity() == 0U) ? 8U : (outItems.capacity() * 2U);
+                                            if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
+                                                nextCap * sizeof(SignCatalogItem) + 4096U) {
+                                                entry.close();
+                                                break;
+                                            }
+                                        }
                                         SignCatalogItem item{};
                                         strncpy(item.id, cleanId, sizeof(item.id) - 1);
                                         strncpy(item.category, "custom", sizeof(item.category) - 1);
@@ -448,11 +468,41 @@ bool SignEngine::loadDecodedScene(
 ) {
     outScene.clearRelease();
 
+    const char* req = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : "random";
+    const bool isFilter = equalsIgnoreCase(req, "random") ||
+                          equalsIgnoreCase(req, "all") ||
+                          startsWithIgnoreCase(req, "cat_");
+
+    // Fast path for exact sign selection (e.g. pinning a specific sign): decode directly without
+    // allocating a 6.7 KB `std::vector<SignCatalogItem>` or scanning `/signs/` on microSD.
+    if (!isFilter && !needCubeNeighbors) {
+        char cleanReq[48];
+        sanitizeSlug(req, cleanReq, sizeof(cleanReq));
+        if (cleanReq[0] != '\0') {
+            std::vector<uint8_t> sdBuf;
+            const engines::signs::BuiltinVsgEntry* builtin = nullptr;
+            if (loadRawVsgByExactId(cleanReq, sdBuf, &builtin)) {
+                const bool decoded = !sdBuf.empty()
+                    ? engines::signs::decodeVsgBinary(sdBuf.data(), sdBuf.size(), outScene.primary)
+                    : (builtin != nullptr && engines::signs::decodeVsgBinary(builtin->data, builtin->size, outScene.primary));
+                sdBuf.clear();
+                if (decoded && outScene.primary.default3d != engines::signs::SignMode3D::Cube4) {
+                    strncpy(outScene.resolvedId, cleanReq, sizeof(outScene.resolvedId) - 1);
+                    outScene.resolvedId[sizeof(outScene.resolvedId) - 1] = '\0';
+                    strncpy(outScene.category, builtin ? builtin->category : "custom", sizeof(outScene.category) - 1);
+                    outScene.category[sizeof(outScene.category) - 1] = '\0';
+                    outScene.neighborCount = 0;
+                    return true;
+                }
+                outScene.clearRelease();
+            }
+        }
+    }
+
     std::vector<SignCatalogItem> catalog;
     listCatalog(catalog);
     if (catalog.empty()) return false;
 
-    const char* req = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : "random";
     int chosenIdx = -1;
 
     if (equalsIgnoreCase(req, "random") || equalsIgnoreCase(req, "all")) {

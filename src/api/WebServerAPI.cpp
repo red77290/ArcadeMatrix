@@ -24,6 +24,7 @@
 #include "WebUI.h"
 #include "../core/Globals.h"
 #include "../core/Logger.h"
+#include "../core/SystemWatchdog.h"
 #include "../core/MemTrace.h"
 #include "../core/BuildInfo.h"
 #include "../core/ConfigSanitizer.h"
@@ -1428,6 +1429,12 @@ void WebServerAPI::setupRoutes() {
         }
         UBaseType_t hwm = uxTaskGetStackHighWaterMark(NULL);
         doc["async_tcp_hwm_bytes"] = (uint32_t)(hwm * sizeof(StackType_t));
+        const auto& wd = SystemWatchdog::instance();
+        doc["reset_reason"] = static_cast<int>(wd.getCurrentResetReason());
+        doc["unexpected_reset"] = wd.hadUnexpectedReset();
+        if (wd.getLastResetContext().activeEngineId[0] != '\0') {
+            doc["last_reset_engine"] = wd.getLastResetContext().activeEngineId;
+        }
 
         // Render rates since the previous /api/status call (poll it twice, a few seconds apart).
         {
