@@ -93,6 +93,12 @@ private:
     SignPreemptController();
     void writeStatePod(const SignLiveStatePod& next);
     void releaseInactiveSlotAfterFrame(uint8_t oldSlot);
+    bool decodeIntoControllerSlotLocked(
+        const char* target,
+        bool needCubeNeighbors,
+        const char (*customCubeIds)[48],
+        uint8_t customCubeCount
+    );
     void ensureCarouselWorkerRunning();
 #if defined(ESP32) && !defined(UNIT_TEST)
     static void carouselWorkerTask(void* param);
@@ -108,6 +114,7 @@ private:
     uint32_t m_lastCarouselStepMs = 0;
     uint32_t m_carouselSalt = 0;
     std::atomic<bool> m_carouselTaskRunning{false};
+    std::atomic<bool> m_carouselActive{false};
 };
 
 /**

@@ -149,6 +149,7 @@ void SignPreemptController::writeStatePod(const SignLiveStatePod& next) {
     m_stateSeq.store(s + 1U, std::memory_order_release);
     m_statePod = next;
     m_stateSeq.store(s + 2U, std::memory_order_release);
+    m_carouselActive.store(next.pinned && next.carousel, std::memory_order_release);
 }
 
 SignLiveStatePod SignPreemptController::readState() const {
@@ -182,6 +183,24 @@ void SignPreemptController::releaseInactiveSlotAfterFrame(uint8_t oldSlot) {
     }
 #endif
     m_scenes[oldSlot & 1U].clearRelease();
+}
+
+bool SignPreemptController::decodeIntoControllerSlotLocked(
+    const char* target,
+    bool needCubeNeighbors,
+    const char (*customCubeIds)[48],
+    uint8_t customCubeCount
+) {
+    const uint8_t oldSlot = m_activeSlot.load(std::memory_order_acquire) & 1U;
+    const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
+    ++m_carouselSalt;
+
+    if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors, customCubeIds, customCubeCount)) {
+        return false;
+    }
+    m_activeSlot.store(nextSlot, std::memory_order_release);
+    releaseInactiveSlotAfterFrame(oldSlot);
+    return true;
 }
 
 static bool copyCubeIdsIfChanged(
@@ -233,20 +252,16 @@ bool SignPreemptController::pinSign(
         SignLiveStatePod next = m_statePod;
         (void)copyCubeIdsIfChanged(next.cubeIds, next.cubeCount, customCubeIds, customCubeCount);
 
-        const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
-        const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
         const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : next.requestedId;
         const engines::signs::SignMode3D effMode = optionalPhysics ? optionalPhysics->mode3d : next.physics.mode3d;
         const bool needCubeNeighbors = (effMode == engines::signs::SignMode3D::Cube4);
-        ++m_carouselSalt;
 
-        if (!SignEngine::loadDecodedScene(
-                target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors,
+        if (!decodeIntoControllerSlotLocked(
+                target, needCubeNeighbors,
                 needCubeNeighbors ? next.cubeIds : nullptr,
                 needCubeNeighbors ? next.cubeCount : 0U)) {
             return false;
         }
-        m_activeSlot.store(nextSlot, std::memory_order_release);
 
         next.pinned = true;
         strncpy(next.requestedId, target, sizeof(next.requestedId) - 1);
@@ -260,8 +275,6 @@ bool SignPreemptController::pinSign(
         m_lastCarouselStepMs = millis();
         shouldRunCarousel = next.carousel;
         writeStatePod(next);
-
-        releaseInactiveSlotAfterFrame(oldSlot);
     }
     if (shouldRunCarousel) {
         ensureCarouselWorkerRunning();
@@ -296,10 +309,16 @@ void SignPreemptController::ensureCarouselWorkerRunning() {
     if (!m_carouselTaskRunning.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         return;
     }
+    // ESP32-S3 SD_MMC (VFS + FATFS LFN) requires deep stack (~5 KB); esp32dev SdFat stays at 4 KB.
+#if USE_SD_MMC
+    constexpr uint32_t kCarouselStackBytes = 10240U;
+#else
+    constexpr uint32_t kCarouselStackBytes = 4096U;
+#endif
     BaseType_t ok = xTaskCreatePinnedToCore(
         &SignPreemptController::carouselWorkerTask,
         "sign_carousel",
-        4096U,
+        kCarouselStackBytes,
         this,
         1,
         nullptr,
@@ -314,11 +333,7 @@ void SignPreemptController::ensureCarouselWorkerRunning() {
 #if defined(ESP32) && !defined(UNIT_TEST)
 void SignPreemptController::carouselWorkerTask(void* param) {
     auto* self = static_cast<SignPreemptController*>(param);
-    while (self) {
-        const SignLiveStatePod cur = self->readState();
-        if (!cur.pinned || !cur.carousel) {
-            break;
-        }
+    while (self && self->m_carouselActive.load(std::memory_order_acquire)) {
         self->advanceCarouselIfDue(millis());
         vTaskDelay(pdMS_TO_TICKS(250));
     }
@@ -362,17 +377,13 @@ void SignPreemptController::updateLivePhysics(
             (cubeChanged || modeSwitchedToCube ||
              (m_scenes[curSlot].primary.valid && m_scenes[curSlot].neighborCount == 0U && next.cubeCount != 1U));
         if (needReloadCube) {
-            const uint8_t nextSlot = (curSlot ^ 1U) & 1U;
-            const char* target = (m_scenes[curSlot].resolvedId[0] != '\0')
+            char targetCopy[48];
+            const char* src = (m_scenes[curSlot].resolvedId[0] != '\0')
                 ? m_scenes[curSlot].resolvedId
                 : next.requestedId;
-            ++m_carouselSalt;
-            if (SignEngine::loadDecodedScene(
-                    target, m_carouselSalt, m_scenes[nextSlot], /*needCubeNeighbors=*/true,
-                    next.cubeIds, next.cubeCount)) {
-                m_activeSlot.store(nextSlot, std::memory_order_release);
-                releaseInactiveSlotAfterFrame(curSlot);
-            }
+            strncpy(targetCopy, src, sizeof(targetCopy) - 1);
+            targetCopy[sizeof(targetCopy) - 1] = '\0';
+            (void)decodeIntoControllerSlotLocked(targetCopy, /*needCubeNeighbors=*/true, next.cubeIds, next.cubeCount);
         }
 
         shouldRunCarousel = next.pinned && next.carousel;
@@ -384,44 +395,42 @@ void SignPreemptController::updateLivePhysics(
 }
 
 void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
-    const SignLiveStatePod cur = readState();
-    if (!cur.pinned || !cur.carousel) return;
-    const uint32_t intervalMs = static_cast<uint32_t>(std::max<uint16_t>(3U, cur.carouselIntervalSec)) * 1000U;
-    if ((nowMs - m_lastCarouselStepMs) < intervalMs) return;
+    if (!m_carouselActive.load(std::memory_order_acquire)) return;
 
     std::lock_guard<std::mutex> lock(m_core0Mutex);
     if (!m_statePod.pinned || !m_statePod.carousel) return;
+    const uint32_t intervalMs = static_cast<uint32_t>(std::max<uint16_t>(3U, m_statePod.carouselIntervalSec)) * 1000U;
     if ((nowMs - m_lastCarouselStepMs) < intervalMs) return;
     m_lastCarouselStepMs = nowMs;
 
-    std::vector<SignCatalogItem> items;
-    SignEngine::listCatalog(items);
-    if (items.empty()) return;
+    // Pick next sign slug in an isolated scope so `items` (~6 KB) and SD_MMC/SdFat stack frames
+    // are completely released BEFORE decoding the next VSG1 sign.
+    char nextId[48] = "";
+    {
+        std::vector<SignCatalogItem> items;
+        SignEngine::listCatalog(items);
+        if (items.empty()) return;
 
-    const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
-    const char* currentResolved = m_scenes[oldSlot].resolvedId;
-    size_t idx = 0;
-    for (size_t i = 0; i < items.size(); ++i) {
-        if (equalsIgnoreCase(items[i].id, currentResolved)) {
-            idx = (i + 1U) % items.size();
-            break;
+        const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+        const char* currentResolved = m_scenes[oldSlot].resolvedId;
+        size_t idx = 0;
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (equalsIgnoreCase(items[i].id, currentResolved)) {
+                idx = (i + 1U) % items.size();
+                break;
+            }
         }
+        strncpy(nextId, items[idx].id, sizeof(nextId) - 1);
+        nextId[sizeof(nextId) - 1] = '\0';
     }
 
-    const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
-    ++m_carouselSalt;
-    if (SignEngine::loadDecodedScene(
-            items[idx].id, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors,
-            needCubeNeighbors ? m_statePod.cubeIds : nullptr,
-            needCubeNeighbors ? m_statePod.cubeCount : 0U)) {
-        m_activeSlot.store(nextSlot, std::memory_order_release);
+    if (decodeIntoControllerSlotLocked(nextId, needCubeNeighbors, nullptr, 0U)) {
         SignLiveStatePod next = m_statePod;
-        strncpy(next.requestedId, items[idx].id, sizeof(next.requestedId) - 1);
+        strncpy(next.requestedId, nextId, sizeof(next.requestedId) - 1);
         next.requestedId[sizeof(next.requestedId) - 1] = '\0';
         next.igniteSeq += 1U;
         writeStatePod(next);
-        releaseInactiveSlotAfterFrame(oldSlot);
     }
 }
 
