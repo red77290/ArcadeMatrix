@@ -12712,7 +12712,7 @@ async function _syncSignsViaBrowser() {
       let buf = null;
       for (let a = 0; a < 2 && !buf; a++) {
         try {
-          const gRes = await fetch(`${base}${r.slug}.vsg`, { cache: 'no-store' });
+          const gRes = await fetch(`${base}signs/${r.slug}.vsg`, { cache: 'no-store' });
           if (!gRes.ok) throw new Error(`GitHub ${gRes.status} (${r.slug})`);
           buf = await gRes.arrayBuffer();
         } catch (e) { if (a === 1) throw e; await new Promise(w => setTimeout(w, 250)); }
