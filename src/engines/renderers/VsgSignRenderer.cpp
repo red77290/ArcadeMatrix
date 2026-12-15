@@ -60,14 +60,20 @@ inline uint32_t readU32LE(const uint8_t* p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
-inline uint16_t pack565(int r, int g, int b) {
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+#define VSG_SIZE_OPT __attribute__((noinline))
+#else
+#define VSG_SIZE_OPT inline
+#endif
+
+VSG_SIZE_OPT uint16_t pack565(int r, int g, int b) {
     const uint8_t rc = static_cast<uint8_t>(r < 0 ? 0 : (r > 255 ? 255 : r));
     const uint8_t gc = static_cast<uint8_t>(g < 0 ? 0 : (g > 255 ? 255 : g));
     const uint8_t bc = static_cast<uint8_t>(b < 0 ? 0 : (b > 255 ? 255 : b));
     return static_cast<uint16_t>(((rc & 0xF8U) << 8) | ((gc & 0xFCU) << 3) | (bc >> 3));
 }
 
-inline void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
+VSG_SIZE_OPT void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
     const uint8_t r5 = static_cast<uint8_t>((c >> 11) & 0x1FU);
     const uint8_t g6 = static_cast<uint8_t>((c >> 5) & 0x3FU);
     const uint8_t b5 = static_cast<uint8_t>(c & 0x1FU);
@@ -76,7 +82,7 @@ inline void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
     b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
 }
 
-inline uint16_t scale565(uint16_t c, float gain, int addAll = 0) {
+VSG_SIZE_OPT uint16_t scale565(uint16_t c, float gain, int addAll = 0) {
     uint8_t r, g, b;
     unpack565(c, r, g, b);
     return pack565(
@@ -286,6 +292,7 @@ void drawCapsuleSegment(
     }
 }
 
+__attribute__((noinline))
 void fillQuadProjected(
     VsgFrameWorkspace& ws,
     const VsgProjPt q[4],
@@ -420,12 +427,36 @@ void sampleDichroicWheelRgb(SignWheelMode mode, float phase01, uint8_t& outR, ui
     outB = static_cast<uint8_t>(pal[idx0][2] + (pal[idx1][2] - pal[idx0][2]) * f);
 }
 
-template <typename MapFn>
+struct FaceMapSpec {
+    int8_t cubeFace; // -1 = planar XY at z=planeZ; 0..3 = Cube4 face at radius planeZ
+    float scaleX;
+    float scaleY;
+    float planeZ;
+
+    void map(float lx, float ly, float& x3, float& y3, float& z3) const {
+        const float u = lx * scaleX;
+        const float v = ly * scaleY;
+        y3 = v;
+        if (cubeFace < 0) {
+            x3 = u; z3 = planeZ;
+        } else if (cubeFace == 0) {
+            x3 = u; z3 = -planeZ;
+        } else if (cubeFace == 1) {
+            x3 = planeZ; z3 = u;
+        } else if (cubeFace == 2) {
+            x3 = -u; z3 = planeZ;
+        } else {
+            x3 = -planeZ; z3 = -u;
+        }
+    }
+};
+
+__attribute__((noinline))
 void drawVectorFace3D(
     VsgFrameWorkspace& ws,
     const Camera3D& cam,
     const DecodedVsgSign& sign,
-    MapFn map3d,
+    const FaceMapSpec& mapper,
     const float gains[4],
     float shadeGain,
     int glintAdd,
@@ -444,7 +475,7 @@ void drawVectorFace3D(
         const float corners[4][2] = {{-bw, -bh}, {bw, -bh}, {bw, bh}, {-bw, bh}};
         for (int i = 0; i < 4; ++i) {
             float x3, y3, z3;
-            map3d(corners[i][0], corners[i][1], x3, y3, z3);
+            mapper.map(corners[i][0], corners[i][1], x3, y3, z3);
             cam.project(x3, y3, z3, outerQ[i].x, outerQ[i].y, persp);
         }
         fillQuadProjected(ws, outerQ, scale565(sign.boxBorder565, bEnv, glintAdd));
@@ -458,13 +489,15 @@ void drawVectorFace3D(
         };
         for (int i = 0; i < 4; ++i) {
             float x3, y3, z3;
-            map3d(inCorners[i][0], inCorners[i][1], x3, y3, z3);
+            mapper.map(inCorners[i][0], inCorners[i][1], x3, y3, z3);
             cam.project(x3, y3, z3, innerQ[i].x, innerQ[i].y, persp);
         }
         float cx3, cy3, cz3, cpx, cpy;
-        map3d(0.0f, 0.0f, cx3, cy3, cz3);
+        mapper.map(0.0f, 0.0f, cx3, cy3, cz3);
         cam.project(cx3, cy3, cz3, cpx, cpy, persp);
-        const float rPx = std::hypot(innerQ[1].x - innerQ[0].x, innerQ[2].y - innerQ[1].y) * 0.58f;
+        const float rdx = innerQ[1].x - innerQ[0].x;
+        const float rdy = innerQ[2].y - innerQ[1].y;
+        const float rPx = std::sqrt(rdx * rdx + rdy * rdy) * 0.58f;
         fillRadialAcrylicQuad(
             ws,
             innerQ,
@@ -504,7 +537,7 @@ void drawVectorFace3D(
             for (uint16_t i = 0; i < rd.vertexCount; ++i) {
                 const VsgVertexIso& v = sign.vertices[rd.startVertex + i];
                 float x3, y3, z3, pScale;
-                map3d(v.x, v.y, x3, y3, z3);
+                mapper.map(v.x, v.y, x3, y3, z3);
                 cam.project(x3, y3, z3, sc->projPts[ptCursor].x, sc->projPts[ptCursor].y, pScale);
                 if (i == 0) avgScale = pScale;
                 ++ptCursor;
@@ -533,6 +566,7 @@ void drawVectorFace3D(
     }
 }
 
+__attribute__((noinline))
 void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeon565) {
     const int W = ws.width();
     const int H = ws.height();
@@ -1039,7 +1073,9 @@ void renderVsgVectorFrame(
                 float cx3, cy3, cz3, cpx, cpy;
                 mapFace(0.0f, 0.0f, cx3, cy3, cz3);
                 cam.project(cx3, cy3, cz3, cpx, cpy, persp);
-                const float rPx = std::hypot(acQ[1].x - acQ[0].x, acQ[2].y - acQ[1].y) * 0.58f;
+                const float acDx = acQ[1].x - acQ[0].x;
+                const float acDy = acQ[2].y - acQ[1].y;
+                const float rPx = std::sqrt(acDx * acDx + acDy * acDy) * 0.58f;
                 fillRadialAcrylicQuad(ws, acQ, cpx, cpy, rPx, scale565(fb->boxFill565, bEnv), scale565(fb->boxEdge565, bEnv));
             } else {
                 fillQuadProjected(ws, fInner, pack565(8, 11, 18));
@@ -1052,19 +1088,8 @@ void renderVsgVectorFrame(
             );
 
             if (drawBody) {
-                drawVectorFace3D(
-                    ws,
-                    cam,
-                    *fb,
-                    [&](float lx, float ly, float& x3, float& y3, float& z3) {
-                        mapFace(lx * logoScale, ly * logoScale, x3, y3, z3);
-                    },
-                    gains,
-                    shade,
-                    0,
-                    false,
-                    true
-                );
+                const FaceMapSpec fm{static_cast<int8_t>(faceIdx), logoScale, logoScale, S};
+                drawVectorFace3D(ws, cam, *fb, fm, gains, shade, 0, false, true);
             }
 
             if (drawFiber) {
@@ -1087,21 +1112,8 @@ void renderVsgVectorFrame(
         }
     } else if (effMode == SignMode3D::Front2D && std::fabs(yaw) < 0.005f && std::fabs(pitch) < 0.005f) {
         const Camera3D cam = Camera3D::make(W, H, 0.0f, 0.0f, 3.2f, 1.0f);
-        drawVectorFace3D(
-            ws,
-            cam,
-            primarySign,
-            [&](float lx, float ly, float& x3, float& y3, float& z3) {
-                x3 = lx * fitScale;
-                y3 = ly * fitScale;
-                z3 = 0.0f;
-            },
-            gains,
-            1.0f,
-            0,
-            drawBox,
-            drawBody
-        );
+        const FaceMapSpec fm{-1, fitScale, fitScale, 0.0f};
+        drawVectorFace3D(ws, cam, primarySign, fm, gains, 1.0f, 0, drawBox, drawBody);
 
         if (drawFiber) {
             float persp = 1.0f;
@@ -1166,39 +1178,13 @@ void renderVsgVectorFrame(
             }
 
             if (std::fabs(cam.Oz) > halfThick) {
-                drawVectorFace3D(
-                    ws,
-                    cam,
-                    primarySign,
-                    [&](float lx, float ly, float& x3, float& y3, float& z3) {
-                        x3 = lx * fitScale * uFlip;
-                        y3 = ly * fitScale;
-                        z3 = nearZ;
-                    },
-                    gains,
-                    specDot,
-                    glintAdd,
-                    true,
-                    drawBody
-                );
+                const FaceMapSpec fm{-1, fitScale * uFlip, fitScale, nearZ};
+                drawVectorFace3D(ws, cam, primarySign, fm, gains, specDot, glintAdd, true, drawBody);
             }
         } else if (drawBody) {
             // 1) Far cap silhouette
-            drawVectorFace3D(
-                ws,
-                cam,
-                primarySign,
-                [&](float lx, float ly, float& x3, float& y3, float& z3) {
-                    x3 = lx * fitScale * uFlip;
-                    y3 = ly * fitScale;
-                    z3 = farZ;
-                },
-                gains,
-                0.30f,
-                0,
-                false,
-                true
-            );
+            const FaceMapSpec fmFar{-1, fitScale * uFlip, fitScale, farZ};
+            drawVectorFace3D(ws, cam, primarySign, fmFar, gains, 0.30f, 0, false, true);
 
             // 2) Collect & depth-sort solid 3D side-wall quads (zero heap allocations)
             size_t quadCount = 0;
@@ -1218,7 +1204,7 @@ void renderVsgVectorFrame(
                         const float bx = vb.x * fitScale * uFlip;
                         const float by = vb.y * fitScale;
                         const float dx = bx - ax, dy = by - ay;
-                        const float segLen = std::hypot(dx, dy);
+                        const float segLen = std::sqrt(dx * dx + dy * dy);
                         if (segLen < 1e-4f) continue;
 
                         const float nx = -dy / segLen, ny = dx / segLen;
@@ -1247,9 +1233,18 @@ void renderVsgVectorFrame(
                 }
             }
 
-            std::sort(sc->sideQuads, sc->sideQuads + quadCount, [](const VsgSideQuad& a, const VsgSideQuad& b) {
-                return a.distSq > b.distSq;
-            });
+            // Compact in-place Shell sort (far-to-near) avoids std::sort template bloat in Flash
+            for (size_t gap = quadCount >> 1; gap > 0; gap >>= 1) {
+                for (size_t i = gap; i < quadCount; ++i) {
+                    const VsgSideQuad tmp = sc->sideQuads[i];
+                    size_t j = i;
+                    while (j >= gap && sc->sideQuads[j - gap].distSq < tmp.distSq) {
+                        sc->sideQuads[j] = sc->sideQuads[j - gap];
+                        j -= gap;
+                    }
+                    sc->sideQuads[j] = tmp;
+                }
+            }
 
             for (size_t q = 0; q < quadCount; ++q) {
                 const VsgSideQuad& it = sc->sideQuads[q];
@@ -1271,21 +1266,8 @@ void renderVsgVectorFrame(
             }
 
             // 3) Crisp near vector cap
-            drawVectorFace3D(
-                ws,
-                cam,
-                primarySign,
-                [&](float lx, float ly, float& x3, float& y3, float& z3) {
-                    x3 = lx * fitScale * uFlip;
-                    y3 = ly * fitScale;
-                    z3 = nearZ;
-                },
-                gains,
-                specDot,
-                glintAdd,
-                false,
-                true
-            );
+            const FaceMapSpec fmNear{-1, fitScale * uFlip, fitScale, nearZ};
+            drawVectorFace3D(ws, cam, primarySign, fmNear, gains, specDot, glintAdd, false, true);
         }
 
         if (drawFiber && std::fabs(cam.Oz) > halfThick * 0.35f) {
@@ -1310,10 +1292,21 @@ void renderVsgVectorFrame(
 
     // Shade each row (body + core intensity + chrome sweep + EDT gas neon halo), apply fiber emitters,
     // and stream through 3-row rolling optical LED bloom buffer directly to `surface->blit565()`!
+    static constexpr uint8_t kNeonHaloQ8[112] = {
+        255, 249, 229, 211, 195, 180, 166, 154, 142, 132, 122, 114, 106,  98,  92,  86,
+         80,  75,  70,  66,  61,  58,  54,  51,  48,  45,  43,  40,  38,  36,  34,  32,
+         30,  29,  27,  26,  25,  24,  22,  21,  20,  19,  18,  18,  17,  16,  15,  15,
+         14,  13,  13,  12,  12,  11,  11,  10,  10,   9,   9,   9,   8,   8,   8,   7,
+          7,   7,   6,   6,   6,   6,   5,   5,   5,   5,   5,   4,   4,   4,   4,   4,
+          4,   3,   3,   3,   3,   3,   3,   3,   3,   2,   2,   2,   2,   2,   2,   2,
+          2,   2,   2,   2,   2,   2,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1
+    };
     const float coreGain = std::max(0.50f, std::min(1.65f, params.coreIntensity));
     const float neonGain = drawNeon ? (params.neonGlow * gains[0]) : 0.0f;
+    const float neonScale = neonGain * (1.0f / 255.0f);
     const bool doSweep = drawSweep && primarySign.chrome;
-    const float sweepPos = std::fmod(nowSec * 0.55f, 1.7f) - 0.35f;
+    const float spRaw = nowSec * 0.55f;
+    const float sweepPos = (spRaw - std::floor(spRaw * (1.0f / 1.7f)) * 1.7f) - 0.35f;
     const uint16_t* body = ws.body565();
     const uint16_t* nearCol = ws.near565();
     const uint8_t* distQ2 = ws.distQ2();
@@ -1350,8 +1343,7 @@ void renderVsgVectorFrame(
                     }
                 }
             } else if (neonGain > 0.01f && distQ2[idx] < 112U) {
-                const float dPx = static_cast<float>(distQ2[idx]) * 0.25f;
-                const float halo = (std::exp(-dPx * 0.42f) * 0.72f + std::exp(-dPx * 0.16f) * 0.34f) * neonGain;
+                const float halo = static_cast<float>(kNeonHaloQ8[distQ2[idx]]) * neonScale;
                 uint8_t nr, ng, nb;
                 unpack565(nearCol[idx], nr, ng, nb);
                 r = static_cast<int>(nr * halo);

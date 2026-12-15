@@ -619,20 +619,36 @@ void SignEngine::applyConfig(const EngineConfig* config) {
     String wh = config->getString("sign_wheel_palette", "auto");
     m_params.wheelOverride = engines::signs::parseSignWheelMode(wh.c_str());
 
-    m_params.fiberSpeed    = std::max(0.0f,  std::min(3.0f, config->getFloat("sign_fiber_speed", 1.10f)));
-    m_params.neonGlow      = std::max(0.0f,  std::min(2.2f, config->getFloat("sign_neon_glow", 1.05f)));
-    m_params.speed3d       = std::max(0.0f,  std::min(2.5f, config->getFloat("sign_3d_speed", 1.00f)));
-    m_params.depth3d       = std::max(0.15f, std::min(2.2f, config->getFloat("sign_3d_depth", 1.00f)));
-    m_params.gasFlicker    = std::max(0.0f,  std::min(1.0f, config->getFloat("sign_gas_flicker", 0.20f)));
-    m_params.ledBloom      = std::max(0.0f,  std::min(1.0f, config->getFloat("sign_led_bloom", 0.25f)));
-    m_params.coreIntensity = std::max(0.5f,  std::min(1.6f, config->getFloat("sign_core_intensity", 1.00f)));
+    struct FloatCfgSpec {
+        const char* key;
+        float engines::signs::SignPhysicsParams::*member;
+        float defVal;
+        float lo;
+        float hi;
+    };
+    static constexpr FloatCfgSpec kFloatSpecs[] = {
+        {"sign_fiber_speed",    &engines::signs::SignPhysicsParams::fiberSpeed,    1.10f, 0.0f,  3.0f},
+        {"sign_neon_glow",      &engines::signs::SignPhysicsParams::neonGlow,      1.05f, 0.0f,  2.2f},
+        {"sign_3d_speed",       &engines::signs::SignPhysicsParams::speed3d,       1.00f, 0.0f,  2.5f},
+        {"sign_3d_depth",       &engines::signs::SignPhysicsParams::depth3d,       1.00f, 0.15f, 2.2f},
+        {"sign_gas_flicker",    &engines::signs::SignPhysicsParams::gasFlicker,    0.20f, 0.0f,  1.0f},
+        {"sign_led_bloom",      &engines::signs::SignPhysicsParams::ledBloom,      0.25f, 0.0f,  1.0f},
+        {"sign_core_intensity", &engines::signs::SignPhysicsParams::coreIntensity, 1.00f, 0.5f,  1.6f}
+    };
+    for (size_t i = 0; i < sizeof(kFloatSpecs) / sizeof(kFloatSpecs[0]); ++i) {
+        const float v = config->getFloat(kFloatSpecs[i].key, kFloatSpecs[i].defVal);
+        m_params.*(kFloatSpecs[i].member) = std::max(kFloatSpecs[i].lo, std::min(kFloatSpecs[i].hi, v));
+    }
 
+    static constexpr const char* kLayerKeys[5] = {
+        "sign_layer_body", "sign_layer_box", "sign_layer_neon", "sign_layer_fiber", "sign_layer_sweep"
+    };
     uint8_t mask = 0U;
-    if (config->getBool("sign_layer_body", true))  mask |= engines::signs::kSignLayerBody;
-    if (config->getBool("sign_layer_box", true))   mask |= engines::signs::kSignLayerBox;
-    if (config->getBool("sign_layer_neon", true))  mask |= engines::signs::kSignLayerNeon;
-    if (config->getBool("sign_layer_fiber", true)) mask |= engines::signs::kSignLayerFiber;
-    if (config->getBool("sign_layer_sweep", true)) mask |= engines::signs::kSignLayerSweep;
+    for (uint8_t i = 0; i < 5U; ++i) {
+        if (config->getBool(kLayerKeys[i], true)) {
+            mask |= static_cast<uint8_t>(1U << i);
+        }
+    }
     m_params.layerMask = mask;
 }
 
@@ -814,21 +830,21 @@ EngineDescriptor SignEngineDescriptorHandler::getDescriptor() const {
     desc.requirements.internalContiguousBytes = 10240;
 
     static constexpr FieldTableEntry kFields[] = {
-        ConfigField("sign_id", ConfigType::ENUM, "Arcade Sign", "Select a specific VSG1 sign, category playlist, or random rotation", "random", false, "", "", "", "", "/api/signs", false, "", ValidationPolicy::Accept),
-        ConfigField("sign_mode_3d", ConfigType::ENUM, "3D Projection Mode", "2D Front, 3D 360 Spin, 3D Gimbal, or 4-Face Akihabara Rooftop Cube", "auto", false, "", "", "", "auto:Auto (Sign Recipe),2d:2D Front,spin360:3D 360 Spin,gimbal:3D Gimbal,cube4:3D Akihabara Cube", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_wheel_palette", ConfigType::ENUM, "Dichroic Color Wheel", "Halogen color wheel palette driving optic fibers", "auto", false, "", "", "", "auto:Auto (Sign Recipe),rainbow:Halogen Rainbow,sega:SEGA Cyan / Blue,gold_cyan:Arcade Gold / Cyan,danmaku:Cave Danmaku Pink,xbox:Xbox Neon Green", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_fiber_speed", ConfigType::FLOAT, "Fiber Wheel Speed", "Rotation speed multiplier of the dichroic fiber wheel (0.0x - 3.0x)", "1.1", false, "0.0", "3.0", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_neon_glow", ConfigType::FLOAT, "Gas Neon Halo", "Dual-exponential gas neon halo diffusion intensity (0.0 - 2.2)", "1.05", false, "0.0", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_3d_speed", ConfigType::FLOAT, "3D Rotation Speed", "Angular velocity multiplier for 3D Spin, Gimbal, and Akihabara Cube", "1.0", false, "0.0", "2.5", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_3d_depth", ConfigType::FLOAT, "3D Extrusion Depth", "Physical thickness multiplier of the monolithic 3D extruded block", "1.0", false, "0.15", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_gas_flicker", ConfigType::FLOAT, "Gas Micro-Flicker", "37 Hz high-voltage ballast plasma hum and micro-dropouts (0.0 - 1.0)", "0.20", false, "0.0", "1.0", "0.02", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_led_bloom", ConfigType::FLOAT, "Optical LED Bloom", "4-neighbor SMD optical diffusion across adjacent LEDs (0.0 - 1.0)", "0.25", false, "0.0", "1.0", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_core_intensity", ConfigType::FLOAT, "Tube / Spot Core", "Hot neon tube core brightness and CPS chrome specular sheen (0.5 - 1.6)", "1.0", false, "0.5", "1.6", "0.05", "", "", false, "", ValidationPolicy::Clamp),
-        ConfigField("sign_layer_body", ConfigType::BOOLEAN, "Logo / Tubes Layer", "Enable primary vector neon tubes and typography", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_layer_box", ConfigType::BOOLEAN, "Acrylic Lightbox Layer", "Enable backlit thermoformed acrylic lightbox casing", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_layer_neon", ConfigType::BOOLEAN, "Gas Neon Halo Layer", "Enable real-time distance-field gas neon halo", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_layer_fiber", ConfigType::BOOLEAN, "Optic Fibers / Bulbs Layer", "Enable dichroic fiber-optic strands and chasing marquee bulbs", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
-        ConfigField("sign_layer_sweep", ConfigType::BOOLEAN, "Chrome / Spots Layer", "Enable CPS metallic specular spotlight sweep", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault)
+        ConfigField("sign_id", ConfigType::ENUM, "Arcade Sign", "VSG1 sign or playlist", "random", false, "", "", "", "", "/api/signs", false, "", ValidationPolicy::Accept),
+        ConfigField("sign_mode_3d", ConfigType::ENUM, "3D Mode", "2D/3D projection", "auto", false, "", "", "", "auto:Auto,2d:2D,spin360:360 Spin,gimbal:Gimbal,cube4:Cube 4", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_wheel_palette", ConfigType::ENUM, "Color Wheel", "Fiber wheel palette", "auto", false, "", "", "", "auto:Auto,rainbow:Rainbow,sega:SEGA,gold_cyan:Gold/Cyan,danmaku:Danmaku,xbox:Xbox", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_fiber_speed", ConfigType::FLOAT, "Fiber Speed", "Fiber wheel speed", "1.1", false, "0.0", "3.0", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_neon_glow", ConfigType::FLOAT, "Neon Halo", "Gas halo intensity", "1.05", false, "0.0", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_3d_speed", ConfigType::FLOAT, "3D Speed", "3D rotation speed", "1.0", false, "0.0", "2.5", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_3d_depth", ConfigType::FLOAT, "3D Depth", "Extrusion depth", "1.0", false, "0.15", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_gas_flicker", ConfigType::FLOAT, "Gas Flicker", "Ballast flicker", "0.20", false, "0.0", "1.0", "0.02", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_led_bloom", ConfigType::FLOAT, "LED Bloom", "Optical LED bloom", "0.25", false, "0.0", "1.0", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_core_intensity", ConfigType::FLOAT, "Tube Core", "Core intensity", "1.0", false, "0.5", "1.6", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_layer_body", ConfigType::BOOLEAN, "Logo Layer", "Vector logo", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_layer_box", ConfigType::BOOLEAN, "Box Layer", "Acrylic lightbox", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_layer_neon", ConfigType::BOOLEAN, "Neon Layer", "Gas neon halo", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_layer_fiber", ConfigType::BOOLEAN, "Fiber Layer", "Optic fibers", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
+        ConfigField("sign_layer_sweep", ConfigType::BOOLEAN, "Sweep Layer", "Chrome sweep", "true", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault)
     };
     desc.schema.fields.assign(kFields, kFields + (sizeof(kFields) / sizeof(kFields[0])));
     desc.factory = []() { return std::unique_ptr<IEngine>(new SignEngine(false)); };

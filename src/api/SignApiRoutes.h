@@ -83,6 +83,29 @@ inline float clampSignFloat(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+struct SignFloatFieldSpec {
+    const char* key;
+    float engines::signs::SignPhysicsParams::*member;
+    float lo;
+    float hi;
+};
+
+inline const SignFloatFieldSpec* signFloatFields(size_t& outCount) {
+    static constexpr SignFloatFieldSpec kSpecs[] = {
+        {"fiberSpeed",    &engines::signs::SignPhysicsParams::fiberSpeed,    0.0f,  3.0f},
+        {"neonGlow",      &engines::signs::SignPhysicsParams::neonGlow,      0.0f,  2.2f},
+        {"speed3d",       &engines::signs::SignPhysicsParams::speed3d,       0.0f,  2.5f},
+        {"depth3d",       &engines::signs::SignPhysicsParams::depth3d,       0.15f, 2.2f},
+        {"gasFlicker",    &engines::signs::SignPhysicsParams::gasFlicker,    0.0f,  1.0f},
+        {"ledBloom",      &engines::signs::SignPhysicsParams::ledBloom,      0.0f,  1.0f},
+        {"coreIntensity", &engines::signs::SignPhysicsParams::coreIntensity, 0.5f,  1.6f},
+        {"yawOffset",     &engines::signs::SignPhysicsParams::yawOffset,    -3.15f, 3.15f},
+        {"pitchOffset",   &engines::signs::SignPhysicsParams::pitchOffset,  -0.68f, 0.68f}
+    };
+    outCount = sizeof(kSpecs) / sizeof(kSpecs[0]);
+    return kSpecs;
+}
+
 inline void parsePhysicsFromJson(JsonObjectConst body, engines::signs::SignPhysicsParams& p) {
     if (!body["mode3d"].isNull()) {
         p.mode3d = engines::signs::parseSignMode3D(body["mode3d"].as<const char*>());
@@ -90,47 +113,26 @@ inline void parsePhysicsFromJson(JsonObjectConst body, engines::signs::SignPhysi
     if (!body["wheelPalette"].isNull()) {
         p.wheelOverride = engines::signs::parseSignWheelMode(body["wheelPalette"].as<const char*>());
     }
-    if (!body["fiberSpeed"].isNull()) {
-        p.fiberSpeed = clampSignFloat(body["fiberSpeed"].as<float>(), 0.0f, 3.0f);
-    }
-    if (!body["neonGlow"].isNull()) {
-        p.neonGlow = clampSignFloat(body["neonGlow"].as<float>(), 0.0f, 2.2f);
-    }
-    if (!body["speed3d"].isNull()) {
-        p.speed3d = clampSignFloat(body["speed3d"].as<float>(), 0.0f, 2.5f);
-    }
-    if (!body["depth3d"].isNull()) {
-        p.depth3d = clampSignFloat(body["depth3d"].as<float>(), 0.15f, 2.2f);
-    }
-    if (!body["gasFlicker"].isNull()) {
-        p.gasFlicker = clampSignFloat(body["gasFlicker"].as<float>(), 0.0f, 1.0f);
-    }
-    if (!body["ledBloom"].isNull()) {
-        p.ledBloom = clampSignFloat(body["ledBloom"].as<float>(), 0.0f, 1.0f);
-    }
-    if (!body["coreIntensity"].isNull()) {
-        p.coreIntensity = clampSignFloat(body["coreIntensity"].as<float>(), 0.5f, 1.6f);
-    }
-    if (!body["yawOffset"].isNull()) {
-        p.yawOffset = clampSignFloat(body["yawOffset"].as<float>(), -3.15f, 3.15f);
-    }
-    if (!body["pitchOffset"].isNull()) {
-        p.pitchOffset = clampSignFloat(body["pitchOffset"].as<float>(), -0.68f, 0.68f);
+    size_t n = 0;
+    const SignFloatFieldSpec* specs = signFloatFields(n);
+    for (size_t i = 0; i < n; ++i) {
+        JsonVariantConst v = body[specs[i].key];
+        if (!v.isNull()) {
+            p.*(specs[i].member) = clampSignFloat(v.as<float>(), specs[i].lo, specs[i].hi);
+        }
     }
     if (body["layers"].is<JsonObjectConst>()) {
         JsonObjectConst ly = body["layers"].as<JsonObjectConst>();
+        static constexpr const char* kLayerKeys[5] = {"body", "box", "neon", "fiber", "sweep"};
         uint8_t mask = p.layerMask;
-        auto setBit = [&](const char* key, uint8_t bit) {
-            if (!ly[key].isNull()) {
-                if (ly[key].as<bool>()) mask |= bit;
+        for (uint8_t i = 0; i < 5U; ++i) {
+            JsonVariantConst v = ly[kLayerKeys[i]];
+            if (!v.isNull()) {
+                const uint8_t bit = static_cast<uint8_t>(1U << i);
+                if (v.as<bool>()) mask |= bit;
                 else mask &= static_cast<uint8_t>(~bit);
             }
-        };
-        setBit("body",  engines::signs::kSignLayerBody);
-        setBit("box",   engines::signs::kSignLayerBox);
-        setBit("neon",  engines::signs::kSignLayerNeon);
-        setBit("fiber", engines::signs::kSignLayerFiber);
-        setBit("sweep", engines::signs::kSignLayerSweep);
+        }
         p.layerMask = mask;
     }
 }
@@ -213,8 +215,16 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         uint32_t bytes;
     };
 
-    std::vector<TsvSignRow> rows;
-    rows.reserve(48);
+    static constexpr size_t kMaxSyncRows = 64U;
+    std::unique_ptr<TsvSignRow[]> rows(new (std::nothrow) TsvSignRow[kMaxSyncRows]);
+    size_t rowCount = 0;
+    if (!rows) {
+        tele.setSlugAndError("", "OOM manifest");
+        tele.state.store(3U, std::memory_order_release);
+        restoreDmdIfBlanked();
+        vTaskDelete(nullptr);
+        return;
+    }
 
     net::SecureHttpOptions opts;
     opts.handshakeTimeoutSec = 9;
@@ -239,7 +249,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         // Format: <slug>\t<crc32_hex8>\t<bytes>\t<category>\t<label>
         int lineStart = 0;
         bool isFirstLine = true;
-        while (lineStart < tsvBody.length()) {
+        while (lineStart < tsvBody.length() && rowCount < kMaxSyncRows) {
             int nl = tsvBody.indexOf('\n', lineStart);
             String line = (nl == -1) ? tsvBody.substring(lineStart) : tsvBody.substring(lineStart, nl);
             lineStart = (nl == -1) ? tsvBody.length() : (nl + 1);
@@ -261,26 +271,26 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
                 r.crc32 = static_cast<uint32_t>(strtoul(crcStr.c_str(), nullptr, 16));
                 r.bytes = static_cast<uint32_t>(bytesStr.toInt());
                 if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
-                    rows.push_back(r);
+                    rows[rowCount++] = r;
                 }
             }
         }
     }
 
-    if (rows.empty()) {
-        tele.setSlugAndError("", "Empty _catalog/signs.tsv manifest");
+    if (rowCount == 0U) {
+        tele.setSlugAndError("", "Empty signs.tsv");
         tele.state.store(3U, std::memory_order_release);
         restoreDmdIfBlanked();
         vTaskDelete(nullptr);
         return;
     }
 
-    tele.total.store(static_cast<uint16_t>(rows.size()), std::memory_order_release);
+    tele.total.store(static_cast<uint16_t>(rowCount), std::memory_order_release);
     tele.completed.store(0U, std::memory_order_release);
 
     std::unique_ptr<uint8_t[]> vsgBuf(new (std::nothrow) uint8_t[engines::signs::kVsgMaxFileBytes]);
     if (!vsgBuf) {
-        tele.setSlugAndError("", "Out of memory allocating 12 KB VSG transfer buffer");
+        tele.setSlugAndError("", "OOM 12KB buffer");
         tele.state.store(3U, std::memory_order_release);
         restoreDmdIfBlanked();
         vTaskDelete(nullptr);
@@ -288,7 +298,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     }
 
     uint16_t okCount = 0;
-    for (size_t i = 0; i < rows.size(); ++i) {
+    for (size_t i = 0; i < rowCount; ++i) {
         const auto& r = rows[i];
         tele.setSlugAndError(r.slug, "");
 
@@ -408,22 +418,17 @@ inline void registerSignApiRoutes(
         doc["hasPsram"] = hardwareHAL.capabilities().hasPsram;
         doc["mode3d"] = engines::signs::signMode3DToStr(st.physics.mode3d);
         doc["wheelPalette"] = engines::signs::signWheelModeToStr(st.physics.wheelOverride);
-        doc["fiberSpeed"] = st.physics.fiberSpeed;
-        doc["neonGlow"] = st.physics.neonGlow;
-        doc["speed3d"] = st.physics.speed3d;
-        doc["depth3d"] = st.physics.depth3d;
-        doc["gasFlicker"] = st.physics.gasFlicker;
-        doc["ledBloom"] = st.physics.ledBloom;
-        doc["coreIntensity"] = st.physics.coreIntensity;
-        doc["yawOffset"] = st.physics.yawOffset;
-        doc["pitchOffset"] = st.physics.pitchOffset;
+        size_t n = 0;
+        const SignFloatFieldSpec* specs = signFloatFields(n);
+        for (size_t i = 0; i < n; ++i) {
+            doc[specs[i].key] = st.physics.*(specs[i].member);
+        }
 
         JsonObject ly = doc.createNestedObject("layers");
-        ly["body"]  = (st.physics.layerMask & engines::signs::kSignLayerBody) != 0U;
-        ly["box"]   = (st.physics.layerMask & engines::signs::kSignLayerBox) != 0U;
-        ly["neon"]  = (st.physics.layerMask & engines::signs::kSignLayerNeon) != 0U;
-        ly["fiber"] = (st.physics.layerMask & engines::signs::kSignLayerFiber) != 0U;
-        ly["sweep"] = (st.physics.layerMask & engines::signs::kSignLayerSweep) != 0U;
+        static constexpr const char* kLayerKeys[5] = {"body", "box", "neon", "fiber", "sweep"};
+        for (uint8_t i = 0; i < 5U; ++i) {
+            ly[kLayerKeys[i]] = (st.physics.layerMask & static_cast<uint8_t>(1U << i)) != 0U;
+        }
         sendJsonResponse(request, doc);
     });
 
