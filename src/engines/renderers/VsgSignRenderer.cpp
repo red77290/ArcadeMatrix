@@ -31,6 +31,7 @@ namespace {
 inline void* allocSignMem(size_t bytes, bool preferPsram) {
     if (bytes == 0) return nullptr;
 #if defined(ESP32) && !defined(UNIT_TEST)
+#if AM_CAP_PSRAM_FEATURES
     // On ESP32-S3 (preferPsram == true), place hot 60 FPS buffers in 0-wait-state Internal SRAM
     // whenever healthy internal headroom remains, eliminating Octal-PSRAM L1 DCache thrashing.
     if (preferPsram) {
@@ -42,6 +43,9 @@ inline void* allocSignMem(size_t bytes, bool preferPsram) {
         void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (p) return p;
     }
+#else
+    (void)preferPsram;
+#endif
     return heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #else
     (void)preferPsram;
@@ -69,21 +73,21 @@ inline uint32_t readU32LE(const uint8_t* p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
-inline int fastFloorInt(float v) {
-    const int i = static_cast<int>(v);
-    return (v < static_cast<float>(i)) ? (i - 1) : i;
-}
-
-inline int fastCeilInt(float v) {
-    const int i = static_cast<int>(v);
-    return (v > static_cast<float>(i)) ? (i + 1) : i;
-}
-
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 #define VSG_SIZE_OPT __attribute__((noinline))
 #else
 #define VSG_SIZE_OPT inline
 #endif
+
+VSG_SIZE_OPT int fastFloorInt(float v) {
+    const int i = static_cast<int>(v);
+    return (v < static_cast<float>(i)) ? (i - 1) : i;
+}
+
+VSG_SIZE_OPT int fastCeilInt(float v) {
+    const int i = static_cast<int>(v);
+    return (v > static_cast<float>(i)) ? (i + 1) : i;
+}
 
 VSG_SIZE_OPT uint16_t pack565(int r, int g, int b) {
     const uint8_t rc = static_cast<uint8_t>(r < 0 ? 0 : (r > 255 ? 255 : r));
@@ -101,20 +105,37 @@ VSG_SIZE_OPT void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
     b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
 }
 
-inline VsgNearPixel packNearColor(uint16_t c565) {
+VSG_SIZE_OPT VsgNearPixel packNearColor(uint16_t c565) {
     const uint8_t r3 = static_cast<uint8_t>((c565 >> 13) & 0x07U);
     const uint8_t g3 = static_cast<uint8_t>((c565 >> 8) & 0x07U);
     const uint8_t b2 = static_cast<uint8_t>((c565 >> 3) & 0x03U);
     return static_cast<uint8_t>((r3 << 5) | (g3 << 2) | b2);
 }
 
-inline void unpackNearColor(VsgNearPixel p, uint8_t& r, uint8_t& g, uint8_t& b) {
+VSG_SIZE_OPT void unpackNearColor(VsgNearPixel p, uint8_t& r, uint8_t& g, uint8_t& b) {
     const uint8_t r3 = static_cast<uint8_t>((p >> 5) & 0x07U);
     const uint8_t g3 = static_cast<uint8_t>((p >> 2) & 0x07U);
     const uint8_t b2 = static_cast<uint8_t>(p & 0x03U);
     r = static_cast<uint8_t>((r3 << 5) | (r3 << 2) | (r3 >> 1));
     g = static_cast<uint8_t>((g3 << 5) | (g3 << 2) | (g3 >> 1));
     b = static_cast<uint8_t>(b2 * 85U);
+}
+
+VSG_SIZE_OPT uint16_t bloomSwar565(uint16_t cur, uint16_t pL, uint16_t pR, uint16_t pU, uint16_t pD, uint32_t bleedQ5) {
+    if ((cur | pL | pR | pU | pD) == 0U) return 0U;
+    const uint16_t hAvg = static_cast<uint16_t>((pL & pR) + (((pL ^ pR) & 0xF7DEU) >> 1));
+    const uint16_t vAvg = static_cast<uint16_t>((pU & pD) + (((pU ^ pD) & 0xF7DEU) >> 1));
+    const uint16_t avg4 = static_cast<uint16_t>((hAvg & vAvg) + (((hAvg ^ vAvg) & 0xF7DEU) >> 1));
+    if (avg4 == 0U) return cur;
+    const uint32_t a32 = (static_cast<uint32_t>(avg4) | (static_cast<uint32_t>(avg4) << 16)) & 0x07E0F81FU;
+    const uint32_t add32 = ((a32 * bleedQ5) >> 5) & 0x07E0F81FU;
+    const uint32_t c32 = (static_cast<uint32_t>(cur) | (static_cast<uint32_t>(cur) << 16)) & 0x07E0F81FU;
+    uint32_t sum = c32 + add32;
+    const uint32_t ovRB = sum & 0x00010020U;
+    const uint32_t ovG  = sum & 0x08000000U;
+    sum |= (ovRB - (ovRB >> 5)) | (ovG - (ovG >> 6));
+    sum &= 0x07E0F81FU;
+    return static_cast<uint16_t>(sum | (sum >> 16));
 }
 
 inline void setLitBit(uint8_t* litBits, size_t idx) {
@@ -163,7 +184,7 @@ VSG_SIZE_OPT uint16_t scale565(uint16_t c, float gain, int addAll = 0) {
     );
 }
 
-inline bool strEqIgnoreCase(const char* a, const char* b) {
+VSG_SIZE_OPT bool strEqIgnoreCase(const char* a, const char* b) {
     if (!a || !b) return false;
     while (*a && *b) {
         char ca = (*a >= 'A' && *a <= 'Z') ? static_cast<char>(*a + 32) : *a;
@@ -227,7 +248,7 @@ struct FaceProjector {
     float tx, ty, tz;
     float halfW, halfH, camDist;
 
-    static FaceProjector make(const Camera3D& cam, int8_t cubeFace, float scaleX, float scaleY, float planeZ) {
+    VSG_SIZE_OPT static FaceProjector make(const Camera3D& cam, int8_t cubeFace, float scaleX, float scaleY, float planeZ) {
         float u0 = 0.0f, u2 = 0.0f;
         float t0 = 0.0f, t2 = 0.0f;
         if (cubeFace < 0) {
@@ -261,7 +282,7 @@ struct FaceProjector {
         return fp;
     }
 
-    inline void project(float lx, float ly, float& outX, float& outY, float& outPersp) const {
+    VSG_SIZE_OPT void project(float lx, float ly, float& outX, float& outY, float& outPersp) const {
         const float wz = lx * uz + ly * vz + tz;
         const float zc = wz > 0.18f ? wz : 0.18f;
         outPersp = camDist / zc;
@@ -270,6 +291,104 @@ struct FaceProjector {
     }
 };
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+// Compact Q16.16 scanline polygon rasterizer for Flash-constrained esp32dev (128x32 -> <=32 rows):
+// Zero edge table, zero Shell-sort, zero quadMinX/MaxX -> saves ~1.2 KB Flash & 512 B SRAM!
+__attribute__((noinline))
+void fillCompoundPolygon(
+    VsgFrameWorkspace& ws,
+    uint16_t ringOffset,
+    uint16_t ringCount,
+    bool evenOdd,
+    uint16_t color565
+) {
+    VsgWorkScratch* sc = ws.scratch();
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
+    uint16_t* body = ws.body565();
+    uint8_t* litBits = ws.litBits();
+
+    float minYf = static_cast<float>(H);
+    float maxYf = -1.0f;
+    for (uint16_t r = 0; r < ringCount; ++r) {
+        const uint16_t idx = static_cast<uint16_t>(ringOffset + r);
+        const uint16_t st = sc->ringStart[idx];
+        const uint16_t n = sc->ringCount[idx];
+        for (uint16_t i = 0; i < n; ++i) {
+            const float py = sc->projPts[st + i].y;
+            if (py < minYf) minYf = py;
+            if (py > maxYf) maxYf = py;
+        }
+    }
+    int y0 = fastCeilInt(minYf - 0.5f);
+    int y1 = fastFloorInt(maxYf - 0.5f);
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
+    if (y0 > y1) return;
+
+    for (int y = y0; y <= y1; ++y) {
+        const float py = static_cast<float>(y) + 0.5f;
+        uint8_t hitCount = 0;
+        for (uint16_t r = 0; r < ringCount; ++r) {
+            const uint16_t idx = static_cast<uint16_t>(ringOffset + r);
+            const uint16_t n = sc->ringCount[idx];
+            if (n < 3) continue;
+            const uint16_t st = sc->ringStart[idx];
+            for (uint16_t i = 0; i < n; ++i) {
+                const VsgProjPt& a = sc->projPts[st + i];
+                const VsgProjPt& b = sc->projPts[st + ((i + 1U) % n)];
+                const bool cond = (a.y <= py && b.y > py) || (b.y <= py && a.y > py);
+                if (!cond) continue;
+                const float xHit = a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x);
+                if (hitCount < 64U) {
+                    const int32_t xQ16 = static_cast<int32_t>(xHit * 65536.0f);
+                    sc->xHits[hitCount++] = (xQ16 & ~1) | (b.y > a.y ? 1 : 0);
+                }
+            }
+        }
+        if (hitCount < 2U) continue;
+        for (uint8_t i = 1; i < hitCount; ++i) {
+            const int32_t key = sc->xHits[i];
+            uint8_t j = i;
+            while (j > 0 && sc->xHits[j - 1] > key) {
+                sc->xHits[j] = sc->xHits[j - 1];
+                --j;
+            }
+            sc->xHits[j] = key;
+        }
+        const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
+        int winding = 0;
+        int32_t spanStartQ16 = 0;
+        for (uint8_t k = 0; k < hitCount; ++k) {
+            const int32_t hVal = sc->xHits[k];
+            const int prev = winding;
+            winding = evenOdd ? (winding ^ 1) : (winding + ((hVal & 1) ? 1 : -1));
+            if (prev == 0 && winding != 0) {
+                spanStartQ16 = hVal;
+            } else if (prev != 0 && winding == 0) {
+                int xa = (spanStartQ16 + 32767) >> 16;
+                int xb = (hVal - 32768) >> 16;
+                if (xa < 0) xa = 0;
+                if (xb >= W) xb = W - 1;
+                if (xa <= xb) fillSpan(body, litBits, rowOff, xa, xb, color565);
+            }
+        }
+    }
+}
+
+__attribute__((noinline))
+void fillQuadProjected(
+    VsgFrameWorkspace& ws,
+    const VsgProjPt q[4],
+    uint16_t color565
+) {
+    VsgWorkScratch* sc = ws.scratch();
+    for (int i = 0; i < 4; ++i) sc->projPts[i] = q[i];
+    sc->ringStart[0] = 0;
+    sc->ringCount[0] = 4;
+    fillCompoundPolygon(ws, 0, 1, true, color565);
+}
+#else
 // GPU-style Fixed-Point Q16.16 Active Edge Table (AET) Scanline Polygon Rasterizer:
 // 1 float division per non-horizontal edge during setup, ZERO floats & ZERO divisions per scanline!
 __attribute__((noinline))
@@ -479,6 +598,7 @@ void fillQuadProjected(
         }
     }
 }
+#endif
 
 void drawCapsuleSegment(
     VsgFrameWorkspace& ws,
@@ -836,7 +956,13 @@ void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeo
     const int H = ws.height();
     const int HW = ws.haloWidth();
     const int HH = ws.haloHeight();
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    constexpr uint8_t shift = 0U;
+    (void)W;
+    (void)H;
+#else
     const uint8_t shift = ws.haloShift();
+#endif
     const uint16_t* body = ws.body565();
     const uint8_t* litBits = ws.litBits();
     VsgNearPixel* nearCol = ws.nearCol();
@@ -1103,8 +1229,12 @@ bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
 
     const size_t pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
     const size_t litBytes = (pxCount + 7U) >> 3;
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    constexpr uint8_t haloShift = 0U;
+#else
     // Half-Res Neon EDT (128x32 for 256x64 HD, 32x128 for 64x256 TATE) -> 8 KB fitting inside S3 L1 DCache!
     const uint8_t haloShift = (w >= 48U && h >= 48U && pxCount >= 8192U) ? 1U : 0U;
+#endif
     const uint16_t hw = static_cast<uint16_t>((w + haloShift) >> haloShift);
     const uint16_t hh = static_cast<uint16_t>((h + haloShift) >> haloShift);
     const size_t haloPx = static_cast<size_t>(hw) * static_cast<size_t>(hh);
@@ -1660,7 +1790,12 @@ void renderVsgVectorFrame(
     const uint8_t* distQ2 = ws.distQ2();
     const uint16_t HW = ws.haloWidth();
     const uint16_t HH = ws.haloHeight();
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    constexpr uint8_t haloShift = 0U;
+    (void)HH;
+#else
     const uint8_t haloShift = ws.haloShift();
+#endif
 
     // 100% Integer Q8 Pixel Shader + Byte-Level Fast-Skip + Smooth Half-Res Neon Upsample
     // Note: body565 (`shaded`) is zero-initialized each frame, so dark pixels (`!litBit`) stay 0 unless lit by halo.
@@ -1796,34 +1931,31 @@ void renderVsgVectorFrame(
     if (bleedQ5 == 0U) {
         surface->blit565(shaded, 0, 0, static_cast<int16_t>(W), static_cast<int16_t>(H));
     } else {
-        auto bloomPx = [bleedQ5](uint16_t cur, uint16_t pL, uint16_t pR, uint16_t pU, uint16_t pD) -> uint16_t {
-            if ((cur | pL | pR | pU | pD) == 0U) return 0U;
-            const uint16_t hAvg = static_cast<uint16_t>((pL & pR) + (((pL ^ pR) & 0xF7DEU) >> 1));
-            const uint16_t vAvg = static_cast<uint16_t>((pU & pD) + (((pU ^ pD) & 0xF7DEU) >> 1));
-            const uint16_t avg4 = static_cast<uint16_t>((hAvg & vAvg) + (((hAvg ^ vAvg) & 0xF7DEU) >> 1));
-            if (avg4 == 0U) return cur;
-            const uint32_t a32 = (static_cast<uint32_t>(avg4) | (static_cast<uint32_t>(avg4) << 16)) & 0x07E0F81FU;
-            const uint32_t add32 = ((a32 * bleedQ5) >> 5) & 0x07E0F81FU;
-            const uint32_t c32 = (static_cast<uint32_t>(cur) | (static_cast<uint32_t>(cur) << 16)) & 0x07E0F81FU;
-            uint32_t sum = c32 + add32;
-            const uint32_t ovRB = sum & 0x00010020U;
-            const uint32_t ovG  = sum & 0x08000000U;
-            sum |= (ovRB - (ovRB >> 5)) | (ovG - (ovG >> 6));
-            sum &= 0x07E0F81FU;
-            return static_cast<uint16_t>(sum | (sum >> 16));
-        };
         for (uint16_t y = 0; y < H; ++y) {
             const uint16_t* rowCur = shaded + static_cast<size_t>(y) * W;
             const uint16_t* rowUp  = (y > 0) ? (rowCur - W) : rowCur;
             const uint16_t* rowDn  = (y + 1 < H) ? (rowCur + W) : rowCur;
-            sc->outRow[0] = bloomPx(rowCur[0], rowCur[0], (W > 1U) ? rowCur[1] : rowCur[0], rowUp[0], rowDn[0]);
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+            for (uint16_t x = 0; x < W; ++x) {
+                sc->outRow[x] = bloomSwar565(
+                    rowCur[x],
+                    rowCur[x > 0 ? x - 1 : x],
+                    rowCur[x + 1U < W ? x + 1U : x],
+                    rowUp[x],
+                    rowDn[x],
+                    bleedQ5
+                );
+            }
+#else
+            sc->outRow[0] = bloomSwar565(rowCur[0], rowCur[0], (W > 1U) ? rowCur[1] : rowCur[0], rowUp[0], rowDn[0], bleedQ5);
             for (uint16_t x = 1; x + 1U < W; ++x) {
-                sc->outRow[x] = bloomPx(rowCur[x], rowCur[x - 1], rowCur[x + 1], rowUp[x], rowDn[x]);
+                sc->outRow[x] = bloomSwar565(rowCur[x], rowCur[x - 1], rowCur[x + 1], rowUp[x], rowDn[x], bleedQ5);
             }
             if (W > 1U) {
                 const uint16_t lx = static_cast<uint16_t>(W - 1U);
-                sc->outRow[lx] = bloomPx(rowCur[lx], rowCur[lx - 1], rowCur[lx], rowUp[lx], rowDn[lx]);
+                sc->outRow[lx] = bloomSwar565(rowCur[lx], rowCur[lx - 1], rowCur[lx], rowUp[lx], rowDn[lx], bleedQ5);
             }
+#endif
             surface->blit565(sc->outRow, 0, static_cast<int16_t>(y), static_cast<int16_t>(W), 1);
         }
     }

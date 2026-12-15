@@ -184,7 +184,7 @@ using VsgNearPixel = uint8_t;
 
 struct VsgWorkScratch {
 #if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
-    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): sizeof(VsgWorkScratch) = 10208 B <= 10240 B
+    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): sizeof(VsgWorkScratch) ~9.0 KB <= 10240 B
     static constexpr size_t kMaxProjPts = 512U;
     static constexpr size_t kMaxRingSpans = 64U;
     static constexpr size_t kMaxSideQuads = 192U;
@@ -207,16 +207,20 @@ struct VsgWorkScratch {
     uint16_t ringStart[kMaxRingSpans];
     uint16_t ringCount[kMaxRingSpans];
     uint8_t ringClosed[kMaxRingSpans];
-    // `sideQuads` (Spin360 sorting) and `edges` (AET polygon fill) never overlap in lifetime -> zero extra RAM!
+    // `sideQuads` (Spin360 sorting) and `edges` (AET polygon fill on S3) never overlap in lifetime -> zero extra RAM!
     union {
         VsgSideQuad sideQuads[kMaxSideQuads];
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
         VsgEdge edges[kMaxEdges];
+#endif
     } work;
     VsgProjFiber projFibers[kMaxProjFibers];
     // Packed Q16.16 X intersection with winding direction in bit 0 (1 = +1, 0 = -1)
     int32_t xHits[64];
+#if !defined(HARDWARE_PROFILE_ESP32_DEV)
     int16_t quadMinX[kMaxSpanHeight];
     int16_t quadMaxX[kMaxSpanHeight];
+#endif
     uint16_t outRow[kMaxRowWidth];
 };
 
