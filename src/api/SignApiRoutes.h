@@ -88,14 +88,14 @@ inline void registerSignApiRoutes(
         const DecodedSignScene& sc = SignPreemptController::instance().activeScene();
         const auto& p = st.physics;
         const uint8_t m = p.layerMask;
-        char buf[640];
-        snprintf(
+        char buf[896];
+        int pos = snprintf(
             buf, sizeof(buf),
             "{\"pinned\":%s,\"carousel\":%s,\"carouselIntervalSec\":%u,\"id\":\"%s\",\"resolvedId\":\"%s\","
             "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\","
             "\"fiberSpeed\":%.2f,\"neonGlow\":%.2f,\"speed3d\":%.2f,\"depth3d\":%.2f,"
             "\"gasFlicker\":%.2f,\"ledBloom\":%.2f,\"coreIntensity\":%.2f,\"yawOffset\":%.3f,\"pitchOffset\":%.3f,"
-            "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s}}",
+            "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s},\"cubeFaces\":[",
             st.pinned ? "true" : "false",
             st.carousel ? "true" : "false",
             static_cast<unsigned>(st.carouselIntervalSec),
@@ -120,6 +120,13 @@ inline void registerSignApiRoutes(
             (m & 8U) ? "true" : "false",
             (m & 16U) ? "true" : "false"
         );
+        if (pos > 0 && static_cast<size_t>(pos) < sizeof(buf)) {
+            const uint8_t cn = st.cubeCount > 4U ? 4U : st.cubeCount;
+            for (uint8_t i = 0; i < cn && static_cast<size_t>(pos) < sizeof(buf) - 4U; ++i) {
+                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%s\"%s\"", i ? "," : "", st.cubeIds[i]);
+            }
+            snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "]}");
+        }
         request->send(200, "application/json", buf);
     });
 
@@ -145,13 +152,29 @@ inline void registerSignApiRoutes(
                 engines::signs::SignPhysicsParams nextPhys = cur.physics;
                 parsePhysicsFromJson(body, nextPhys);
 
+                char cIds[4][48] = {};
+                int cCnt = -1;
+                if (body["cubeFaces"].is<JsonArrayConst>()) {
+                    cCnt = 0;
+                    for (JsonVariantConst v : body["cubeFaces"].as<JsonArrayConst>()) {
+                        if (cCnt >= 4) break;
+                        const char* s = v.as<const char*>();
+                        if (s && s[0] != '\0') {
+                            strncpy(cIds[cCnt], s, sizeof(cIds[cCnt]) - 1U);
+                            cIds[cCnt][sizeof(cIds[cCnt]) - 1U] = '\0';
+                            ++cCnt;
+                        }
+                    }
+                }
+                const char (*cPtr)[48] = (cCnt >= 0) ? cIds : nullptr;
+
                 int carouselToggle = -1;
                 if (!body["carousel"].isNull()) {
                     carouselToggle = body["carousel"].as<bool>() ? 1 : 0;
                 }
                 if (isPreempt) {
                     const char* reqId = body["id"] | cur.requestedId;
-                    if (!SignPreemptController::instance().pinSign(reqId, &nextPhys)) {
+                    if (!SignPreemptController::instance().pinSign(reqId, &nextPhys, cPtr, cCnt)) {
                         request->send(404, "application/json", "{\"status\":\"error\"}");
                         return;
                     }
@@ -161,7 +184,7 @@ inline void registerSignApiRoutes(
                     request->send(200, "application/json", "{\"status\":\"pinned\",\"pinned\":true}");
                 } else {
                     const bool ignite = body["ignite"] | false;
-                    SignPreemptController::instance().updateLivePhysics(nextPhys, ignite, carouselToggle);
+                    SignPreemptController::instance().updateLivePhysics(nextPhys, ignite, carouselToggle, cPtr, cCnt);
                     request->send(200, "application/json", "{\"status\":\"ok\"}");
                 }
             }

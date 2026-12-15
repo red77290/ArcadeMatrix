@@ -184,24 +184,70 @@ void SignPreemptController::releaseInactiveSlotAfterFrame(uint8_t oldSlot) {
     m_scenes[oldSlot & 1U].clearRelease();
 }
 
-bool SignPreemptController::pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics) {
+static bool copyCubeIdsIfChanged(
+    char dstIds[4][48],
+    uint8_t& dstCount,
+    const char (*srcIds)[48],
+    int srcCount
+) {
+    if (srcCount < 0) return false;
+    const uint8_t clamped = (srcCount > 4) ? 4U : static_cast<uint8_t>(srcCount);
+    bool changed = (clamped != dstCount);
+    char clean[4][48] = {};
+    uint8_t outN = 0;
+    for (uint8_t i = 0; i < clamped && srcIds; ++i) {
+        char slug[48];
+        SignEngine::sanitizeSlug(srcIds[i], slug, sizeof(slug));
+        if (slug[0] == '\0') continue;
+        bool dup = false;
+        for (uint8_t j = 0; j < outN; ++j) {
+            if (equalsIgnoreCase(clean[j], slug)) { dup = true; break; }
+        }
+        if (!dup && outN < 4U) {
+            strncpy(clean[outN], slug, sizeof(clean[outN]) - 1);
+            clean[outN][sizeof(clean[outN]) - 1] = '\0';
+            ++outN;
+        }
+    }
+    if (outN != dstCount) changed = true;
+    for (uint8_t i = 0; i < 4U; ++i) {
+        if (!changed && i < outN && !equalsIgnoreCase(dstIds[i], clean[i])) {
+            changed = true;
+        }
+        memcpy(dstIds[i], clean[i], sizeof(dstIds[i]));
+    }
+    dstCount = outN;
+    return changed;
+}
+
+bool SignPreemptController::pinSign(
+    const char* slugOrFilter,
+    const engines::signs::SignPhysicsParams* optionalPhysics,
+    const char (*customCubeIds)[48],
+    int customCubeCount
+) {
     bool shouldRunCarousel = false;
     {
         std::lock_guard<std::mutex> lock(m_core0Mutex);
 
+        SignLiveStatePod next = m_statePod;
+        (void)copyCubeIdsIfChanged(next.cubeIds, next.cubeCount, customCubeIds, customCubeCount);
+
         const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
         const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
-        const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : m_statePod.requestedId;
-        const engines::signs::SignMode3D effMode = optionalPhysics ? optionalPhysics->mode3d : m_statePod.physics.mode3d;
+        const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : next.requestedId;
+        const engines::signs::SignMode3D effMode = optionalPhysics ? optionalPhysics->mode3d : next.physics.mode3d;
         const bool needCubeNeighbors = (effMode == engines::signs::SignMode3D::Cube4);
         ++m_carouselSalt;
 
-        if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors)) {
+        if (!SignEngine::loadDecodedScene(
+                target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors,
+                needCubeNeighbors ? next.cubeIds : nullptr,
+                needCubeNeighbors ? next.cubeCount : 0U)) {
             return false;
         }
         m_activeSlot.store(nextSlot, std::memory_order_release);
 
-        SignLiveStatePod next = m_statePod;
         next.pinned = true;
         strncpy(next.requestedId, target, sizeof(next.requestedId) - 1);
         next.requestedId[sizeof(next.requestedId) - 1] = '\0';
@@ -286,12 +332,18 @@ void SignPreemptController::carouselWorkerTask(void* param) {
 void SignPreemptController::updateLivePhysics(
     const engines::signs::SignPhysicsParams& physics,
     bool triggerIgnite,
-    int carouselToggle
+    int carouselToggle,
+    const char (*customCubeIds)[48],
+    int customCubeCount
 ) {
     bool shouldRunCarousel = false;
     {
         std::lock_guard<std::mutex> lock(m_core0Mutex);
         SignLiveStatePod next = m_statePod;
+        const bool modeSwitchedToCube =
+            (next.physics.mode3d != engines::signs::SignMode3D::Cube4) &&
+            (physics.mode3d == engines::signs::SignMode3D::Cube4);
+        const bool cubeChanged = copyCubeIdsIfChanged(next.cubeIds, next.cubeCount, customCubeIds, customCubeCount);
         next.physics = physics;
         if (triggerIgnite) {
             next.igniteSeq += 1U;
@@ -303,15 +355,21 @@ void SignPreemptController::updateLivePhysics(
             m_lastCarouselStepMs = millis();
         }
 
-        // Lazy-load 3 category neighbors on Core 0 if switching live into 4-face Akihabara Cube mode
+        // Reload scene on Core 0 when entering Cube4 or updating custom cube faces live
         const uint8_t curSlot = m_activeSlot.load(std::memory_order_acquire) & 1U;
-        if (next.pinned && physics.mode3d == engines::signs::SignMode3D::Cube4 &&
-            m_scenes[curSlot].primary.valid && m_scenes[curSlot].neighborCount == 0U) {
+        const bool isCubeMode = (physics.mode3d == engines::signs::SignMode3D::Cube4);
+        const bool needReloadCube = next.pinned && isCubeMode &&
+            (cubeChanged || modeSwitchedToCube ||
+             (m_scenes[curSlot].primary.valid && m_scenes[curSlot].neighborCount == 0U && next.cubeCount != 1U));
+        if (needReloadCube) {
             const uint8_t nextSlot = (curSlot ^ 1U) & 1U;
             const char* target = (m_scenes[curSlot].resolvedId[0] != '\0')
                 ? m_scenes[curSlot].resolvedId
                 : next.requestedId;
-            if (SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], /*needCubeNeighbors=*/true)) {
+            ++m_carouselSalt;
+            if (SignEngine::loadDecodedScene(
+                    target, m_carouselSalt, m_scenes[nextSlot], /*needCubeNeighbors=*/true,
+                    next.cubeIds, next.cubeCount)) {
                 m_activeSlot.store(nextSlot, std::memory_order_release);
                 releaseInactiveSlotAfterFrame(curSlot);
             }
@@ -353,7 +411,10 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
     ++m_carouselSalt;
-    if (SignEngine::loadDecodedScene(items[idx].id, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors)) {
+    if (SignEngine::loadDecodedScene(
+            items[idx].id, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors,
+            needCubeNeighbors ? m_statePod.cubeIds : nullptr,
+            needCubeNeighbors ? m_statePod.cubeCount : 0U)) {
         m_activeSlot.store(nextSlot, std::memory_order_release);
         SignLiveStatePod next = m_statePod;
         strncpy(next.requestedId, items[idx].id, sizeof(next.requestedId) - 1);
@@ -491,9 +552,66 @@ bool SignEngine::loadDecodedScene(
     const char* slugOrFilter,
     uint32_t salt,
     DecodedSignScene& outScene,
-    bool needCubeNeighbors
+    bool needCubeNeighbors,
+    const char (*customCubeIds)[48],
+    uint8_t customCubeCount
 ) {
     outScene.clearRelease();
+
+    auto decodeExactSlug = [](const char* rawSlug, engines::signs::DecodedVsgSign& dst, char* outSlug, size_t outSlugCap, char* outCat, size_t outCatCap) -> bool {
+        char cleanReq[48];
+        sanitizeSlug(rawSlug, cleanReq, sizeof(cleanReq));
+        if (cleanReq[0] == '\0') return false;
+        std::vector<uint8_t> sdBuf;
+        const engines::signs::BuiltinVsgEntry* builtin = nullptr;
+        if (!loadRawVsgByExactId(cleanReq, sdBuf, &builtin)) return false;
+        const bool decoded = !sdBuf.empty()
+            ? engines::signs::decodeVsgBinary(sdBuf.data(), sdBuf.size(), dst)
+            : (builtin != nullptr && engines::signs::decodeVsgBinary(builtin->data, builtin->size, dst));
+        sdBuf.clear();
+        if (!decoded) return false;
+        if (outSlug && outSlugCap > 0U) {
+            strncpy(outSlug, cleanReq, outSlugCap - 1U);
+            outSlug[outSlugCap - 1U] = '\0';
+        }
+        if (outCat && outCatCap > 0U) {
+            strncpy(outCat, builtin ? builtin->category : "custom", outCatCap - 1U);
+            outCat[outCatCap - 1U] = '\0';
+        }
+        return true;
+    };
+
+    // Custom 4-face Cube4 fast path: decode only the 1..4 unique selected slugs directly
+    // (zero listCatalog allocation, zero RAM duplication for repeated faces via faceMap[4]).
+    if (needCubeNeighbors && customCubeIds && customCubeCount > 0U) {
+        const uint8_t lim = customCubeCount > 4U ? 4U : customCubeCount;
+        uint8_t uniqueCount = 0U;
+        for (uint8_t i = 0; i < lim; ++i) {
+            if (uniqueCount == 0U) {
+                if (decodeExactSlug(customCubeIds[i], outScene.primary, outScene.resolvedId, sizeof(outScene.resolvedId), outScene.category, sizeof(outScene.category))) {
+                    uniqueCount = 1U;
+                }
+            } else if (outScene.neighborCount < 3U) {
+                if (decodeExactSlug(customCubeIds[i], outScene.neighbors[outScene.neighborCount], nullptr, 0U, nullptr, 0U)) {
+                    ++outScene.neighborCount;
+                    ++uniqueCount;
+                }
+            }
+        }
+        if (uniqueCount > 0U) {
+            uint32_t seed = salt ^ 0x9E3779B9U;
+            for (uint8_t f = 0; f < 4U; ++f) {
+                if (f < uniqueCount) {
+                    outScene.faceMap[f] = f;
+                } else {
+                    seed = seed * 1664525U + 1013904223U;
+                    outScene.faceMap[f] = static_cast<uint8_t>((seed >> 16) % uniqueCount);
+                }
+            }
+            return true;
+        }
+        outScene.clearRelease();
+    }
 
     const char* req = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : "random";
     const bool isFilter = equalsIgnoreCase(req, "random") ||
@@ -503,26 +621,12 @@ bool SignEngine::loadDecodedScene(
     // Fast path for exact sign selection (e.g. pinning a specific sign): decode directly without
     // allocating a 6.7 KB `std::vector<SignCatalogItem>` or scanning `/signs/` on microSD.
     if (!isFilter && !needCubeNeighbors) {
-        char cleanReq[48];
-        sanitizeSlug(req, cleanReq, sizeof(cleanReq));
-        if (cleanReq[0] != '\0') {
-            std::vector<uint8_t> sdBuf;
-            const engines::signs::BuiltinVsgEntry* builtin = nullptr;
-            if (loadRawVsgByExactId(cleanReq, sdBuf, &builtin)) {
-                const bool decoded = !sdBuf.empty()
-                    ? engines::signs::decodeVsgBinary(sdBuf.data(), sdBuf.size(), outScene.primary)
-                    : (builtin != nullptr && engines::signs::decodeVsgBinary(builtin->data, builtin->size, outScene.primary));
-                sdBuf.clear();
-                if (decoded && outScene.primary.default3d != engines::signs::SignMode3D::Cube4) {
-                    strncpy(outScene.resolvedId, cleanReq, sizeof(outScene.resolvedId) - 1);
-                    outScene.resolvedId[sizeof(outScene.resolvedId) - 1] = '\0';
-                    strncpy(outScene.category, builtin ? builtin->category : "custom", sizeof(outScene.category) - 1);
-                    outScene.category[sizeof(outScene.category) - 1] = '\0';
-                    outScene.neighborCount = 0;
-                    return true;
-                }
-                outScene.clearRelease();
+        if (decodeExactSlug(req, outScene.primary, outScene.resolvedId, sizeof(outScene.resolvedId), outScene.category, sizeof(outScene.category))) {
+            if (outScene.primary.default3d != engines::signs::SignMode3D::Cube4) {
+                outScene.neighborCount = 0;
+                return true;
             }
+            outScene.clearRelease();
         }
     }
 
@@ -561,16 +665,7 @@ bool SignEngine::loadDecodedScene(
     }
 
     auto decodeCatalogIdx = [&](size_t idx, engines::signs::DecodedVsgSign& dst) -> bool {
-        std::vector<uint8_t> sdBuf;
-        const engines::signs::BuiltinVsgEntry* builtin = nullptr;
-        if (!loadRawVsgByExactId(catalog[idx].id, sdBuf, &builtin)) return false;
-        if (!sdBuf.empty()) {
-            return engines::signs::decodeVsgBinary(sdBuf.data(), sdBuf.size(), dst);
-        }
-        if (builtin) {
-            return engines::signs::decodeVsgBinary(builtin->data, builtin->size, dst);
-        }
-        return false;
+        return decodeExactSlug(catalog[idx].id, dst, nullptr, 0U, nullptr, 0U);
     };
 
     if (!decodeCatalogIdx(static_cast<size_t>(chosenIdx), outScene.primary)) {
@@ -606,10 +701,16 @@ bool SignEngine::loadDecodedScene(
             }
         }
 
+        const size_t startOff = (poolCount > 0U) ? (salt % poolCount) : 0U;
         for (size_t f = 0; f < poolCount && outScene.neighborCount < 3U; ++f) {
-            if (decodeCatalogIdx(pool[f], outScene.neighbors[outScene.neighborCount])) {
+            if (decodeCatalogIdx(pool[(startOff + f) % poolCount], outScene.neighbors[outScene.neighborCount])) {
                 ++outScene.neighborCount;
             }
+        }
+        for (uint8_t f = 1U; f < 4U; ++f) {
+            outScene.faceMap[f] = (f <= outScene.neighborCount)
+                ? f
+                : (outScene.neighborCount > 0U ? static_cast<uint8_t>(1U + ((f - 1U) % outScene.neighborCount)) : 0U);
         }
     }
 
@@ -872,12 +973,11 @@ void SignEngine::render(EngineContext* context) {
         return;
     }
 
-    const engines::signs::DecodedVsgSign* cubeFaces[4] = {
-        &scene.primary,
-        scene.neighborCount >= 1 ? &scene.neighbors[0] : &scene.primary,
-        scene.neighborCount >= 2 ? &scene.neighbors[1] : &scene.primary,
-        scene.neighborCount >= 3 ? &scene.neighbors[2] : (scene.neighborCount >= 1 ? &scene.neighbors[0] : &scene.primary)
-    };
+    const engines::signs::DecodedVsgSign* cubeFaces[4];
+    for (uint8_t i = 0; i < 4U; ++i) {
+        const uint8_t m = scene.faceMap[i];
+        cubeFaces[i] = (m >= 1U && m <= scene.neighborCount) ? &scene.neighbors[m - 1U] : &scene.primary;
+    }
 
     const uint32_t nowMs = millis();
     const uint32_t elapsedIgnition = nowMs >= m_ignitionStartMs ? (nowMs - m_ignitionStartMs) : 0U;

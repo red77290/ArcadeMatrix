@@ -19,6 +19,8 @@ tags:
     description: Fonts, GIFs, and Playlists
   - name: Engines
     description: Direct control of specific display engines
+  - name: Signs
+    description: Vintage Arcade Sign Studio (VSG1 vector signs, 3D Cube 4 selector, live light-physics & preemption)
 
 paths:
   /api/status:
@@ -68,6 +70,17 @@ paths:
                   async_tcp_hwm_bytes:
                     type: integer
                     description: AsyncTCP worker task FreeRTOS stack high-water mark in bytes
+                  reset_reason:
+                    type: string
+                    description: Human-readable ESP32 reset cause (e.g. POWERON, SW, PANIC, TASK_WDT, BROWNOUT)
+                    example: "POWERON"
+                  unexpected_reset:
+                    type: boolean
+                    description: True if the last boot followed a crash, watchdog timeout, or brownout
+                  last_reset_engine:
+                    type: string
+                    description: Engine active when the previous unexpected reset occurred (empty on clean boots)
+                    example: ""
                   render:
                     type: object
                     description: >-
@@ -1958,7 +1971,314 @@ paths:
         '502':
           description: Showcase server unreachable or returned an error
 
+  /api/signs:
+    get:
+      tags:
+        - Signs
+      summary: List Vintage Sign catalog (ROM built-ins + microSD `/signs/*.vsg`)
+      description: >-
+        Returns preset filters (`random`, `cat_arcade_jp`, `cat_publishers`, `cat_consoles`) followed by
+        all available VSG1 vector signs merged from firmware ROM built-ins and `/signs/*.vsg` on microSD.
+      responses:
+        '200':
+          description: Sign catalog entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SignCatalogEntry'
+
+  /api/signs/state:
+    get:
+      tags:
+        - Signs
+      summary: Get live Vintage Sign preemption, 60 FPS light-physics, and 4-face Cube selection state
+      responses:
+        '200':
+          description: Current sign studio live state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignLiveState'
+
+  /api/signs/preempt:
+    post:
+      tags:
+        - Signs
+      summary: Pin a Vintage Sign (or custom 4-face Cube) with max-priority preemption
+      description: >-
+        Immediately preempts the active rotation engine to display the selected VSG1 vector sign (or
+        custom 1–4 face Cube4 selection with random duplication of missing faces and zero RAM duplication).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SignPhysicsRequest'
+                - type: object
+                  properties:
+                    id:
+                      type: string
+                      description: Exact sign slug or preset (`random`, `cat_arcade_jp`, `cat_publishers`, `cat_consoles`)
+                      example: "sega_sonic"
+      responses:
+        '200':
+          description: Sign pinned on DMD
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "pinned" }
+                  pinned: { type: boolean, example: true }
+        '400':
+          description: Invalid JSON payload
+        '401':
+          description: Unauthorized (when API token is enabled)
+        '404':
+          description: Requested sign could not be decoded or found
+    delete:
+      tags:
+        - Signs
+      summary: Unpin Vintage Sign preemption and resume normal engine rotation
+      responses:
+        '200':
+          description: Rotation resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "resumed" }
+                  pinned: { type: boolean, example: false }
+        '401':
+          description: Unauthorized (when API token is enabled)
+
+  /api/signs/live:
+    post:
+      tags:
+        - Signs
+      summary: Update 60 FPS light-physics, 3D mode, layers, carousel, or Cube4 faces live
+      description: >-
+        Updates physics sliders, 3D mode (`auto`, `2d`, `spin360`, `gimbal`, `cube4`), optical layers,
+        neon ignition pulse, carousel mode, or custom `cubeFaces` (0–4 slugs) in real time without
+        disrupting the active preemption session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/SignPhysicsRequest'
+                - type: object
+                  properties:
+                    ignite:
+                      type: boolean
+                      description: Trigger a fresh neon gas tube ignition flicker sequence
+                      example: false
+      responses:
+        '200':
+          description: Live physics updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "ok" }
+        '400':
+          description: Invalid JSON payload
+        '401':
+          description: Unauthorized (when API token is enabled)
+
+  /api/signs/upload:
+    post:
+      tags:
+        - Signs
+      summary: Upload a binary VSG1 vector sign file to `/signs/<id>.vsg` on microSD
+      description: >-
+        Used for manual `.vsg` uploads and browser-relayed GitHub catalog sync (zero ESP32 TLS overhead).
+        Validates the `VSG1` header and CRC-32 checksum (28–12288 bytes) and reloads the active sign if
+        its slug matches. Returns HTTP 503 with automatic retry window on low DRAM (`esp32dev`).
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z0-9_-]{1,47}$'
+          description: Sanitized destination sign slug (stored as `/signs/<id>.vsg`)
+          example: "sega_sonic"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+              description: Raw VSG1 binary payload (28 to 12288 bytes)
+      responses:
+        '200':
+          description: VSG1 file validated and saved to microSD
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "ok" }
+                  id: { type: string, example: "sega_sonic" }
+                  bytes: { type: integer, example: 2140 }
+        '400':
+          description: Invalid file size, VSG1 CRC-32 mismatch, or microSD unavailable
+        '401':
+          description: Unauthorized (when API token is enabled)
+        '503':
+          description: Temporarily low internal DRAM on non-PSRAM boards (retry after brief sync window)
+
+  /api/signs/file:
+    delete:
+      tags:
+        - Signs
+      summary: Delete a custom or synced `.vsg` file from `/signs/` on microSD
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Sign slug to remove from microSD
+          example: "custom_sign"
+      responses:
+        '200':
+          description: File deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "deleted" }
+        '400':
+          description: Missing `id` query parameter
+        '401':
+          description: Unauthorized (when API token is enabled)
+        '404':
+          description: Sign file not found on microSD
+
 components:
+  schemas:
+    SignLayers:
+      type: object
+      properties:
+        body: { type: boolean, description: Main vector sign body layer }
+        box: { type: boolean, description: 3D extruded metallic/acrylic housing }
+        neon: { type: boolean, description: Neon tube perimeter halo & gas glow }
+        fiber: { type: boolean, description: Fiber-optic animated sparkles }
+        sweep: { type: boolean, description: Specular chrome reflection sweep }
+    SignPhysicsRequest:
+      type: object
+      properties:
+        mode3d:
+          type: string
+          enum: [auto, 2d, spin360, gimbal, cube4]
+          description: 3D presentation mode (`cube4` renders a 4-face Akihabara rooftop cube)
+        wheelPalette:
+          type: string
+          enum: [auto, rainbow, sega, gold_cyan, danmaku, xbox]
+          description: Fiber-optic color wheel palette override
+        cubeFaces:
+          type: array
+          maxItems: 4
+          items:
+            type: string
+          description: >-
+            Optional custom 4-face Cube selection (0 to 4 unique sign slugs). Empty array resets to
+            Auto neighbor selection; 1–3 slugs fill remaining cube faces by random duplication without
+            duplicating decoded signs in RAM. Omitting the field preserves the current selection.
+          example: ["sega_sonic", "mikado_takadanobaba", "capcom_classic"]
+        carousel:
+          type: boolean
+          description: Enable or disable automatic sign carousel while pinned
+        fiberSpeed:
+          type: number
+          minimum: 0.0
+          maximum: 3.0
+        neonGlow:
+          type: number
+          minimum: 0.0
+          maximum: 2.2
+        speed3d:
+          type: number
+          minimum: 0.0
+          maximum: 2.5
+        depth3d:
+          type: number
+          minimum: 0.15
+          maximum: 2.2
+        gasFlicker:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        ledBloom:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        coreIntensity:
+          type: number
+          minimum: 0.5
+          maximum: 1.6
+        yawOffset:
+          type: number
+          minimum: -3.15
+          maximum: 3.15
+        pitchOffset:
+          type: number
+          minimum: -0.68
+          maximum: 0.68
+        layers:
+          $ref: '#/components/schemas/SignLayers'
+    SignLiveState:
+      type: object
+      properties:
+        pinned: { type: boolean }
+        carousel: { type: boolean }
+        carouselIntervalSec: { type: integer, example: 20 }
+        id: { type: string, example: "sega_sonic" }
+        resolvedId: { type: string, example: "sega_sonic" }
+        sdAvailable: { type: boolean }
+        hasPsram: { type: boolean }
+        mode3d:
+          type: string
+          enum: [auto, 2d, spin360, gimbal, cube4]
+        wheelPalette:
+          type: string
+          enum: [auto, rainbow, sega, gold_cyan, danmaku, xbox]
+        fiberSpeed: { type: number }
+        neonGlow: { type: number }
+        speed3d: { type: number }
+        depth3d: { type: number }
+        gasFlicker: { type: number }
+        ledBloom: { type: number }
+        coreIntensity: { type: number }
+        yawOffset: { type: number }
+        pitchOffset: { type: number }
+        layers:
+          $ref: '#/components/schemas/SignLayers'
+        cubeFaces:
+          type: array
+          maxItems: 4
+          items:
+            type: string
+          description: Active custom Cube4 face slugs (empty = Auto)
+    SignCatalogEntry:
+      type: object
+      properties:
+        value: { type: string, example: "sega_sonic" }
+        label: { type: string, example: "SEGA Sonic" }
+        preset: { type: boolean, description: Present and true on category/random filter entries }
+        category: { type: string, example: "publishers" }
+        bytes: { type: integer, example: 2140 }
+        fromSd: { type: boolean, description: True when loaded from `/signs/<value>.vsg` on microSD }
   securitySchemes:
     bearerAuth:
       type: http

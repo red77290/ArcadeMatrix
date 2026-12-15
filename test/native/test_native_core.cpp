@@ -7815,6 +7815,25 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
     // Wide 4:1 rectangular prism must span well over half the 128px horizontal panel width
     TEST_ASSERT_GREATER_OR_EQUAL_INT(72, maxLitX - minLitX);
 
+    // 2b. Custom 4-face Cube selection (1..4 unique slugs -> zero-RAM-duplication faceMap[4])
+    char custom4[4][48] = {};
+    for (uint8_t k = 0; k < 4U; ++k) {
+        strncpy(custom4[k], engines::signs::kBuiltinVsgSigns[k].id, 47U);
+    }
+    for (uint8_t n = 1U; n <= 4U; ++n) {
+        DecodedSignScene customCube;
+        TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("random", 17U + n, customCube, /*needCubeNeighbors=*/true, custom4, n));
+        TEST_ASSERT_TRUE(customCube.primary.valid);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(n - 1U), customCube.neighborCount);
+        for (uint8_t f = 0; f < 4U; ++f) {
+            if (f < n) {
+                TEST_ASSERT_EQUAL_UINT8(f, customCube.faceMap[f]);
+            } else {
+                TEST_ASSERT_LESS_THAN_UINT8(n, customCube.faceMap[f]);
+            }
+        }
+    }
+
     // 3. Monolithic 3D solid extrusion thickness scales monotonically with `depth3d` at oblique yaw (70 deg)
     DecodedSignScene channelScene;
     TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("sega_neon_glass", 2U, channelScene, /*needCubeNeighbors=*/false));

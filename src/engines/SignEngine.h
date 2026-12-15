@@ -22,6 +22,7 @@ struct DecodedSignScene {
     engines::signs::DecodedVsgSign primary;
     engines::signs::DecodedVsgSign neighbors[3];
     uint8_t neighborCount = 0;
+    uint8_t faceMap[4] = {0, 0, 0, 0}; // 0=primary, 1..3=neighbors[0..2] (zero RAM duplication)
 
     void clearRelease() {
         resolvedId[0] = '\0';
@@ -31,6 +32,7 @@ struct DecodedSignScene {
             neighbors[i].clearRelease();
         }
         neighborCount = 0;
+        faceMap[0] = faceMap[1] = faceMap[2] = faceMap[3] = 0;
     }
 };
 
@@ -39,6 +41,8 @@ struct SignLiveStatePod {
     bool carousel = false;
     uint16_t carouselIntervalSec = 6;
     char requestedId[48] = "mikado_neon";
+    char cubeIds[4][48] = {};
+    uint8_t cubeCount = 0;
     engines::signs::SignPhysicsParams physics{};
     uint32_t igniteSeq = 1;
     uint32_t requestSeq = 0;
@@ -54,9 +58,20 @@ public:
     static SignPreemptController& instance();
 
     // Core 0 methods (HTTP API / Carousel worker)
-    bool pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics = nullptr);
+    bool pinSign(
+        const char* slugOrFilter,
+        const engines::signs::SignPhysicsParams* optionalPhysics = nullptr,
+        const char (*customCubeIds)[48] = nullptr,
+        int customCubeCount = -1
+    );
     void unpin();
-    void updateLivePhysics(const engines::signs::SignPhysicsParams& physics, bool triggerIgnite, int carouselToggle = -1);
+    void updateLivePhysics(
+        const engines::signs::SignPhysicsParams& physics,
+        bool triggerIgnite,
+        int carouselToggle = -1,
+        const char (*customCubeIds)[48] = nullptr,
+        int customCubeCount = -1
+    );
     void advanceCarouselIfDue(uint32_t nowMs);
     void reloadActiveIfMatching(const char* slug);
     void releaseAllIfUnpinned();
@@ -130,7 +145,14 @@ public:
 
     // Shared catalog & `.vsg` storage helpers (Core 0 / transition boundary ONLY)
     static void listCatalog(std::vector<SignCatalogItem>& outItems);
-    static bool loadDecodedScene(const char* slugOrFilter, uint32_t salt, DecodedSignScene& outScene, bool needCubeNeighbors = false);
+    static bool loadDecodedScene(
+        const char* slugOrFilter,
+        uint32_t salt,
+        DecodedSignScene& outScene,
+        bool needCubeNeighbors = false,
+        const char (*customCubeIds)[48] = nullptr,
+        uint8_t customCubeCount = 0
+    );
     static bool saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t len, char* outCleanSlug = nullptr, size_t slugCap = 0);
     static bool deleteVsgFromSd(const char* rawSlug);
     static void sanitizeSlug(const char* raw, char* out, size_t outCap);
