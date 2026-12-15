@@ -98,6 +98,7 @@ struct VsgFiberEmitter {
 };
 
 bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap);
+bool vsgPodReserveExact(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t exactCap);
 bool vsgPodPush(void** ptr, uint16_t* len, uint16_t* cap, uint16_t elemSize, const void* elem);
 void vsgPodFree(void** ptr, uint16_t* len, uint16_t* cap);
 
@@ -117,6 +118,7 @@ struct VsgPodArray {
     const T& operator[](size_t i) const { return ptr[i]; }
     T& operator[](size_t i) { return ptr[i]; }
     bool reserve(size_t n) { return vsgPodReserve(reinterpret_cast<void**>(&ptr), &cap, sizeof(T), static_cast<uint16_t>(n)); }
+    bool reserveExact(size_t n) { return vsgPodReserveExact(reinterpret_cast<void**>(&ptr), &cap, sizeof(T), static_cast<uint16_t>(n)); }
     bool push_back(const T& v) { return vsgPodPush(reinterpret_cast<void**>(&ptr), &len, &cap, sizeof(T), &v); }
     void clearRelease() { vsgPodFree(reinterpret_cast<void**>(&ptr), &len, &cap); }
 };
@@ -173,6 +175,12 @@ struct VsgScanHit {
     int8_t dir;
 };
 
+#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
+using VsgNearPixel = uint8_t;  // Compact RGB332 halo propagation color (-4 KB DRAM on esp32dev 128x32)
+#else
+using VsgNearPixel = uint16_t; // Full RGB565 halo propagation color on PSRAM / host builds
+#endif
+
 struct VsgWorkScratch {
 #if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
     // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): keeps sizeof(VsgWorkScratch) ~9.2 KB (< 10 KB contiguous)
@@ -202,9 +210,9 @@ struct VsgWorkScratch {
 
 /**
  * @class VsgFrameWorkspace
- * @brief Pre-allocated zero-hot-path-allocation scratch buffers (`6 bytes/pixel` split across 4 arrays
- *        + compact geometry scratch so `loopTask` 8 KB stack usage stays `< 640 B` and max single
- *        contiguous allocation on `esp32dev` `128x32` is strictly `<= 10 KB`).
+ * @brief Pre-allocated zero-hot-path-allocation scratch buffers (`4 B/px` on `esp32dev`, `5 B/px` on PSRAM,
+ *        using `distQ2 == 0` as the lit-glyph mask instead of a separate `cov8` plane, so total workspace
+ *        DRAM on `esp32dev` `128x32` is `~25.9 KB` and max single contiguous block stays `<= 10 KB`).
  */
 class VsgFrameWorkspace {
 public:
@@ -220,23 +228,21 @@ public:
     uint16_t width() const { return m_w; }
     uint16_t height() const { return m_h; }
     bool ready() const {
-        return m_body565 != nullptr && m_near565 != nullptr &&
-               m_distQ2 != nullptr && m_cov8 != nullptr && m_scratch != nullptr;
+        return m_body565 != nullptr && m_nearCol != nullptr &&
+               m_distQ2 != nullptr && m_scratch != nullptr;
     }
 
     uint16_t* body565() { return m_body565; }
-    uint16_t* near565() { return m_near565; }
+    VsgNearPixel* nearCol() { return m_nearCol; }
     uint8_t* distQ2() { return m_distQ2; }
-    uint8_t* cov8() { return m_cov8; }
     VsgWorkScratch* scratch() { return m_scratch; }
 
 private:
     uint16_t m_w = 0;
     uint16_t m_h = 0;
     uint16_t* m_body565 = nullptr;
-    uint16_t* m_near565 = nullptr;
+    VsgNearPixel* m_nearCol = nullptr;
     uint8_t* m_distQ2 = nullptr;
-    uint8_t* m_cov8 = nullptr;
     VsgWorkScratch* m_scratch = nullptr;
 };
 

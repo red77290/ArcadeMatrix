@@ -163,12 +163,34 @@ SignLiveStatePod SignPreemptController::readState() const {
     return m_statePod;
 }
 
+void SignPreemptController::releaseInactiveSlotAfterFrame(uint8_t oldSlot) {
+    // Core 0 QSBR reclamation: `m_activeSlot` has already flipped to the new slot.
+    // Wait until Core 1 is no longer inside `render()` (even epoch or epoch advanced),
+    // then immediately free `m_scenes[oldSlot]` so esp32dev never keeps two decoded
+    // scenes (or two 4-face cubes) resident in DRAM while browsing signs.
+#if defined(ESP32) && !defined(UNIT_TEST)
+    const uint32_t e0 = m_renderEpoch.load(std::memory_order_acquire);
+    if ((e0 & 1U) != 0U) {
+        const uint32_t startMs = millis();
+        while ((millis() - startMs) < 80U) {
+            const uint32_t eNow = m_renderEpoch.load(std::memory_order_acquire);
+            if (eNow != e0 && ((eNow & 1U) == 0U || (eNow - e0) >= 2U)) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+#endif
+    m_scenes[oldSlot & 1U].clearRelease();
+}
+
 bool SignPreemptController::pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics) {
     bool shouldRunCarousel = false;
     {
         std::lock_guard<std::mutex> lock(m_core0Mutex);
 
-        const uint8_t nextSlot = (m_activeSlot.load(std::memory_order_relaxed) ^ 1U) & 1U;
+        const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+        const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
         const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : m_statePod.requestedId;
         const engines::signs::SignMode3D effMode = optionalPhysics ? optionalPhysics->mode3d : m_statePod.physics.mode3d;
         const bool needCubeNeighbors = (effMode == engines::signs::SignMode3D::Cube4);
@@ -192,6 +214,8 @@ bool SignPreemptController::pinSign(const char* slugOrFilter, const engines::sig
         m_lastCarouselStepMs = millis();
         shouldRunCarousel = next.carousel;
         writeStatePod(next);
+
+        releaseInactiveSlotAfterFrame(oldSlot);
     }
     if (shouldRunCarousel) {
         ensureCarouselWorkerRunning();
@@ -289,6 +313,7 @@ void SignPreemptController::updateLivePhysics(
                 : next.requestedId;
             if (SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], /*needCubeNeighbors=*/true)) {
                 m_activeSlot.store(nextSlot, std::memory_order_release);
+                releaseInactiveSlotAfterFrame(curSlot);
             }
         }
 
@@ -315,7 +340,8 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     SignEngine::listCatalog(items);
     if (items.empty()) return;
 
-    const char* currentResolved = m_scenes[m_activeSlot.load(std::memory_order_relaxed) & 1U].resolvedId;
+    const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+    const char* currentResolved = m_scenes[oldSlot].resolvedId;
     size_t idx = 0;
     for (size_t i = 0; i < items.size(); ++i) {
         if (equalsIgnoreCase(items[i].id, currentResolved)) {
@@ -324,7 +350,7 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
         }
     }
 
-    const uint8_t nextSlot = (m_activeSlot.load(std::memory_order_relaxed) ^ 1U) & 1U;
+    const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
     ++m_carouselSalt;
     if (SignEngine::loadDecodedScene(items[idx].id, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors)) {
@@ -334,6 +360,7 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
         next.requestedId[sizeof(next.requestedId) - 1] = '\0';
         next.igniteSeq += 1U;
         writeStatePod(next);
+        releaseInactiveSlotAfterFrame(oldSlot);
     }
 }
 
@@ -826,6 +853,16 @@ void SignEngine::render(EngineContext* context) {
         return;
     }
 
+    struct ScopedCore1RenderEpoch {
+        bool active;
+        explicit ScopedCore1RenderEpoch(bool en) : active(en) {
+            if (active) SignPreemptController::instance().beginCore1Render();
+        }
+        ~ScopedCore1RenderEpoch() {
+            if (active) SignPreemptController::instance().endCore1Render();
+        }
+    } renderEpochGuard(m_preemptMode);
+
     const DecodedSignScene& scene = m_preemptMode
         ? SignPreemptController::instance().activeScene()
         : m_localScene;
@@ -876,7 +913,7 @@ EngineDescriptor SignEngineDescriptorHandler::getDescriptor() const {
     desc.requirements.targetFps = 60;
     desc.requirements.prefersDoubleBuffer = true;
     desc.requirements.supportsSingleBuffer = true;
-    desc.requirements.internalPersistentBytes = 38000;
+    desc.requirements.internalPersistentBytes = 30000;
     desc.requirements.internalContiguousBytes = 10240;
 
     static constexpr FieldTableEntry kFields[] = {

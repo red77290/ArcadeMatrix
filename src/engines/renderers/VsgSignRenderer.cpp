@@ -82,6 +82,31 @@ VSG_SIZE_OPT void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
     b = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
 }
 
+inline VsgNearPixel packNearColor(uint16_t c565) {
+#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
+    // Pack RGB565 -> RGB332 (3-bit R, 3-bit G, 2-bit B) for compact neon halo propagation
+    const uint8_t r3 = static_cast<uint8_t>((c565 >> 13) & 0x07U);
+    const uint8_t g3 = static_cast<uint8_t>((c565 >> 8) & 0x07U);
+    const uint8_t b2 = static_cast<uint8_t>((c565 >> 3) & 0x03U);
+    return static_cast<uint8_t>((r3 << 5) | (g3 << 2) | b2);
+#else
+    return c565;
+#endif
+}
+
+inline void unpackNearColor(VsgNearPixel p, uint8_t& r, uint8_t& g, uint8_t& b) {
+#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
+    const uint8_t r3 = static_cast<uint8_t>((p >> 5) & 0x07U);
+    const uint8_t g3 = static_cast<uint8_t>((p >> 2) & 0x07U);
+    const uint8_t b2 = static_cast<uint8_t>(p & 0x03U);
+    r = static_cast<uint8_t>((r3 << 5) | (r3 << 2) | (r3 >> 1));
+    g = static_cast<uint8_t>((g3 << 5) | (g3 << 2) | (g3 >> 1));
+    b = static_cast<uint8_t>(b2 * 85U);
+#else
+    unpack565(p, r, g, b);
+#endif
+}
+
 VSG_SIZE_OPT uint16_t scale565(uint16_t c, float gain, int addAll = 0) {
     uint8_t r, g, b;
     unpack565(c, r, g, b);
@@ -161,7 +186,7 @@ void fillCompoundPolygon(
     const int16_t W = static_cast<int16_t>(ws.width());
     const int16_t H = static_cast<int16_t>(ws.height());
     uint16_t* body = ws.body565();
-    uint8_t* cov = ws.cov8();
+    uint8_t* dist = ws.distQ2();
 
     float minYf = 1e9f, maxYf = -1e9f;
     for (uint16_t r = 0; r < ringCount; ++r) {
@@ -222,7 +247,7 @@ void fillCompoundPolygon(
                 const int16_t xb = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::floor(sc->xHits[k + 1].x - 0.5f)));
                 for (int16_t x = xa; x <= xb; ++x) {
                     body[rowOff + x] = color565;
-                    cov[rowOff + x] = 255U;
+                    dist[rowOff + x] = 0U;
                 }
             }
         } else {
@@ -238,7 +263,7 @@ void fillCompoundPolygon(
                     const int16_t xb = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::floor(sc->xHits[k].x - 0.5f)));
                     for (int16_t x = xa; x <= xb; ++x) {
                         body[rowOff + x] = color565;
-                        cov[rowOff + x] = 255U;
+                        dist[rowOff + x] = 0U;
                     }
                 }
             }
@@ -258,7 +283,7 @@ void drawCapsuleSegment(
     const int16_t W = static_cast<int16_t>(ws.width());
     const int16_t H = static_cast<int16_t>(ws.height());
     uint16_t* body = ws.body565();
-    uint8_t* cov = ws.cov8();
+    uint8_t* dist = ws.distQ2();
 
     const float r = std::max(0.55f, radiusPx);
     const float rSq = r * r;
@@ -287,7 +312,7 @@ void drawCapsuleSegment(
             const float dy = py - (ay + t * vy);
             if (dx * dx + dy * dy <= rSq) {
                 body[rowOff + x] = color565;
-                cov[rowOff + x] = 255U;
+                dist[rowOff + x] = 0U;
             }
         }
     }
@@ -620,20 +645,19 @@ void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeo
     const int W = ws.width();
     const int H = ws.height();
     const uint16_t* body = ws.body565();
-    const uint8_t* cov = ws.cov8();
-    uint16_t* nearCol = ws.near565();
+    VsgNearPixel* nearCol = ws.nearCol();
     uint8_t* dist = ws.distQ2();
+    const VsgNearPixel fallbackNear = packNearColor(fallbackNeon565);
 
-    // Initialize: inside lit glyph -> dist=0, nearCol=body (or fallbackNeon if dark ink on lightbox)
+    // Initialize: inside lit glyph (`dist == 0`) -> nearCol=body (or fallbackNeon if dark ink on lightbox)
     for (int i = 0; i < W * H; ++i) {
-        if (cov[i] >= 110U) {
-            dist[i] = 0U;
+        if (dist[i] == 0U) {
             uint8_t r, g, b;
             unpack565(body[i], r, g, b);
-            nearCol[i] = (static_cast<int>(r) + g + b < 75) ? fallbackNeon565 : body[i];
+            nearCol[i] = (static_cast<int>(r) + g + b < 75) ? fallbackNear : packNearColor(body[i]);
         } else {
             dist[i] = 255U;
-            nearCol[i] = fallbackNeon565;
+            nearCol[i] = fallbackNear;
         }
     }
 
@@ -644,7 +668,7 @@ void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeo
             const int idx = row + x;
             uint8_t best = dist[idx];
             if (best == 0U) continue;
-            uint16_t bestCol = nearCol[idx];
+            VsgNearPixel bestCol = nearCol[idx];
 
             if (x > 0 && dist[idx - 1] < 250U) {
                 const uint8_t cand = static_cast<uint8_t>(dist[idx - 1] + 4U);
@@ -677,7 +701,7 @@ void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeo
             const int idx = row + x;
             uint8_t best = dist[idx];
             if (best == 0U) continue;
-            uint16_t bestCol = nearCol[idx];
+            VsgNearPixel bestCol = nearCol[idx];
 
             if (x + 1 < W && dist[idx + 1] < 250U) {
                 const uint8_t cand = static_cast<uint8_t>(dist[idx + 1] + 4U);
@@ -704,8 +728,18 @@ void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeo
     }
 }
 
-void buildSignFiberEmitters(DecodedVsgSign& outSign) {
+void buildSignFiberEmitters(DecodedVsgSign& outSign, uint16_t extraCustomFibers) {
     if (outSign.fiberStyle == SignFiberStyle::Contour) {
+        size_t planned = 0;
+        for (size_t r = 0; r < outSign.rings.size() && planned < 140U; ++r) {
+            const VsgRingDesc& rd = outSign.rings[r];
+            if (rd.vertexCount < 2) continue;
+            const uint16_t step = std::max<uint16_t>(1U, static_cast<uint16_t>(rd.vertexCount / 18U));
+            for (uint16_t i = 0; i < rd.vertexCount && planned < 140U; i = static_cast<uint16_t>(i + step)) {
+                ++planned;
+            }
+        }
+        (void)outSign.fibers.reserveExact(planned + extraCustomFibers);
         size_t emitted = 0;
         for (size_t r = 0; r < outSign.rings.size() && emitted < 140U; ++r) {
             const VsgRingDesc& rd = outSign.rings[r];
@@ -718,11 +752,12 @@ void buildSignFiberEmitters(DecodedVsgSign& outSign) {
                 em.ly = v.y;
                 em.phase = static_cast<float>((emitted * 37U) % 100U) * 0.01f;
                 em.kind = 0U;
-                outSign.fibers.push_back(em);
+                if (!outSign.fibers.push_back(em)) return;
                 ++emitted;
             }
         }
     } else if (outSign.fiberStyle == SignFiberStyle::Starburst) {
+        (void)outSign.fibers.reserveExact(84U + extraCustomFibers);
         for (int ray = 0; ray < 12; ++ray) {
             const float ang = (static_cast<float>(ray) / 12.0f) * 6.2831853f;
             for (int s = 1; s <= 7; ++s) {
@@ -732,10 +767,11 @@ void buildSignFiberEmitters(DecodedVsgSign& outSign) {
                 em.ly = std::sin(ang) * rad * 0.85f;
                 em.phase = static_cast<float>(s) * 0.12f + static_cast<float>(ray) * 0.04f;
                 em.kind = 1U;
-                outSign.fibers.push_back(em);
+                if (!outSign.fibers.push_back(em)) return;
             }
         }
     } else if (outSign.fiberStyle == SignFiberStyle::Stars) {
+        (void)outSign.fibers.reserveExact(64U + extraCustomFibers);
         uint32_t seed = 0x9E3779B9U ^ outSign.crc32;
         for (int i = 0; i < 64; ++i) {
             seed = seed * 1664525U + 1013904223U;
@@ -747,20 +783,23 @@ void buildSignFiberEmitters(DecodedVsgSign& outSign) {
             em.ly = ry * 0.88f;
             em.phase = static_cast<float>(i % 19) / 19.0f;
             em.kind = 2U;
-            outSign.fibers.push_back(em);
+            if (!outSign.fibers.push_back(em)) return;
         }
     } else if (outSign.fiberStyle == SignFiberStyle::Bulbs) {
+        (void)outSign.fibers.reserveExact(40U + extraCustomFibers);
         const float bw = std::min(1.85f, outSign.signHalfW * 1.10f + 0.04f);
         const float bh = std::min(0.92f, outSign.signHalfH * 1.12f + 0.04f);
         int idx = 0;
         auto pushBulb = [&](float x, float y) {
             VsgFiberEmitter em{x, y, static_cast<float>(idx++ % 3) / 3.0f, 3U};
-            outSign.fibers.push_back(em);
+            (void)outSign.fibers.push_back(em);
         };
         for (int i = 0; i <= 14; ++i) pushBulb(-bw + (2.0f * bw * i) / 14.0f, -bh);
         for (int i = 1; i < 6; ++i)   pushBulb(bw, -bh + (2.0f * bh * i) / 6.0f);
         for (int i = 14; i >= 0; --i) pushBulb(-bw + (2.0f * bw * i) / 14.0f, bh);
         for (int i = 5; i >= 1; --i)  pushBulb(-bw, -bh + (2.0f * bh * i) / 6.0f);
+    } else if (extraCustomFibers > 0U) {
+        (void)outSign.fibers.reserveExact(extraCustomFibers);
     }
 }
 
@@ -774,6 +813,15 @@ bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap
     if (!next) return false;
     *ptr = next;
     *cap = nextCap;
+    return true;
+}
+
+bool vsgPodReserveExact(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t exactCap) {
+    if (exactCap <= *cap) return true;
+    void* next = std::realloc(*ptr, static_cast<size_t>(exactCap) * elemSize);
+    if (!next) return false;
+    *ptr = next;
+    *cap = exactCap;
     return true;
 }
 
@@ -818,9 +866,8 @@ bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
 
     const size_t pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
     m_body565 = static_cast<uint16_t*>(allocSignMem(pxCount * sizeof(uint16_t), preferPsram));
-    m_near565 = static_cast<uint16_t*>(allocSignMem(pxCount * sizeof(uint16_t), preferPsram));
+    m_nearCol = static_cast<VsgNearPixel*>(allocSignMem(pxCount * sizeof(VsgNearPixel), preferPsram));
     m_distQ2  = static_cast<uint8_t*>(allocSignMem(pxCount, preferPsram));
-    m_cov8    = static_cast<uint8_t*>(allocSignMem(pxCount, preferPsram));
     m_scratch = static_cast<VsgWorkScratch*>(allocSignMem(sizeof(VsgWorkScratch), preferPsram));
 
     if (!ready()) {
@@ -834,9 +881,8 @@ bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
 
 void VsgFrameWorkspace::release() {
     freeSignMem(m_body565); m_body565 = nullptr;
-    freeSignMem(m_near565); m_near565 = nullptr;
+    freeSignMem(m_nearCol); m_nearCol = nullptr;
     freeSignMem(m_distQ2);  m_distQ2  = nullptr;
-    freeSignMem(m_cov8);    m_cov8    = nullptr;
     freeSignMem(m_scratch); m_scratch = nullptr;
     m_w = 0;
     m_h = 0;
@@ -909,13 +955,44 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
         outSign.signHalfH = maxHalfW / outSign.aspect;
     }
 
-    size_t off = 24U;
+    // Fast pre-pass: validate all ring/vertex counts and compute exact capacities so each
+    // VsgPodArray does ONE exact malloc with zero realloc fragmentation or 2x power-of-2 slack.
     const size_t limitOff = len - 4U;
-    size_t totalVerts = 0;
-
-    if (!outSign.layers.reserve(layerCount)) { outSign.clearRelease(); return false; }
+    size_t scanOff = 24U;
+    size_t exactRings = 0;
+    size_t exactVerts = 0;
     for (uint8_t l = 0; l < layerCount; ++l) {
-        if (off + 8U > limitOff) { outSign.clearRelease(); return false; }
+        if (scanOff + 8U > limitOff) { outSign.clearRelease(); return false; }
+        const uint16_t ringCount = readU16LE(data + scanOff + 6);
+        scanOff += 8U;
+        exactRings += ringCount;
+        for (uint16_t r = 0; r < ringCount; ++r) {
+            if (scanOff + 2U > limitOff) { outSign.clearRelease(); return false; }
+            const uint16_t vCount = readU16LE(data + scanOff) & 0x7FFFU;
+            scanOff += 2U;
+            if (vCount == 0 || exactVerts + vCount > kVsgMaxTotalVertices ||
+                scanOff + static_cast<size_t>(vCount) * 4U > limitOff) {
+                outSign.clearRelease();
+                return false;
+            }
+            scanOff += static_cast<size_t>(vCount) * 4U;
+            exactVerts += vCount;
+        }
+    }
+    if (scanOff + static_cast<size_t>(customFiberCount) * 6U > limitOff) {
+        outSign.clearRelease();
+        return false;
+    }
+
+    if (!outSign.layers.reserveExact(layerCount) ||
+        !outSign.rings.reserveExact(exactRings) ||
+        !outSign.vertices.reserveExact(exactVerts)) {
+        outSign.clearRelease();
+        return false;
+    }
+
+    size_t off = 24U;
+    for (uint8_t l = 0; l < layerCount; ++l) {
         const uint8_t lf = data[off];
         VsgLayerDesc ly{};
         ly.group = lf & 0x03U;
@@ -934,15 +1011,10 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
         ly.ringCount = ringCount;
 
         for (uint16_t r = 0; r < ringCount; ++r) {
-            if (off + 2U > limitOff) { outSign.clearRelease(); return false; }
             const uint16_t rh = readU16LE(data + off);
             off += 2U;
             const uint16_t vCount = rh & 0x7FFFU;
             const bool closed = (rh & 0x8000U) != 0U;
-            if (vCount == 0 || totalVerts + vCount > kVsgMaxTotalVertices || off + static_cast<size_t>(vCount) * 4U > limitOff) {
-                outSign.clearRelease();
-                return false;
-            }
 
             VsgRingDesc rd{};
             rd.startVertex = static_cast<uint16_t>(outSign.vertices.size());
@@ -959,17 +1031,11 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
                 v.y = ((static_cast<float>(qy) / 2048.0f) - 1.0f) * outSign.signHalfH;
                 if (!outSign.vertices.push_back(v)) { outSign.clearRelease(); return false; }
             }
-            totalVerts += vCount;
         }
         if (!outSign.layers.push_back(ly)) { outSign.clearRelease(); return false; }
     }
 
-    if (off + static_cast<size_t>(customFiberCount) * 6U > limitOff) {
-        outSign.clearRelease();
-        return false;
-    }
-
-    buildSignFiberEmitters(outSign);
+    buildSignFiberEmitters(outSign, customFiberCount);
     for (uint16_t f = 0; f < customFiberCount; ++f) {
         const uint16_t qx = readU16LE(data + off);
         const uint16_t qy = readU16LE(data + off + 2);
@@ -1044,7 +1110,7 @@ void renderVsgVectorFrame(
     const uint16_t H = ws.height();
     const size_t pxCount = static_cast<size_t>(W) * static_cast<size_t>(H);
     std::memset(ws.body565(), 0, pxCount * sizeof(uint16_t));
-    std::memset(ws.cov8(), 0, pxCount);
+    std::memset(ws.distQ2(), 0xFF, pxCount);
 
     VsgWorkScratch* sc = ws.scratch();
     size_t projFiberCount = 0;
@@ -1316,9 +1382,8 @@ void renderVsgVectorFrame(
     const float spRaw = nowSec * 0.55f;
     const float sweepPos = (spRaw - std::floor(spRaw * (1.0f / 1.7f)) * 1.7f) - 0.35f;
     const uint16_t* body = ws.body565();
-    const uint16_t* nearCol = ws.near565();
+    const VsgNearPixel* nearCol = ws.nearCol();
     const uint8_t* distQ2 = ws.distQ2();
-    const uint8_t* cov = ws.cov8();
 
     // First compose shaded RGB565 into `body565` in-place so fiber emitters & optical bloom composite cleanly
     uint16_t* shaded = ws.body565();
@@ -1329,7 +1394,7 @@ void renderVsgVectorFrame(
             const size_t idx = rowOff + x;
             int r = 0, g = 0, b = 0;
 
-            if (cov[idx] > 0U) {
+            if (distQ2[idx] == 0U) {
                 uint8_t br, bg, bb;
                 unpack565(body[idx], br, bg, bb);
                 const int lum = static_cast<int>(br) + bg + bb;
@@ -1353,7 +1418,7 @@ void renderVsgVectorFrame(
             } else if (neonGain > 0.01f && distQ2[idx] < 112U) {
                 const float halo = static_cast<float>(kNeonHaloQ8[distQ2[idx]]) * neonScale;
                 uint8_t nr, ng, nb;
-                unpack565(nearCol[idx], nr, ng, nb);
+                unpackNearColor(nearCol[idx], nr, ng, nb);
                 r = static_cast<int>(nr * halo);
                 g = static_cast<int>(ng * halo);
                 b = static_cast<int>(nb * halo);

@@ -67,10 +67,17 @@ public:
         const uint8_t slot = m_activeSlot.load(std::memory_order_acquire) & 1U;
         return m_scenes[slot];
     }
+    void beginCore1Render() const {
+        m_renderEpoch.fetch_add(1U, std::memory_order_acq_rel);
+    }
+    void endCore1Render() const {
+        m_renderEpoch.fetch_add(1U, std::memory_order_acq_rel);
+    }
 
 private:
     SignPreemptController();
     void writeStatePod(const SignLiveStatePod& next);
+    void releaseInactiveSlotAfterFrame(uint8_t oldSlot);
     void ensureCarouselWorkerRunning();
 #if defined(ESP32) && !defined(UNIT_TEST)
     static void carouselWorkerTask(void* param);
@@ -79,6 +86,7 @@ private:
     mutable std::mutex m_core0Mutex;
     DecodedSignScene m_scenes[2];
     std::atomic<uint8_t> m_activeSlot{0};
+    mutable std::atomic<uint32_t> m_renderEpoch{0}; // Even = idle, Odd = Core 1 inside render()
 
     std::atomic<uint32_t> m_stateSeq{0}; // Even = stable, Odd = writing
     SignLiveStatePod m_statePod{};
