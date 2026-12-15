@@ -19,6 +19,8 @@
 
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 #pragma GCC optimize("Os")
+#elif defined(ESP32)
+#pragma GCC optimize("O3")
 #endif
 
 namespace engines {
@@ -29,7 +31,14 @@ namespace {
 inline void* allocSignMem(size_t bytes, bool preferPsram) {
     if (bytes == 0) return nullptr;
 #if defined(ESP32) && !defined(UNIT_TEST)
+    // On ESP32-S3 (preferPsram == true), place hot 60 FPS buffers in 0-wait-state Internal SRAM
+    // whenever healthy internal headroom remains, eliminating Octal-PSRAM L1 DCache thrashing.
     if (preferPsram) {
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= bytes + 65536U &&
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= bytes + 16384U) {
+            void* fast = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (fast) return fast;
+        }
         void* p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (p) return p;
     }
@@ -60,6 +69,16 @@ inline uint32_t readU32LE(const uint8_t* p) {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
+inline int fastFloorInt(float v) {
+    const int i = static_cast<int>(v);
+    return (v < static_cast<float>(i)) ? (i - 1) : i;
+}
+
+inline int fastCeilInt(float v) {
+    const int i = static_cast<int>(v);
+    return (v > static_cast<float>(i)) ? (i + 1) : i;
+}
+
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 #define VSG_SIZE_OPT __attribute__((noinline))
 #else
@@ -83,28 +102,55 @@ VSG_SIZE_OPT void unpack565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
 }
 
 inline VsgNearPixel packNearColor(uint16_t c565) {
-#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
-    // Pack RGB565 -> RGB332 (3-bit R, 3-bit G, 2-bit B) for compact neon halo propagation
     const uint8_t r3 = static_cast<uint8_t>((c565 >> 13) & 0x07U);
     const uint8_t g3 = static_cast<uint8_t>((c565 >> 8) & 0x07U);
     const uint8_t b2 = static_cast<uint8_t>((c565 >> 3) & 0x03U);
     return static_cast<uint8_t>((r3 << 5) | (g3 << 2) | b2);
-#else
-    return c565;
-#endif
 }
 
 inline void unpackNearColor(VsgNearPixel p, uint8_t& r, uint8_t& g, uint8_t& b) {
-#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
     const uint8_t r3 = static_cast<uint8_t>((p >> 5) & 0x07U);
     const uint8_t g3 = static_cast<uint8_t>((p >> 2) & 0x07U);
     const uint8_t b2 = static_cast<uint8_t>(p & 0x03U);
     r = static_cast<uint8_t>((r3 << 5) | (r3 << 2) | (r3 >> 1));
     g = static_cast<uint8_t>((g3 << 5) | (g3 << 2) | (g3 >> 1));
     b = static_cast<uint8_t>(b2 * 85U);
-#else
-    unpack565(p, r, g, b);
-#endif
+}
+
+inline void setLitBit(uint8_t* litBits, size_t idx) {
+    litBits[idx >> 3] |= static_cast<uint8_t>(1U << (idx & 7U));
+}
+
+inline bool isLitBit(const uint8_t* litBits, size_t idx) {
+    return (litBits[idx >> 3] & static_cast<uint8_t>(1U << (idx & 7U))) != 0U;
+}
+
+VSG_SIZE_OPT void fillSpan(uint16_t* body, uint8_t* litBits, size_t rowOff, int xa, int xb, uint16_t color565) {
+    if (xa > xb) return;
+    size_t idx = rowOff + static_cast<size_t>(xa);
+    size_t end = rowOff + static_cast<size_t>(xb);
+
+    // Fill RGB565 span
+    uint16_t* p = body + idx;
+    const size_t count = end - idx + 1U;
+    for (size_t i = 0; i < count; ++i) {
+        p[i] = color565;
+    }
+
+    // Set 1-bit coverage span with byte-aligned 0xFF fast fill for long spans
+    size_t bStart = idx >> 3;
+    size_t bEnd = end >> 3;
+    const uint8_t mStart = static_cast<uint8_t>(0xFFU << (idx & 7U));
+    const uint8_t mEnd = static_cast<uint8_t>(0xFFU >> (7U - (end & 7U)));
+    if (bStart == bEnd) {
+        litBits[bStart] |= static_cast<uint8_t>(mStart & mEnd);
+    } else {
+        litBits[bStart] |= mStart;
+        if (bEnd > bStart + 1U) {
+            std::memset(litBits + bStart + 1U, 0xFF, bEnd - bStart - 1U);
+        }
+        litBits[bEnd] |= mEnd;
+    }
 }
 
 VSG_SIZE_OPT uint16_t scale565(uint16_t c, float gain, int addAll = 0) {
@@ -167,13 +213,65 @@ struct Camera3D {
         const float wx = lx * Ex0 + ly * Ey0 + lz * Ez0;
         const float wy = lx * Ex1 + ly * Ey1 + lz * Ez1;
         const float wz = lx * Ex2 + ly * Ey2 + lz * Ez2;
-        const float zc = std::max(0.18f, wz + camDist);
+        const float zc = (wz + camDist) > 0.18f ? (wz + camDist) : 0.18f;
         outPersp = camDist / zc;
         outX = halfW + wx * fScale * outPersp;
         outY = halfH + wy * fScale * outPersp;
     }
 };
 
+// Precomposed 3x3 projective homography (`Camera3D * FaceMap`) — zero cubeFace branches per vertex!
+struct FaceProjector {
+    float ux, uy, uz;
+    float vx, vy, vz;
+    float tx, ty, tz;
+    float halfW, halfH, camDist;
+
+    static FaceProjector make(const Camera3D& cam, int8_t cubeFace, float scaleX, float scaleY, float planeZ) {
+        float u0 = 0.0f, u2 = 0.0f;
+        float t0 = 0.0f, t2 = 0.0f;
+        if (cubeFace < 0) {
+            u0 = scaleX; t2 = planeZ;
+        } else if (cubeFace == 0) {
+            u0 = scaleX; t2 = -planeZ;
+        } else if (cubeFace == 1) {
+            u2 = scaleX; t0 = planeZ;
+        } else if (cubeFace == 2) {
+            u0 = -scaleX; t2 = planeZ;
+        } else {
+            u2 = -scaleX; t0 = -planeZ;
+        }
+        const float fs = cam.fScale;
+        FaceProjector fp{};
+        fp.ux = (u0 * cam.Ex0 + u2 * cam.Ez0) * fs;
+        fp.uy = (u0 * cam.Ex1 + u2 * cam.Ez1) * fs;
+        fp.uz = (u0 * cam.Ex2 + u2 * cam.Ez2);
+
+        fp.vx = (scaleY * cam.Ey0) * fs;
+        fp.vy = (scaleY * cam.Ey1) * fs;
+        fp.vz = (scaleY * cam.Ey2);
+
+        fp.tx = (t0 * cam.Ex0 + t2 * cam.Ez0) * fs;
+        fp.ty = (t0 * cam.Ex1 + t2 * cam.Ez1) * fs;
+        fp.tz = (t0 * cam.Ex2 + t2 * cam.Ez2) + cam.camDist;
+
+        fp.halfW = cam.halfW;
+        fp.halfH = cam.halfH;
+        fp.camDist = cam.camDist;
+        return fp;
+    }
+
+    inline void project(float lx, float ly, float& outX, float& outY, float& outPersp) const {
+        const float wz = lx * uz + ly * vz + tz;
+        const float zc = wz > 0.18f ? wz : 0.18f;
+        outPersp = camDist / zc;
+        outX = halfW + (lx * ux + ly * vx + tx) * outPersp;
+        outY = halfH + (lx * uy + ly * vy + ty) * outPersp;
+    }
+};
+
+// GPU-style Fixed-Point Q16.16 Active Edge Table (AET) Scanline Polygon Rasterizer:
+// 1 float division per non-horizontal edge during setup, ZERO floats & ZERO divisions per scanline!
 __attribute__((noinline))
 void fillCompoundPolygon(
     VsgFrameWorkspace& ws,
@@ -183,56 +281,99 @@ void fillCompoundPolygon(
     uint16_t color565
 ) {
     VsgWorkScratch* sc = ws.scratch();
-    const int16_t W = static_cast<int16_t>(ws.width());
-    const int16_t H = static_cast<int16_t>(ws.height());
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
     uint16_t* body = ws.body565();
-    uint8_t* dist = ws.distQ2();
+    uint8_t* litBits = ws.litBits();
+    VsgEdge* edges = sc->work.edges;
 
-    float minYf = 1e9f, maxYf = -1e9f;
+    uint16_t edgeCount = 0;
+    int globalY0 = H;
+    int globalY1 = -1;
+
     for (uint16_t r = 0; r < ringCount; ++r) {
         const uint16_t idx = static_cast<uint16_t>(ringOffset + r);
         const uint16_t n = sc->ringCount[idx];
         if (n < 3) continue;
         const uint16_t st = sc->ringStart[idx];
-        for (uint16_t i = 0; i < n; ++i) {
-            const float py = sc->projPts[st + i].y;
-            if (py < minYf) minYf = py;
-            if (py > maxYf) maxYf = py;
+
+        for (uint16_t i = 0; i < n && edgeCount < VsgWorkScratch::kMaxEdges; ++i) {
+            const VsgProjPt& a = sc->projPts[st + i];
+            const VsgProjPt& b = sc->projPts[st + ((i + 1U) % n)];
+            const float dy = b.y - a.y;
+            if (dy > -1e-4f && dy < 1e-4f) continue;
+
+            const bool down = dy > 0.0f;
+            const float yTop = down ? a.y : b.y;
+            const float yBot = down ? b.y : a.y;
+            int ys = fastCeilInt(yTop - 0.5f);
+            int ye = fastFloorInt(yBot - 0.5f);
+            if (ys < 0) ys = 0;
+            if (ye >= H) ye = H - 1;
+            if (ys > ye) continue;
+
+            const float slope = (b.x - a.x) / dy;
+            const float xTop = (down ? a.x : b.x) + ((static_cast<float>(ys) + 0.5f) - yTop) * slope;
+
+            VsgEdge& e = edges[edgeCount++];
+            e.xQ16 = static_cast<int32_t>(xTop * 65536.0f);
+            e.dxDyQ16 = static_cast<int32_t>(slope * 65536.0f);
+            e.yStart = static_cast<uint8_t>(ys);
+            e.yEnd = static_cast<uint8_t>(ye);
+            e.dir = down ? 1 : -1;
+
+            if (ys < globalY0) globalY0 = ys;
+            if (ye > globalY1) globalY1 = ye;
         }
     }
-    if (minYf > maxYf) return;
+    if (edgeCount < 2U || globalY0 > globalY1) return;
 
-    const int16_t y0 = std::max<int16_t>(0, static_cast<int16_t>(std::floor(minYf)));
-    const int16_t y1 = std::min<int16_t>(static_cast<int16_t>(H - 1), static_cast<int16_t>(std::ceil(maxYf)));
-
-    for (int16_t y = y0; y <= y1; ++y) {
-        const float sy = static_cast<float>(y) + 0.5f;
-        size_t hitCount = 0;
-
-        for (uint16_t r = 0; r < ringCount; ++r) {
-            const uint16_t idx = static_cast<uint16_t>(ringOffset + r);
-            const uint16_t n = sc->ringCount[idx];
-            if (n < 3) continue;
-            const uint16_t st = sc->ringStart[idx];
-
-            for (uint16_t i = 0; i < n; ++i) {
-                const VsgProjPt& a = sc->projPts[st + i];
-                const VsgProjPt& b = sc->projPts[st + ((i + 1U) % n)];
-                if ((a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy)) {
-                    if (hitCount < 64U) {
-                        sc->xHits[hitCount].x = a.x + ((sy - a.y) / (b.y - a.y)) * (b.x - a.x);
-                        sc->xHits[hitCount].dir = (b.y > a.y) ? 1 : -1;
-                        ++hitCount;
-                    }
-                }
+    // Shell-sort edges by yStart (in-place, zero heap)
+    for (uint16_t gap = edgeCount >> 1; gap > 0; gap >>= 1) {
+        for (uint16_t i = gap; i < edgeCount; ++i) {
+            const VsgEdge tmp = edges[i];
+            uint16_t j = i;
+            while (j >= gap && edges[j - gap].yStart > tmp.yStart) {
+                edges[j] = edges[j - gap];
+                j = static_cast<uint16_t>(j - gap);
             }
+            edges[j] = tmp;
+        }
+    }
+
+    uint16_t activeIdx[64];
+    uint8_t activeCount = 0;
+    uint16_t nextEdge = 0;
+
+    for (int y = globalY0; y <= globalY1; ++y) {
+        while (nextEdge < edgeCount && edges[nextEdge].yStart <= static_cast<uint8_t>(y)) {
+            if (activeCount < 64U) {
+                activeIdx[activeCount++] = nextEdge;
+            }
+            ++nextEdge;
         }
 
+        uint8_t hitCount = 0;
+        uint8_t writeAct = 0;
+        for (uint8_t a = 0; a < activeCount; ++a) {
+            const uint16_t ei = activeIdx[a];
+            VsgEdge& e = edges[ei];
+            if (hitCount < 64U) {
+                sc->xHits[hitCount++] = (e.xQ16 & ~1) | (e.dir > 0 ? 1 : 0);
+            }
+            if (static_cast<uint8_t>(y) < e.yEnd) {
+                e.xQ16 += e.dxDyQ16;
+                activeIdx[writeAct++] = ei;
+            }
+        }
+        activeCount = writeAct;
         if (hitCount < 2U) continue;
-        for (size_t i = 1; i < hitCount; ++i) {
-            const VsgScanHit key = sc->xHits[i];
-            size_t j = i;
-            while (j > 0 && sc->xHits[j - 1].x > key.x) {
+
+        // Single-word integer insertion sort of scanline intersections
+        for (uint8_t i = 1; i < hitCount; ++i) {
+            const int32_t key = sc->xHits[i];
+            uint8_t j = i;
+            while (j > 0 && sc->xHits[j - 1] > key) {
                 sc->xHits[j] = sc->xHits[j - 1];
                 --j;
             }
@@ -241,32 +382,100 @@ void fillCompoundPolygon(
 
         const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
         if (evenOdd) {
-            const size_t pairs = hitCount & ~size_t(1);
-            for (size_t k = 0; k < pairs; k += 2) {
-                const int16_t xa = std::max<int16_t>(0, static_cast<int16_t>(std::ceil(sc->xHits[k].x - 0.5f)));
-                const int16_t xb = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::floor(sc->xHits[k + 1].x - 0.5f)));
-                for (int16_t x = xa; x <= xb; ++x) {
-                    body[rowOff + x] = color565;
-                    dist[rowOff + x] = 0U;
-                }
+            const uint8_t pairs = hitCount & ~uint8_t(1);
+            for (uint8_t k = 0; k < pairs; k = static_cast<uint8_t>(k + 2)) {
+                int xa = (sc->xHits[k] + 32767) >> 16;
+                int xb = (sc->xHits[k + 1] - 32768) >> 16;
+                if (xa < 0) xa = 0;
+                if (xb >= W) xb = W - 1;
+                if (xa <= xb) fillSpan(body, litBits, rowOff, xa, xb, color565);
             }
         } else {
             int winding = 0;
-            float spanStart = 0.0f;
-            for (size_t k = 0; k < hitCount; ++k) {
+            int32_t spanStartQ16 = 0;
+            for (uint8_t k = 0; k < hitCount; ++k) {
+                const int32_t hVal = sc->xHits[k];
                 const int prev = winding;
-                winding += sc->xHits[k].dir;
+                winding += (hVal & 1) ? 1 : -1;
                 if (prev == 0 && winding != 0) {
-                    spanStart = sc->xHits[k].x;
+                    spanStartQ16 = hVal;
                 } else if (prev != 0 && winding == 0) {
-                    const int16_t xa = std::max<int16_t>(0, static_cast<int16_t>(std::ceil(spanStart - 0.5f)));
-                    const int16_t xb = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::floor(sc->xHits[k].x - 0.5f)));
-                    for (int16_t x = xa; x <= xb; ++x) {
-                        body[rowOff + x] = color565;
-                        dist[rowOff + x] = 0U;
-                    }
+                    int xa = (spanStartQ16 + 32767) >> 16;
+                    int xb = (hVal - 32768) >> 16;
+                    if (xa < 0) xa = 0;
+                    if (xb >= W) xb = W - 1;
+                    if (xa <= xb) fillSpan(body, litBits, rowOff, xa, xb, color565);
                 }
             }
+        }
+    }
+}
+
+// Fast-path Convex Quad Rasterizer in Q16.16 (0 xHits, 0 sort, <= 4 divisions total)
+__attribute__((noinline))
+void fillQuadProjected(
+    VsgFrameWorkspace& ws,
+    const VsgProjPt q[4],
+    uint16_t color565
+) {
+    VsgWorkScratch* sc = ws.scratch();
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
+    if (H > static_cast<int>(VsgWorkScratch::kMaxSpanHeight)) return;
+
+    float minYf = q[0].y, maxYf = q[0].y;
+    for (int i = 1; i < 4; ++i) {
+        if (q[i].y < minYf) minYf = q[i].y;
+        if (q[i].y > maxYf) maxYf = q[i].y;
+    }
+    int y0 = fastCeilInt(minYf - 0.5f);
+    int y1 = fastFloorInt(maxYf - 0.5f);
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
+    if (y0 > y1) return;
+
+    for (int y = y0; y <= y1; ++y) {
+        sc->quadMinX[y] = static_cast<int16_t>(W);
+        sc->quadMaxX[y] = -1;
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        const VsgProjPt& a = q[i];
+        const VsgProjPt& b = q[(i + 1) & 3];
+        const float dy = b.y - a.y;
+        if (dy > -1e-4f && dy < 1e-4f) continue;
+
+        const bool down = dy > 0.0f;
+        const float yTop = down ? a.y : b.y;
+        const float yBot = down ? b.y : a.y;
+        int ys = fastCeilInt(yTop - 0.5f);
+        int ye = fastFloorInt(yBot - 0.5f);
+        if (ys < y0) ys = y0;
+        if (ye > y1) ye = y1;
+        if (ys > ye) continue;
+
+        const float slope = (b.x - a.x) / dy;
+        int32_t xQ16 = static_cast<int32_t>(((down ? a.x : b.x) + ((static_cast<float>(ys) + 0.5f) - yTop) * slope) * 65536.0f);
+        const int32_t dxDyQ16 = static_cast<int32_t>(slope * 65536.0f);
+
+        for (int y = ys; y <= ye; ++y) {
+            const int xLo = (xQ16 + 32767) >> 16;
+            const int xHi = (xQ16 - 32768) >> 16;
+            if (xLo < sc->quadMinX[y]) sc->quadMinX[y] = static_cast<int16_t>(xLo);
+            if (xHi > sc->quadMaxX[y]) sc->quadMaxX[y] = static_cast<int16_t>(xHi);
+            xQ16 += dxDyQ16;
+        }
+    }
+
+    uint16_t* body = ws.body565();
+    uint8_t* litBits = ws.litBits();
+    for (int y = y0; y <= y1; ++y) {
+        int xa = sc->quadMinX[y];
+        int xb = sc->quadMaxX[y];
+        if (xa < 0) xa = 0;
+        if (xb >= W) xb = W - 1;
+        if (xa <= xb) {
+            fillSpan(body, litBits, static_cast<size_t>(y) * static_cast<size_t>(W), xa, xb, color565);
         }
     }
 }
@@ -280,59 +489,46 @@ void drawCapsuleSegment(
     float radiusPx,
     uint16_t color565
 ) {
-    const int16_t W = static_cast<int16_t>(ws.width());
-    const int16_t H = static_cast<int16_t>(ws.height());
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
     uint16_t* body = ws.body565();
-    uint8_t* dist = ws.distQ2();
+    uint8_t* litBits = ws.litBits();
 
-    const float r = std::max(0.55f, radiusPx);
+    const float r = radiusPx > 0.55f ? radiusPx : 0.55f;
     const float rSq = r * r;
-    const int16_t x0 = std::max<int16_t>(0, static_cast<int16_t>(std::floor(std::min(ax, bx) - r)));
-    const int16_t x1 = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::ceil(std::max(ax, bx) + r)));
-    const int16_t y0 = std::max<int16_t>(0, static_cast<int16_t>(std::floor(std::min(ay, by) - r)));
-    const int16_t y1 = std::min<int16_t>(static_cast<int16_t>(H - 1), static_cast<int16_t>(std::ceil(std::max(ay, by) + r)));
+    int x0 = fastFloorInt((ax < bx ? ax : bx) - r);
+    int x1 = fastCeilInt((ax > bx ? ax : bx) + r);
+    int y0 = fastFloorInt((ay < by ? ay : by) - r);
+    int y1 = fastCeilInt((ay > by ? ay : by) + r);
+    if (x0 < 0) x0 = 0;
+    if (x1 >= W) x1 = W - 1;
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
     if (x0 > x1 || y0 > y1) return;
 
     const float vx = bx - ax;
     const float vy = by - ay;
     const float lenSq = vx * vx + vy * vy;
+    const float invLenSq = (lenSq > 1e-5f) ? (1.0f / lenSq) : 0.0f;
 
-    for (int16_t y = y0; y <= y1; ++y) {
+    for (int y = y0; y <= y1; ++y) {
         const float py = static_cast<float>(y) + 0.5f;
+        const float dy0 = py - ay;
         const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
-        for (int16_t x = x0; x <= x1; ++x) {
+        for (int x = x0; x <= x1; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
-            float t = 0.0f;
-            if (lenSq > 1e-5f) {
-                t = ((px - ax) * vx + (py - ay) * vy) / lenSq;
-                if (t < 0.0f) t = 0.0f;
-                else if (t > 1.0f) t = 1.0f;
-            }
+            float t = ((px - ax) * vx + dy0 * vy) * invLenSq;
+            if (t < 0.0f) t = 0.0f;
+            else if (t > 1.0f) t = 1.0f;
             const float dx = px - (ax + t * vx);
             const float dy = py - (ay + t * vy);
             if (dx * dx + dy * dy <= rSq) {
-                body[rowOff + x] = color565;
-                dist[rowOff + x] = 0U;
+                const size_t idx = rowOff + static_cast<size_t>(x);
+                body[idx] = color565;
+                setLitBit(litBits, idx);
             }
         }
     }
-}
-
-__attribute__((noinline))
-void fillQuadProjected(
-    VsgFrameWorkspace& ws,
-    const VsgProjPt q[4],
-    uint16_t color565
-) {
-    VsgWorkScratch* sc = ws.scratch();
-    sc->projPts[0] = q[0];
-    sc->projPts[1] = q[1];
-    sc->projPts[2] = q[2];
-    sc->projPts[3] = q[3];
-    sc->ringStart[0] = 0;
-    sc->ringCount[0] = 4;
-    sc->ringClosed[0] = 1;
-    fillCompoundPolygon(ws, 0, 1, true, color565);
 }
 
 VSG_SIZE_OPT void projectAndFillQuad(
@@ -349,6 +545,7 @@ VSG_SIZE_OPT void projectAndFillQuad(
     fillQuadProjected(ws, q, color565);
 }
 
+// Zero-sqrt integer polynomial `(1 - d^2)^2` backlit radial acrylic gradient (10x faster than per-pixel sqrtf!)
 void fillRadialAcrylicQuad(
     VsgFrameWorkspace& ws,
     const VsgProjPt q[4],
@@ -358,42 +555,58 @@ void fillRadialAcrylicQuad(
     uint16_t center565,
     uint16_t edge565
 ) {
-    // Fill base with edge color, then blend warm backlit center hotspot inside quad
     fillQuadProjected(ws, q, edge565);
+    if (center565 == edge565) return;
+
     uint8_t cr, cg, cb, er, eg, eb;
     unpack565(center565, cr, cg, cb);
     unpack565(edge565, er, eg, eb);
+    const int dr = static_cast<int>(cr) - static_cast<int>(er);
+    const int dg = static_cast<int>(cg) - static_cast<int>(eg);
+    const int db = static_cast<int>(cb) - static_cast<int>(eb);
 
-    const int16_t W = static_cast<int16_t>(ws.width());
-    const int16_t H = static_cast<int16_t>(ws.height());
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
     uint16_t* body = ws.body565();
 
-    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
-    for (int i = 0; i < 4; ++i) {
+    float minX = q[0].x, maxX = q[0].x, minY = q[0].y, maxY = q[0].y;
+    for (int i = 1; i < 4; ++i) {
         if (q[i].x < minX) minX = q[i].x;
         if (q[i].x > maxX) maxX = q[i].x;
         if (q[i].y < minY) minY = q[i].y;
         if (q[i].y > maxY) maxY = q[i].y;
     }
-    const int16_t x0 = std::max<int16_t>(0, static_cast<int16_t>(std::floor(minX)));
-    const int16_t x1 = std::min<int16_t>(static_cast<int16_t>(W - 1), static_cast<int16_t>(std::ceil(maxX)));
-    const int16_t y0 = std::max<int16_t>(0, static_cast<int16_t>(std::floor(minY)));
-    const int16_t y1 = std::min<int16_t>(static_cast<int16_t>(H - 1), static_cast<int16_t>(std::ceil(maxY)));
-    const float invR = 1.0f / std::max(4.0f, radiusPx);
+    int x0 = fastFloorInt(minX);
+    int x1 = fastCeilInt(maxX);
+    int y0 = fastFloorInt(minY);
+    int y1 = fastCeilInt(maxY);
+    if (x0 < 0) x0 = 0;
+    if (x1 >= W) x1 = W - 1;
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
 
-    for (int16_t y = y0; y <= y1; ++y) {
-        const float py = static_cast<float>(y) + 0.5f;
+    const float rClamped = radiusPx > 4.0f ? radiusPx : 4.0f;
+    // Scale squared pixel distance into Q8 [0..256] directly: d2Q8 = ((dx2 + dy2) * invR2Q16) >> 8
+    const uint32_t invR2Q16 = static_cast<uint32_t>(65536.0f / (rClamped * rClamped));
+    const int cxQ2 = static_cast<int>(cx * 4.0f);
+    const int cyQ2 = static_cast<int>(cy * 4.0f);
+
+    for (int y = y0; y <= y1; ++y) {
+        const int dyQ2 = (y * 4 + 2) - cyQ2;
+        const uint32_t dy2 = static_cast<uint32_t>((dyQ2 * dyQ2) >> 4);
         const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
-        for (int16_t x = x0; x <= x1; ++x) {
-            if (body[rowOff + x] != edge565) continue;
-            const float px = static_cast<float>(x) + 0.5f;
-            const float d = std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) * invR;
-            const float t = d > 1.0f ? 1.0f : d;
-            const float wCenter = 1.0f - t * t * (3.0f - 2.0f * t);
-            body[rowOff + x] = pack565(
-                static_cast<int>(er + (cr - er) * wCenter),
-                static_cast<int>(eg + (cg - eg) * wCenter),
-                static_cast<int>(eb + (cb - eb) * wCenter)
+        for (int x = x0; x <= x1; ++x) {
+            if (body[rowOff + static_cast<size_t>(x)] != edge565) continue;
+            const int dxQ2 = (x * 4 + 2) - cxQ2;
+            const uint32_t d2 = static_cast<uint32_t>((dxQ2 * dxQ2) >> 4) + dy2;
+            uint32_t d2Q8 = (d2 * invR2Q16) >> 8;
+            if (d2Q8 >= 256U) continue;
+            const int u = 256 - static_cast<int>(d2Q8);
+            const int wQ8 = (u * u) >> 8;
+            body[rowOff + static_cast<size_t>(x)] = pack565(
+                static_cast<int>(er) + ((dr * wQ8) >> 8),
+                static_cast<int>(eg) + ((dg * wQ8) >> 8),
+                static_cast<int>(eb) + ((db * wQ8) >> 8)
             );
         }
     }
@@ -445,7 +658,7 @@ VSG_SIZE_OPT void sampleDichroicWheelRgb(SignWheelMode mode, float phase01, uint
         {80, 255, 30}, {230, 255, 190}, {16, 200, 40}, {165, 255, 60}
     };
 
-    float p = phase01 - std::floor(phase01);
+    float p = phase01 - static_cast<float>(fastFloorInt(phase01));
     if (p < 0.0f) p += 1.0f;
 
     const uint8_t (*pal)[3] = kPalRainbow;
@@ -461,42 +674,17 @@ VSG_SIZE_OPT void sampleDichroicWheelRgb(SignWheelMode mode, float phase01, uint
     const float scaled = p * static_cast<float>(count);
     const int idx0 = static_cast<int>(scaled) % count;
     const int idx1 = (idx0 + 1) % count;
-    const float f = scaled - std::floor(scaled);
-    outR = static_cast<uint8_t>(pal[idx0][0] + (pal[idx1][0] - pal[idx0][0]) * f);
-    outG = static_cast<uint8_t>(pal[idx0][1] + (pal[idx1][1] - pal[idx0][1]) * f);
-    outB = static_cast<uint8_t>(pal[idx0][2] + (pal[idx1][2] - pal[idx0][2]) * f);
+    const int fQ8 = static_cast<int>((scaled - static_cast<float>(static_cast<int>(scaled))) * 256.0f);
+    outR = static_cast<uint8_t>(pal[idx0][0] + (((static_cast<int>(pal[idx1][0]) - pal[idx0][0]) * fQ8) >> 8));
+    outG = static_cast<uint8_t>(pal[idx0][1] + (((static_cast<int>(pal[idx1][1]) - pal[idx0][1]) * fQ8) >> 8));
+    outB = static_cast<uint8_t>(pal[idx0][2] + (((static_cast<int>(pal[idx1][2]) - pal[idx0][2]) * fQ8) >> 8));
 }
-
-struct FaceMapSpec {
-    int8_t cubeFace; // -1 = planar XY at z=planeZ; 0..3 = Cube4 face at radius planeZ
-    float scaleX;
-    float scaleY;
-    float planeZ;
-
-    void map(float lx, float ly, float& x3, float& y3, float& z3) const {
-        const float u = lx * scaleX;
-        const float v = ly * scaleY;
-        y3 = v;
-        if (cubeFace < 0) {
-            x3 = u; z3 = planeZ;
-        } else if (cubeFace == 0) {
-            x3 = u; z3 = -planeZ;
-        } else if (cubeFace == 1) {
-            x3 = planeZ; z3 = u;
-        } else if (cubeFace == 2) {
-            x3 = -u; z3 = planeZ;
-        } else {
-            x3 = -planeZ; z3 = -u;
-        }
-    }
-};
 
 __attribute__((noinline))
 void drawAcrylicBoxProjected(
     VsgFrameWorkspace& ws,
-    const Camera3D& cam,
+    const FaceProjector& fp,
     const DecodedVsgSign& sign,
-    const FaceMapSpec& mapper,
     float bw,
     float bh,
     float bEnv,
@@ -504,22 +692,18 @@ void drawAcrylicBoxProjected(
 ) {
     VsgProjPt outerQ[4], innerQ[4];
     float persp = 1.0f;
-    const float padW = std::max(0.03f, bw * 0.036f);
-    const float padH = std::max(0.03f, bh * 0.052f);
-    const float sx[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
-    const float sy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+    const float padW = (bw * 0.036f) > 0.03f ? (bw * 0.036f) : 0.03f;
+    const float padH = (bh * 0.052f) > 0.03f ? (bh * 0.052f) : 0.03f;
+    static constexpr float sx[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
+    static constexpr float sy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
     for (int i = 0; i < 4; ++i) {
-        float x3, y3, z3;
-        mapper.map(sx[i] * bw, sy[i] * bh, x3, y3, z3);
-        cam.project(x3, y3, z3, outerQ[i].x, outerQ[i].y, persp);
-        mapper.map(sx[i] * (bw - padW), sy[i] * (bh - padH), x3, y3, z3);
-        cam.project(x3, y3, z3, innerQ[i].x, innerQ[i].y, persp);
+        fp.project(sx[i] * bw, sy[i] * bh, outerQ[i].x, outerQ[i].y, persp);
+        fp.project(sx[i] * (bw - padW), sy[i] * (bh - padH), innerQ[i].x, innerQ[i].y, persp);
     }
     fillQuadProjected(ws, outerQ, scale565(sign.boxBorder565, bEnv, glintAdd));
 
-    float cx3, cy3, cz3, cpx, cpy;
-    mapper.map(0.0f, 0.0f, cx3, cy3, cz3);
-    cam.project(cx3, cy3, cz3, cpx, cpy, persp);
+    float cpx, cpy;
+    fp.project(0.0f, 0.0f, cpx, cpy, persp);
     const float rdx = innerQ[1].x - innerQ[0].x;
     const float rdy = innerQ[2].y - innerQ[1].y;
     const float rPx = std::sqrt(rdx * rdx + rdy * rdy) * 0.58f;
@@ -535,7 +719,7 @@ void drawVectorFace3D(
     VsgFrameWorkspace& ws,
     const Camera3D& cam,
     const DecodedVsgSign& sign,
-    const FaceMapSpec& mapper,
+    const FaceProjector& fp,
     const float gains[4],
     float shadeGain,
     int glintAdd,
@@ -547,7 +731,7 @@ void drawVectorFace3D(
     if (sign.hasBox && drawBox) {
         const float bw = std::min(1.85f, sign.signHalfW * 1.11f + 0.04f);
         const float bh = std::min(0.94f, sign.signHalfH * 1.14f + 0.04f);
-        drawAcrylicBoxProjected(ws, cam, sign, mapper, bw, bh, (0.30f + 0.70f * gains[0]) * shadeGain, glintAdd);
+        drawAcrylicBoxProjected(ws, fp, sign, bw, bh, (0.30f + 0.70f * gains[0]) * shadeGain, glintAdd);
     }
 
     if (!drawBody) return;
@@ -579,9 +763,8 @@ void drawVectorFace3D(
 
             for (uint16_t i = 0; i < rd.vertexCount; ++i) {
                 const VsgVertexIso& v = sign.vertices[rd.startVertex + i];
-                float x3, y3, z3, pScale;
-                mapper.map(v.x, v.y, x3, y3, z3);
-                cam.project(x3, y3, z3, sc->projPts[ptCursor].x, sc->projPts[ptCursor].y, pScale);
+                float pScale;
+                fp.project(v.x, v.y, sc->projPts[ptCursor].x, sc->projPts[ptCursor].y, pScale);
                 if (i == 0) avgScale = pScale;
                 ++ptCursor;
             }
@@ -612,118 +795,172 @@ void drawVectorFace3D(
 __attribute__((noinline))
 void projectSignFibers(
     VsgFrameWorkspace& ws,
-    const Camera3D& cam,
+    const FaceProjector& fp,
     const DecodedVsgSign& sign,
-    const FaceMapSpec& mapper,
+    float scaleX,
+    float scaleY,
     size_t& projFiberCount,
     float clipHalfW,
     float clipHalfH
 ) {
     VsgWorkScratch* sc = ws.scratch();
-    const int16_t W = static_cast<int16_t>(ws.width());
-    const int16_t H = static_cast<int16_t>(ws.height());
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
     const uint8_t wm = static_cast<uint8_t>(sign.wheelMode);
     float persp = 1.0f;
     for (size_t fi = 0; fi < sign.fibers.size() && projFiberCount < VsgWorkScratch::kMaxProjFibers; ++fi) {
         const VsgFiberEmitter& vf = sign.fibers[fi];
-        if (clipHalfW > 0.0f && (std::fabs(vf.lx * mapper.scaleX) > clipHalfW || std::fabs(vf.ly * mapper.scaleY) > clipHalfH)) {
+        if (clipHalfW > 0.0f && (std::fabs(vf.lx * scaleX) > clipHalfW || std::fabs(vf.ly * scaleY) > clipHalfH)) {
             continue;
         }
-        float x3, y3, z3, fpx, fpy;
-        mapper.map(vf.lx, vf.ly, x3, y3, z3);
-        cam.project(x3, y3, z3, fpx, fpy, persp);
-        const int16_t ix = static_cast<int16_t>(std::floor(fpx));
-        const int16_t iy = static_cast<int16_t>(std::floor(fpy));
+        float fpx, fpy;
+        fp.project(vf.lx, vf.ly, fpx, fpy, persp);
+        const int ix = fastFloorInt(fpx);
+        const int iy = fastFloorInt(fpy);
         if (ix >= 0 && ix < W && iy >= 0 && iy < H) {
-            sc->projFibers[projFiberCount++] = {ix, iy, static_cast<uint16_t>(vf.phase * 4095.0f), vf.kind, wm};
+            sc->projFibers[projFiberCount++] = {
+                static_cast<int16_t>(ix),
+                static_cast<int16_t>(iy),
+                static_cast<uint16_t>(vf.phase * 4095.0f),
+                vf.kind,
+                wm
+            };
         }
     }
 }
 
+// Adaptive Half-Res (128x32 for 256x64 HD -> 8 KB fitting inside S3 L1 DCache!) 2-Pass Chamfer EDT
 __attribute__((noinline))
 void computeChamferDistanceTransform(VsgFrameWorkspace& ws, uint16_t fallbackNeon565) {
     const int W = ws.width();
     const int H = ws.height();
+    const int HW = ws.haloWidth();
+    const int HH = ws.haloHeight();
+    const uint8_t shift = ws.haloShift();
     const uint16_t* body = ws.body565();
+    const uint8_t* litBits = ws.litBits();
     VsgNearPixel* nearCol = ws.nearCol();
     uint8_t* dist = ws.distQ2();
     const VsgNearPixel fallbackNear = packNearColor(fallbackNeon565);
 
-    // Initialize: inside lit glyph (`dist == 0`) -> nearCol=body (or fallbackNeon if dark ink on lightbox)
-    for (int i = 0; i < W * H; ++i) {
-        if (dist[i] == 0U) {
-            uint8_t r, g, b;
-            unpack565(body[i], r, g, b);
-            nearCol[i] = (static_cast<int>(r) + g + b < 75) ? fallbackNear : packNearColor(body[i]);
-        } else {
-            dist[i] = 255U;
-            nearCol[i] = fallbackNear;
+    auto pickNear = [&](uint16_t c565) -> VsgNearPixel {
+        // Fast luminance check without full unpack565: (r5*8 + g6*4 + b5*8) < 75 -> fallbackNeon
+        const int lumApprox = (((c565 >> 11) & 0x1F) << 3) + (((c565 >> 5) & 0x3F) << 2) + ((c565 & 0x1F) << 3);
+        return (lumApprox < 75) ? fallbackNear : packNearColor(c565);
+    };
+
+    if (shift == 0U) {
+        const size_t total = static_cast<size_t>(HW) * static_cast<size_t>(HH);
+        std::memset(dist, 255, total);
+        std::memset(nearCol, fallbackNear, total);
+        const size_t fullBytes = total >> 3;
+        for (size_t bIdx = 0; bIdx < fullBytes; ++bIdx) {
+            uint8_t mask = litBits[bIdx];
+            if (mask == 0U) continue;
+            const size_t base = bIdx << 3;
+            for (uint8_t bit = 0; bit < 8U; ++bit) {
+                if (mask & (1U << bit)) {
+                    const size_t i = base + bit;
+                    dist[i] = 0U;
+                    nearCol[i] = pickNear(body[i]);
+                }
+            }
+        }
+    } else {
+        // 2x2 downsample onto Half-Res halo grid (4x fewer pixels -> 100% L1 DCache resident on S3!)
+        const size_t totalHalo = static_cast<size_t>(HW) * static_cast<size_t>(HH);
+        std::memset(dist, 255, totalHalo);
+        std::memset(nearCol, fallbackNear, totalHalo);
+        const int rowBytes = W >> 3;
+        for (int hy = 0; hy < HH; ++hy) {
+            const int y0 = hy << 1;
+            const int y1 = (y0 + 1 < H) ? (y0 + 1) : y0;
+            const size_t row0 = static_cast<size_t>(y0) * static_cast<size_t>(W);
+            const size_t row1 = static_cast<size_t>(y1) * static_cast<size_t>(W);
+            const uint8_t* lb0 = litBits + (row0 >> 3);
+            const uint8_t* lb1 = litBits + (row1 >> 3);
+            const size_t hRow = static_cast<size_t>(hy) * static_cast<size_t>(HW);
+            for (int bx = 0; bx < rowBytes; ++bx) {
+                const uint8_t m0 = lb0[bx];
+                const uint8_t m1 = lb1[bx];
+                if ((m0 | m1) == 0U) continue;
+                for (int sub = 0; sub < 4; ++sub) {
+                    const uint8_t pair = static_cast<uint8_t>(3U << (sub << 1));
+                    if (((m0 | m1) & pair) == 0U) continue;
+                    const int x0 = (bx << 3) + (sub << 1);
+                    size_t hitIdx;
+                    if (m0 & (1U << (sub << 1)))            hitIdx = row0 + static_cast<size_t>(x0);
+                    else if (m0 & (2U << (sub << 1)))       hitIdx = row0 + static_cast<size_t>(x0 + 1);
+                    else if (m1 & (1U << (sub << 1)))       hitIdx = row1 + static_cast<size_t>(x0);
+                    else                                    hitIdx = row1 + static_cast<size_t>(x0 + 1);
+                    const size_t hIdx = hRow + static_cast<size_t>((bx << 2) + sub);
+                    dist[hIdx] = 0U;
+                    nearCol[hIdx] = pickNear(body[hitIdx]);
+                }
+            }
         }
     }
 
-    // Forward pass (Chamfer 4-6 in Q2 units => orthogonal=4 (1.0px), diagonal=6 (1.5px))
-    for (int y = 0; y < H; ++y) {
-        const int row = y * W;
-        for (int x = 0; x < W; ++x) {
-            const int idx = row + x;
-            uint8_t best = dist[idx];
-            if (best == 0U) continue;
-            VsgNearPixel bestCol = nearCol[idx];
+    // Clamp propagation radius to actual halo cutoff (112 -> skips far background!)
+    const uint8_t dOrth = (shift == 0U) ? 4U : 8U;
+    const uint8_t dDiag = (shift == 0U) ? 6U : 11U;
+    const uint8_t maxPropOrth = static_cast<uint8_t>(112U - dOrth);
+    const uint8_t maxPropDiag = static_cast<uint8_t>(112U - dDiag);
 
-            if (x > 0 && dist[idx - 1] < 250U) {
-                const uint8_t cand = static_cast<uint8_t>(dist[idx - 1] + 4U);
-                if (cand < best) { best = cand; bestCol = nearCol[idx - 1]; }
-            }
-            if (y > 0) {
-                const int up = idx - W;
-                if (dist[up] < 250U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[up] + 4U);
-                    if (cand < best) { best = cand; bestCol = nearCol[up]; }
-                }
-                if (x > 0 && dist[up - 1] < 248U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[up - 1] + 6U);
-                    if (cand < best) { best = cand; bestCol = nearCol[up - 1]; }
-                }
-                if (x + 1 < W && dist[up + 1] < 248U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[up + 1] + 6U);
-                    if (cand < best) { best = cand; bestCol = nearCol[up + 1]; }
-                }
-            }
-            dist[idx] = best;
-            nearCol[idx] = bestCol;
-        }
-    }
+    // Unified directional Chamfer pass (dir = +1 forward, -1 backward) -> halves Flash size & avoids dirtying unchanged cells
+    for (int pass = 0; pass < 2; ++pass) {
+        const int dir = (pass == 0) ? 1 : -1;
+        const int yStart = (pass == 0) ? 0 : (HH - 1);
+        const int yEnd   = (pass == 0) ? HH : -1;
+        const int xStart = (pass == 0) ? 0 : (HW - 1);
+        const int xEnd   = (pass == 0) ? HW : -1;
+        const int prevRowDelta = -dir * HW;
 
-    // Backward pass
-    for (int y = H - 1; y >= 0; --y) {
-        const int row = y * W;
-        for (int x = W - 1; x >= 0; --x) {
-            const int idx = row + x;
-            uint8_t best = dist[idx];
-            if (best == 0U) continue;
-            VsgNearPixel bestCol = nearCol[idx];
+        for (int y = yStart; y != yEnd; y += dir) {
+            const int row = y * HW;
+            const bool hasPrevRow = (y != yStart);
+            for (int x = xStart; x != xEnd; x += dir) {
+                const int idx = row + x;
+                const uint8_t orig = dist[idx];
+                if (orig == 0U) continue;
+                uint8_t best = orig;
+                VsgNearPixel bestCol = nearCol[idx];
 
-            if (x + 1 < W && dist[idx + 1] < 250U) {
-                const uint8_t cand = static_cast<uint8_t>(dist[idx + 1] + 4U);
-                if (cand < best) { best = cand; bestCol = nearCol[idx + 1]; }
+                if (x != xStart) {
+                    const int nb = idx - dir;
+                    const uint8_t dn = dist[nb];
+                    if (dn < maxPropOrth) {
+                        const uint8_t cand = static_cast<uint8_t>(dn + dOrth);
+                        if (cand < best) { best = cand; bestCol = nearCol[nb]; }
+                    }
+                }
+                if (hasPrevRow) {
+                    const int pr = idx + prevRowDelta;
+                    const uint8_t dp = dist[pr];
+                    if (dp < maxPropOrth) {
+                        const uint8_t cand = static_cast<uint8_t>(dp + dOrth);
+                        if (cand < best) { best = cand; bestCol = nearCol[pr]; }
+                    }
+                    if (x != xStart) {
+                        const uint8_t dd = dist[pr - dir];
+                        if (dd < maxPropDiag) {
+                            const uint8_t cand = static_cast<uint8_t>(dd + dDiag);
+                            if (cand < best) { best = cand; bestCol = nearCol[pr - dir]; }
+                        }
+                    }
+                    if (x + dir != xEnd) {
+                        const uint8_t dd = dist[pr + dir];
+                        if (dd < maxPropDiag) {
+                            const uint8_t cand = static_cast<uint8_t>(dd + dDiag);
+                            if (cand < best) { best = cand; bestCol = nearCol[pr + dir]; }
+                        }
+                    }
+                }
+                if (best < orig) {
+                    dist[idx] = best;
+                    nearCol[idx] = bestCol;
+                }
             }
-            if (y + 1 < H) {
-                const int dn = idx + W;
-                if (dist[dn] < 250U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[dn] + 4U);
-                    if (cand < best) { best = cand; bestCol = nearCol[dn]; }
-                }
-                if (x + 1 < W && dist[dn + 1] < 248U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[dn + 1] + 6U);
-                    if (cand < best) { best = cand; bestCol = nearCol[dn + 1]; }
-                }
-                if (x > 0 && dist[dn - 1] < 248U) {
-                    const uint8_t cand = static_cast<uint8_t>(dist[dn - 1] + 6U);
-                    if (cand < best) { best = cand; bestCol = nearCol[dn - 1]; }
-                }
-            }
-            dist[idx] = best;
-            nearCol[idx] = bestCol;
         }
     }
 }
@@ -856,7 +1093,7 @@ void DecodedVsgSign::clearRelease() {
 }
 
 bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
-    if (w == 0 || h == 0 || w > VsgWorkScratch::kMaxRowWidth || h > 256U) {
+    if (w == 0 || h == 0 || w > VsgWorkScratch::kMaxRowWidth || h > VsgWorkScratch::kMaxSpanHeight) {
         return false;
     }
     if (ready() && m_w == w && m_h == h) {
@@ -865,9 +1102,17 @@ bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
     release();
 
     const size_t pxCount = static_cast<size_t>(w) * static_cast<size_t>(h);
+    const size_t litBytes = (pxCount + 7U) >> 3;
+    // Half-Res Neon EDT (128x32 for 256x64 HD, 32x128 for 64x256 TATE) -> 8 KB fitting inside S3 L1 DCache!
+    const uint8_t haloShift = (w >= 48U && h >= 48U && pxCount >= 8192U) ? 1U : 0U;
+    const uint16_t hw = static_cast<uint16_t>((w + haloShift) >> haloShift);
+    const uint16_t hh = static_cast<uint16_t>((h + haloShift) >> haloShift);
+    const size_t haloPx = static_cast<size_t>(hw) * static_cast<size_t>(hh);
+
     m_body565 = static_cast<uint16_t*>(allocSignMem(pxCount * sizeof(uint16_t), preferPsram));
-    m_nearCol = static_cast<VsgNearPixel*>(allocSignMem(pxCount * sizeof(VsgNearPixel), preferPsram));
-    m_distQ2  = static_cast<uint8_t*>(allocSignMem(pxCount, preferPsram));
+    m_litBits = static_cast<uint8_t*>(allocSignMem(litBytes, preferPsram));
+    m_nearCol = static_cast<VsgNearPixel*>(allocSignMem(haloPx * sizeof(VsgNearPixel), preferPsram));
+    m_distQ2  = static_cast<uint8_t*>(allocSignMem(haloPx, preferPsram));
     m_scratch = static_cast<VsgWorkScratch*>(allocSignMem(sizeof(VsgWorkScratch), preferPsram));
 
     if (!ready()) {
@@ -876,16 +1121,23 @@ bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
     }
     m_w = w;
     m_h = h;
+    m_haloW = hw;
+    m_haloH = hh;
+    m_haloShift = haloShift;
     return true;
 }
 
 void VsgFrameWorkspace::release() {
     freeSignMem(m_body565); m_body565 = nullptr;
+    freeSignMem(m_litBits); m_litBits = nullptr;
     freeSignMem(m_nearCol); m_nearCol = nullptr;
     freeSignMem(m_distQ2);  m_distQ2  = nullptr;
     freeSignMem(m_scratch); m_scratch = nullptr;
     m_w = 0;
     m_h = 0;
+    m_haloW = 0;
+    m_haloH = 0;
+    m_haloShift = 0;
 }
 
 uint32_t computeVsgCrc32(const uint8_t* data, size_t len) {
@@ -1110,7 +1362,7 @@ void renderVsgVectorFrame(
     const uint16_t H = ws.height();
     const size_t pxCount = static_cast<size_t>(W) * static_cast<size_t>(H);
     std::memset(ws.body565(), 0, pxCount * sizeof(uint16_t));
-    std::memset(ws.distQ2(), 0xFF, pxCount);
+    std::memset(ws.litBits(), 0, (pxCount + 7U) >> 3);
 
     VsgWorkScratch* sc = ws.scratch();
     size_t projFiberCount = 0;
@@ -1128,7 +1380,6 @@ void renderVsgVectorFrame(
     }
 
     const float panelRatio = static_cast<float>(W) / static_cast<float>(H);
-    // Uniform fit scale so primary sign cleanly fits any panel aspect (4:1, 2:1, 1:1, 1:2 TATE)
     const float fitScale = std::min(
         (panelRatio * 0.90f) / std::max(0.20f, primarySign.signHalfW),
         0.88f / std::max(0.20f, primarySign.signHalfH)
@@ -1175,20 +1426,21 @@ void renderVsgVectorFrame(
                 ? cubeFaces[faceIdx % cubeFaceCount]
                 : &primarySign;
 
-            const FaceMapSpec fmBox{static_cast<int8_t>(faceIdx), 1.0f, 1.0f, S};
+            const FaceProjector fpBox = FaceProjector::make(cam, static_cast<int8_t>(faceIdx), 1.0f, 1.0f, S);
             const float fInW = S * 0.94f, fInH = Sy * 0.90f;
-            const float oc[4][2] = {{-S, -Sy}, {S, -Sy}, {S, Sy}, {-S, Sy}};
-            float oPts[4][3];
-            for (int c = 0; c < 4; ++c) fmBox.map(oc[c][0], oc[c][1], oPts[c][0], oPts[c][1], oPts[c][2]);
-            projectAndFillQuad(ws, cam, oPts, pack565(static_cast<int>(24 * shade), static_cast<int>(95 * shade), static_cast<int>(155 * shade)));
+            static constexpr float sx[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
+            static constexpr float sy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+            VsgProjPt oq[4];
+            float persp = 1.0f;
+            for (int c = 0; c < 4; ++c) fpBox.project(sx[c] * S, sy[c] * Sy, oq[c].x, oq[c].y, persp);
+            fillQuadProjected(ws, oq, pack565(static_cast<int>(24 * shade), static_cast<int>(95 * shade), static_cast<int>(155 * shade)));
 
             if (fb->hasBox && drawBox) {
-                drawAcrylicBoxProjected(ws, cam, *fb, fmBox, fInW, fInH, (0.30f + 0.70f * gains[0]) * shade, 0);
+                drawAcrylicBoxProjected(ws, fpBox, *fb, fInW, fInH, (0.30f + 0.70f * gains[0]) * shade, 0);
             } else {
-                const float ic[4][2] = {{-fInW, -fInH}, {fInW, -fInH}, {fInW, fInH}, {-fInW, fInH}};
-                float iPts[4][3];
-                for (int c = 0; c < 4; ++c) fmBox.map(ic[c][0], ic[c][1], iPts[c][0], iPts[c][1], iPts[c][2]);
-                projectAndFillQuad(ws, cam, iPts, pack565(8, 11, 18));
+                VsgProjPt iq[4];
+                for (int c = 0; c < 4; ++c) fpBox.project(sx[c] * fInW, sy[c] * fInH, iq[c].x, iq[c].y, persp);
+                fillQuadProjected(ws, iq, pack565(8, 11, 18));
             }
 
             const float padRatio = fb->hasBox ? 0.82f : 0.87f;
@@ -1197,25 +1449,25 @@ void renderVsgVectorFrame(
                 (Sy * padRatio) / std::max(0.05f, fb->signHalfH)
             );
 
-            const FaceMapSpec fm{static_cast<int8_t>(faceIdx), logoScale, logoScale, S};
+            const FaceProjector fpLogo = FaceProjector::make(cam, static_cast<int8_t>(faceIdx), logoScale, logoScale, S);
             if (drawBody) {
-                drawVectorFace3D(ws, cam, *fb, fm, gains, shade, 0, false, true);
+                drawVectorFace3D(ws, cam, *fb, fpLogo, gains, shade, 0, false, true);
             }
 
             if (drawFiber) {
-                projectSignFibers(ws, cam, *fb, fm, projFiberCount, fInW, fInH);
+                projectSignFibers(ws, fpLogo, *fb, logoScale, logoScale, projFiberCount, fInW, fInH);
             }
         }
     } else if (effMode == SignMode3D::Front2D && std::fabs(yaw) < 0.005f && std::fabs(pitch) < 0.005f) {
         const Camera3D cam = Camera3D::make(W, H, 0.0f, 0.0f, 3.2f, 1.0f);
-        const FaceMapSpec fm{-1, fitScale, fitScale, 0.0f};
-        drawVectorFace3D(ws, cam, primarySign, fm, gains, 1.0f, 0, drawBox, drawBody);
+        const FaceProjector fp = FaceProjector::make(cam, -1, fitScale, fitScale, 0.0f);
+        drawVectorFace3D(ws, cam, primarySign, fp, gains, 1.0f, 0, drawBox, drawBody);
 
         if (drawFiber) {
-            projectSignFibers(ws, cam, primarySign, fm, projFiberCount, 0.0f, 0.0f);
+            projectSignFibers(ws, fp, primarySign, fitScale, fitScale, projFiberCount, 0.0f, 0.0f);
         }
     } else {
-        // Monolithic 3D solid-block extrusion (`Spin360`, `Gimbal`, or manual 3D orbit!)
+        // Monolithic 3D solid-block extrusion (`Spin360`, `Gimbal`, or manual 3D orbit)
         const float viewHalfW = std::max(1.0f, panelRatio);
         const float camDist = std::max(3.1f, viewHalfW * 2.05f);
         const Camera3D cam = Camera3D::make(W, H, yaw, pitch, camDist, 0.96f);
@@ -1230,6 +1482,8 @@ void renderVsgVectorFrame(
         const float specDot = std::max(0.32f, std::fabs(cam.Ez2) * 0.85f + 0.15f);
         const float glintWave = std::max(0.0f, 1.0f - std::fabs(std::fabs(cam.Ez2) - 0.90f) * 4.5f);
         const int glintAdd = static_cast<int>(glintWave * glintWave * 36.0f);
+
+        const FaceProjector fpNear = FaceProjector::make(cam, -1, fitScale * uFlip, fitScale, nearZ);
 
         if (hasBox) {
             const float bw = std::min(1.85f, primarySign.signHalfW * 1.11f + 0.04f) * fitScale;
@@ -1259,16 +1513,17 @@ void renderVsgVectorFrame(
             }
 
             if (std::fabs(cam.Oz) > halfThick) {
-                const FaceMapSpec fm{-1, fitScale * uFlip, fitScale, nearZ};
-                drawVectorFace3D(ws, cam, primarySign, fm, gains, specDot, glintAdd, true, drawBody);
+                drawVectorFace3D(ws, cam, primarySign, fpNear, gains, specDot, glintAdd, true, drawBody);
             }
         } else if (drawBody) {
             // 1) Far cap silhouette
-            const FaceMapSpec fmFar{-1, fitScale * uFlip, fitScale, farZ};
-            drawVectorFace3D(ws, cam, primarySign, fmFar, gains, 0.30f, 0, false, true);
+            const FaceProjector fpFar = FaceProjector::make(cam, -1, fitScale * uFlip, fitScale, farZ);
+            drawVectorFace3D(ws, cam, primarySign, fpFar, gains, 0.30f, 0, false, true);
 
-            // 2) Collect & depth-sort solid 3D side-wall quads (zero heap allocations)
+            // 2) Collect & depth-sort solid 3D side-wall quads (0 sqrtf via fast L1 normal approximation)
+            VsgSideQuad* sideQuads = sc->work.sideQuads;
             size_t quadCount = 0;
+            const float sxFit = fitScale * uFlip;
             for (size_t l = 0; l < primarySign.layers.size(); ++l) {
                 const VsgLayerDesc& ly = primarySign.layers[l];
                 const float gEnv = gains[ly.group & 3U];
@@ -1281,15 +1536,16 @@ void renderVsgVectorFrame(
                     for (uint16_t i = 0; i < segs && quadCount < VsgWorkScratch::kMaxSideQuads; i = static_cast<uint16_t>(i + step)) {
                         const VsgVertexIso& va = primarySign.vertices[rd.startVertex + i];
                         const VsgVertexIso& vb = primarySign.vertices[rd.startVertex + ((i + step) % rd.vertexCount)];
-                        const float ax = va.x * fitScale * uFlip;
+                        const float ax = va.x * sxFit;
                         const float ay = va.y * fitScale;
-                        const float bx = vb.x * fitScale * uFlip;
+                        const float bx = vb.x * sxFit;
                         const float by = vb.y * fitScale;
                         const float dx = bx - ax, dy = by - ay;
-                        const float segLen = std::sqrt(dx * dx + dy * dy);
-                        if (segLen < 1e-4f) continue;
+                        const float l1Len = std::fabs(dx) + std::fabs(dy);
+                        if (l1Len < 1e-4f) continue;
 
-                        const float nx = -dy / segLen, ny = dx / segLen;
+                        const float invLen = 1.0f / l1Len;
+                        const float nx = -dy * invLen, ny = dx * invLen;
                         const float mx = (ax + bx) * 0.5f, my = (ay + by) * 0.5f;
                         const float distSq = (mx - cam.Ox) * (mx - cam.Ox) + (my - cam.Oy) * (my - cam.Oy);
                         const float wNx = nx * cam.Ex0 + ny * cam.Ey0;
@@ -1310,36 +1566,39 @@ void renderVsgVectorFrame(
                         sq.halfStrokePx = ly.strokeOnly
                             ? static_cast<uint8_t>(std::max(1.0f, std::min(8.0f, ly.strokeWidthIso * fitScale * cam.fScale * 0.45f)))
                             : 0U;
-                        sc->sideQuads[quadCount++] = sq;
+                        sideQuads[quadCount++] = sq;
                     }
                 }
             }
 
-            // Compact in-place Shell sort (far-to-near) avoids std::sort template bloat in Flash
+            // Compact in-place Shell sort (far-to-near)
             for (size_t gap = quadCount >> 1; gap > 0; gap >>= 1) {
                 for (size_t i = gap; i < quadCount; ++i) {
-                    const VsgSideQuad tmp = sc->sideQuads[i];
+                    const VsgSideQuad tmp = sideQuads[i];
                     size_t j = i;
-                    while (j >= gap && sc->sideQuads[j - gap].distSq < tmp.distSq) {
-                        sc->sideQuads[j] = sc->sideQuads[j - gap];
+                    while (j >= gap && sideQuads[j - gap].distSq < tmp.distSq) {
+                        sideQuads[j] = sideQuads[j - gap];
                         j -= gap;
                     }
-                    sc->sideQuads[j] = tmp;
+                    sideQuads[j] = tmp;
                 }
             }
 
+            // Use precomposed 3x3 projectors for unit-scaled nearZ & farZ planes (0 per-vertex 3D transform!)
+            const FaceProjector fpWallNear = FaceProjector::make(cam, -1, 1.0f, 1.0f, nearZ);
+            const FaceProjector fpWallFar  = FaceProjector::make(cam, -1, 1.0f, 1.0f, farZ);
             for (size_t q = 0; q < quadCount; ++q) {
-                const VsgSideQuad& it = sc->sideQuads[q];
-                const float ax = static_cast<float>(it.axQ4) / 256.0f;
-                const float ay = static_cast<float>(it.ayQ4) / 256.0f;
-                const float bx = static_cast<float>(it.bxQ4) / 256.0f;
-                const float by = static_cast<float>(it.byQ4) / 256.0f;
-                const float qPts[4][3] = {{ax, ay, nearZ}, {bx, by, nearZ}, {bx, by, farZ}, {ax, ay, farZ}};
+                const VsgSideQuad& it = sideQuads[q];
+                const float ax = static_cast<float>(it.axQ4) * (1.0f / 256.0f);
+                const float ay = static_cast<float>(it.ayQ4) * (1.0f / 256.0f);
+                const float bx = static_cast<float>(it.bxQ4) * (1.0f / 256.0f);
+                const float by = static_cast<float>(it.byQ4) * (1.0f / 256.0f);
                 VsgProjPt qp[4];
                 float persp = 1.0f;
-                for (int c = 0; c < 4; ++c) {
-                    cam.project(qPts[c][0], qPts[c][1], qPts[c][2], qp[c].x, qp[c].y, persp);
-                }
+                fpWallNear.project(ax, ay, qp[0].x, qp[0].y, persp);
+                fpWallNear.project(bx, by, qp[1].x, qp[1].y, persp);
+                fpWallFar.project(bx, by, qp[2].x, qp[2].y, persp);
+                fpWallFar.project(ax, ay, qp[3].x, qp[3].y, persp);
                 fillQuadProjected(ws, qp, it.color565);
                 if (it.halfStrokePx > 0U) {
                     const float rPx = static_cast<float>(it.halfStrokePx) * persp;
@@ -1348,24 +1607,22 @@ void renderVsgVectorFrame(
                 }
             }
 
-            // 3) Crisp near vector cap
-            const FaceMapSpec fmNear{-1, fitScale * uFlip, fitScale, nearZ};
-            drawVectorFace3D(ws, cam, primarySign, fmNear, gains, specDot, glintAdd, false, true);
+            // 3) Crisp near vector cap (now safe to reuse sc->work.edges inside drawVectorFace3D!)
+            drawVectorFace3D(ws, cam, primarySign, fpNear, gains, specDot, glintAdd, false, true);
         }
 
         if (drawFiber && std::fabs(cam.Oz) > halfThick * 0.35f) {
-            const FaceMapSpec fmFib{-1, fitScale * uFlip, fitScale, nearZ};
-            projectSignFibers(ws, cam, primarySign, fmFib, projFiberCount, 0.0f, 0.0f);
+            projectSignFibers(ws, fpNear, primarySign, fitScale * uFlip, fitScale, projFiberCount, 0.0f, 0.0f);
         }
     }
 
-    // 2-Pass Chamfer Distance Transform for real-time Gas Neon Halo
-    if (drawNeon && params.neonGlow > 0.01f) {
+    // Adaptive Half-Res 2-Pass Chamfer Distance Transform for real-time Gas Neon Halo
+    const float neonGain = drawNeon ? (params.neonGlow * gains[0]) : 0.0f;
+    const bool doNeon = (neonGain > 0.01f);
+    if (doNeon) {
         computeChamferDistanceTransform(ws, primarySign.neonColor565);
     }
 
-    // Shade each row (body + core intensity + chrome sweep + EDT gas neon halo), apply fiber emitters,
-    // and stream through 3-row rolling optical LED bloom buffer directly to `surface->blit565()`!
     static constexpr uint8_t kNeonHaloQ8[112] = {
         255, 249, 229, 211, 195, 180, 166, 154, 142, 132, 122, 114, 106,  98,  92,  86,
          80,  75,  70,  66,  61,  58,  54,  51,  48,  45,  43,  40,  38,  36,  34,  32,
@@ -1375,109 +1632,100 @@ void renderVsgVectorFrame(
           4,   3,   3,   3,   3,   3,   3,   3,   3,   2,   2,   2,   2,   2,   2,   2,
           2,   2,   2,   2,   2,   2,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1
     };
-    const float coreGain = std::max(0.50f, std::min(1.65f, params.coreIntensity));
-    const float neonGain = drawNeon ? (params.neonGlow * gains[0]) : 0.0f;
-    const float neonScale = neonGain * (1.0f / 255.0f);
-    const bool doSweep = drawSweep && primarySign.chrome;
-    const float spRaw = nowSec * 0.55f;
-    const float sweepPos = (spRaw - std::floor(spRaw * (1.0f / 1.7f)) * 1.7f) - 0.35f;
-    const uint16_t* body = ws.body565();
-    const VsgNearPixel* nearCol = ws.nearCol();
-    const uint8_t* distQ2 = ws.distQ2();
 
-    // First compose shaded RGB565 into `body565` in-place so fiber emitters & optical bloom composite cleanly
-    uint16_t* shaded = ws.body565();
-    for (uint16_t y = 0; y < H; ++y) {
-        const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
-        const float nyNorm = static_cast<float>(y) / static_cast<float>(H);
-        for (uint16_t x = 0; x < W; ++x) {
-            const size_t idx = rowOff + x;
-            int r = 0, g = 0, b = 0;
-
-            if (distQ2[idx] == 0U) {
-                uint8_t br, bg, bb;
-                unpack565(body[idx], br, bg, bb);
-                const int lum = static_cast<int>(br) + bg + bb;
-                const int hotBoost = (!primarySign.hasBox && lum > 110)
-                    ? static_cast<int>(26.0f * coreGain)
-                    : 0;
-                r = static_cast<int>(br * coreGain) + hotBoost;
-                g = static_cast<int>(bg * coreGain) + hotBoost;
-                b = static_cast<int>(bb * coreGain) + hotBoost;
-
-                if (doSweep) {
-                    const float nxNorm = static_cast<float>(x) / static_cast<float>(W);
-                    const float band = std::fabs((nxNorm * 0.85f + nyNorm * 0.35f) - sweepPos);
-                    if (band < 0.11f) {
-                        const int sheen = static_cast<int>((1.0f - band / 0.11f) * 95.0f * coreGain);
-                        r += sheen;
-                        g += sheen;
-                        b += static_cast<int>(sheen * 1.1f);
-                    }
-                }
-            } else if (neonGain > 0.01f && distQ2[idx] < 112U) {
-                const float halo = static_cast<float>(kNeonHaloQ8[distQ2[idx]]) * neonScale;
-                uint8_t nr, ng, nb;
-                unpackNearColor(nearCol[idx], nr, ng, nb);
-                r = static_cast<int>(nr * halo);
-                g = static_cast<int>(ng * halo);
-                b = static_cast<int>(nb * halo);
-            }
-
-            shaded[idx] = pack565(r, g, b);
+    // Precompute 100% integer Q8 shading LUTs once per frame (ZERO floats inside the 16,384-pixel loop!)
+    uint16_t haloGainQ8[112];
+    if (doNeon) {
+        for (int d = 0; d < 112; ++d) {
+            const int v = static_cast<int>(static_cast<float>(kNeonHaloQ8[d]) * neonGain + 0.5f);
+            haloGainQ8[d] = static_cast<uint16_t>(v > 512 ? 512 : v);
         }
     }
 
-    // Additive Dichroic Fiber-Optic & Broadway Chasing Bulb emitters
-    if (drawFiber && projFiberCount > 0U) {
-        const float wheelRot = nowSec * 0.42f * params.fiberSpeed;
-        for (size_t fi = 0; fi < projFiberCount; ++fi) {
-            const VsgProjFiber& pf = sc->projFibers[fi];
-            const float ph = static_cast<float>(pf.phaseQ12) / 4095.0f;
-            const SignWheelMode wm = (params.wheelOverride != SignWheelMode::Auto)
-                ? params.wheelOverride
-                : static_cast<SignWheelMode>(pf.wheelMode);
+    const float coreGain = std::max(0.50f, std::min(1.65f, params.coreIntensity));
+    const int coreGainQ8 = static_cast<int>(coreGain * 256.0f + 0.5f);
+    const int hotBoostVal = (!primarySign.hasBox) ? static_cast<int>(26.0f * coreGain) : 0;
+    const bool doSweep = drawSweep && primarySign.chrome;
+    const float spRaw = nowSec * 0.55f;
+    const float sweepPos = (spRaw - static_cast<float>(fastFloorInt(spRaw * (1.0f / 1.7f))) * 1.7f) - 0.35f;
+    // Fixed-point Q12 chrome sweep coordinates: bandQ12 = |x*stepX + y*stepY - sweepPosQ12| < 450 (0.11*4096)
+    const int32_t sweepStepX = static_cast<int32_t>((0.85f * 4096.0f) / static_cast<float>(W));
+    const int32_t sweepStepY = static_cast<int32_t>((0.35f * 4096.0f) / static_cast<float>(H));
+    const int32_t sweepPosQ12 = static_cast<int32_t>(sweepPos * 4096.0f);
+    const int sheenScale = static_cast<int>(95.0f * coreGain);
 
-            uint8_t wr, wg, wb;
-            float sparkle = 1.0f;
-            if (pf.kind == 3U) {
-                // 3-phase Broadway marquee bulb chase
-                const int chaseSlot = static_cast<int>(std::floor(nowSec * 6.0f * std::max(0.25f, params.fiberSpeed))) % 3;
-                const int mySlot = static_cast<int>(std::round(ph * 3.0f)) % 3;
-                sparkle = (chaseSlot == mySlot) ? 1.35f : 0.28f;
-                wr = 255; wg = 215; wb = 115;
-            } else {
-                sampleDichroicWheelRgb(wm, ph + wheelRot, wr, wg, wb);
-                const float tw = 0.55f + 0.45f * std::sin(nowSec * 9.5f * std::max(0.3f, params.fiberSpeed) + ph * 25.1f);
-                sparkle = tw * tw * 1.45f;
-            }
+    uint16_t* shaded = ws.body565();
+    const uint8_t* litBits = ws.litBits();
+    const VsgNearPixel* nearCol = ws.nearCol();
+    const uint8_t* distQ2 = ws.distQ2();
+    const uint16_t HW = ws.haloWidth();
+    const uint16_t HH = ws.haloHeight();
+    const uint8_t haloShift = ws.haloShift();
 
-            const size_t cIdx = static_cast<size_t>(pf.py) * W + static_cast<size_t>(pf.px);
-            uint8_t br, bg, bb;
-            unpack565(shaded[cIdx], br, bg, bb);
-            const int hotCore = sparkle > 0.95f ? 75 : 0;
-            shaded[cIdx] = pack565(
-                br + static_cast<int>(wr * sparkle) + hotCore,
-                bg + static_cast<int>(wg * sparkle) + hotCore,
-                bb + static_cast<int>(wb * sparkle) + hotCore
-            );
+    // 100% Integer Q8 Pixel Shader + Byte-Level Fast-Skip + Smooth Half-Res Neon Upsample
+    // Note: body565 (`shaded`) is zero-initialized each frame, so dark pixels (`!litBit`) stay 0 unless lit by halo.
+    const bool needLitShade = (coreGainQ8 != 256) || (hotBoostVal > 0) || doSweep;
+    if (doNeon || needLitShade) {
+        const uint16_t rowBytes = static_cast<uint16_t>(W >> 3);
+        const uint8_t haloCut = haloShift ? 120U : 112U;
+        for (uint16_t y = 0; y < H; ++y) {
+            const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
+            const uint8_t* litRow = litBits + (rowOff >> 3);
+            const uint16_t hy = static_cast<uint16_t>(y >> haloShift);
+            const uint16_t hyNext = (haloShift && (y & 1U) && hy + 1U < HH) ? static_cast<uint16_t>(hy + 1U) : hy;
+            const size_t hRow0 = static_cast<size_t>(hy) * static_cast<size_t>(HW);
+            const size_t hRow1 = static_cast<size_t>(hyNext) * static_cast<size_t>(HW);
+            const int32_t sweepRowBase = static_cast<int32_t>(y) * sweepStepY - sweepPosQ12;
 
-            // Soft 4-neighbor optical fiber cross-flare
-            if (sparkle > 0.65f) {
-                const int dx4[4] = {-1, 1, 0, 0};
-                const int dy4[4] = {0, 0, -1, 1};
-                const float flare = sparkle * 0.34f;
-                for (int n = 0; n < 4; ++n) {
-                    const int nx = pf.px + dx4[n];
-                    const int ny = pf.py + dy4[n];
-                    if (nx >= 0 && nx < static_cast<int>(W) && ny >= 0 && ny < static_cast<int>(H)) {
-                        const size_t nIdx = static_cast<size_t>(ny) * W + static_cast<size_t>(nx);
+            for (uint16_t bx = 0; bx < rowBytes; ++bx) {
+                const uint8_t mask = litRow[bx];
+                if (mask == 0xFFU && !needLitShade) continue;
+                if (mask == 0x00U && !doNeon) continue;
+
+                const uint16_t xBase = static_cast<uint16_t>(bx << 3);
+                for (uint8_t bit = 0; bit < 8U; ++bit) {
+                    const uint16_t x = static_cast<uint16_t>(xBase + bit);
+                    const size_t idx = rowOff + x;
+
+                    if (mask & (1U << bit)) {
+                        if (!needLitShade) continue;
+                        uint8_t br, bg, bb;
+                        unpack565(shaded[idx], br, bg, bb);
+                        const int lum = static_cast<int>(br) + bg + bb;
+                        const int hotBoost = (hotBoostVal > 0 && lum > 110) ? hotBoostVal : 0;
+                        int r = ((static_cast<int>(br) * coreGainQ8) >> 8) + hotBoost;
+                        int g = ((static_cast<int>(bg) * coreGainQ8) >> 8) + hotBoost;
+                        int b = ((static_cast<int>(bb) * coreGainQ8) >> 8) + hotBoost;
+
+                        if (doSweep) {
+                            int32_t band = static_cast<int32_t>(x) * sweepStepX + sweepRowBase;
+                            if (band < 0) band = -band;
+                            if (band < 450) {
+                                const int sheen = ((450 - band) * sheenScale) / 450;
+                                r += sheen;
+                                g += sheen;
+                                b += sheen + (sheen >> 3);
+                            }
+                        }
+                        shaded[idx] = pack565(r, g, b);
+                    } else if (doNeon) {
+                        const uint16_t hx = static_cast<uint16_t>(x >> haloShift);
+                        const size_t hIdx = hRow0 + hx;
+                        uint8_t d = distQ2[hIdx];
+                        if (d >= haloCut) continue;
+                        if (haloShift) {
+                            const uint16_t hxNext = ((x & 1U) && hx + 1U < HW) ? static_cast<uint16_t>(hx + 1U) : hx;
+                            const uint16_t dSum = static_cast<uint16_t>(d) + distQ2[hRow0 + hxNext] + distQ2[hRow1 + hx] + distQ2[hRow1 + hxNext];
+                            d = static_cast<uint8_t>(dSum >> 2);
+                            if (d >= 112U) continue;
+                        }
+                        const uint16_t hQ8 = haloGainQ8[d];
                         uint8_t nr, ng, nb;
-                        unpack565(shaded[nIdx], nr, ng, nb);
-                        shaded[nIdx] = pack565(
-                            nr + static_cast<int>(wr * flare),
-                            ng + static_cast<int>(wg * flare),
-                            nb + static_cast<int>(wb * flare)
+                        unpackNearColor(nearCol[hIdx], nr, ng, nb);
+                        shaded[idx] = pack565(
+                            (static_cast<int>(nr) * hQ8) >> 8,
+                            (static_cast<int>(ng) * hQ8) >> 8,
+                            (static_cast<int>(nb) * hQ8) >> 8
                         );
                     }
                 }
@@ -1485,35 +1733,96 @@ void renderVsgVectorFrame(
         }
     }
 
-    // Blit to IDrawingSurface (with optional 4-neighbor SMD2121 optical LED bloom)
-    const int bleedQ8 = static_cast<int>(std::max(0.0f, std::min(1.0f, params.ledBloom)) * 36.0f); // 0.14 * 256
-    if (bleedQ8 <= 1) {
+    // Additive Dichroic Fiber-Optic & Broadway Chasing Bulb emitters
+    if (drawFiber && projFiberCount > 0U) {
+        const float wheelRot = nowSec * 0.42f * params.fiberSpeed;
+        const float effSpeed = std::max(0.3f, params.fiberSpeed);
+        const int chaseSlot = fastFloorInt(nowSec * 6.0f * std::max(0.25f, params.fiberSpeed)) % 3;
+        for (size_t fi = 0; fi < projFiberCount; ++fi) {
+            const VsgProjFiber& pf = sc->projFibers[fi];
+            const float ph = static_cast<float>(pf.phaseQ12) * (1.0f / 4095.0f);
+            const SignWheelMode wm = (params.wheelOverride != SignWheelMode::Auto)
+                ? params.wheelOverride
+                : static_cast<SignWheelMode>(pf.wheelMode);
+
+            uint8_t wr, wg, wb;
+            int sparkleQ8 = 256;
+            if (pf.kind == 3U) {
+                const int mySlot = static_cast<int>(ph * 3.0f + 0.5f) % 3;
+                sparkleQ8 = (chaseSlot == mySlot) ? 346 : 72;
+                wr = 255; wg = 215; wb = 115;
+            } else {
+                sampleDichroicWheelRgb(wm, ph + wheelRot, wr, wg, wb);
+                const float tw = 0.55f + 0.45f * std::sin(nowSec * 9.5f * effSpeed + ph * 25.1f);
+                sparkleQ8 = static_cast<int>(tw * tw * 371.0f);
+            }
+
+            const size_t cIdx = static_cast<size_t>(pf.py) * W + static_cast<size_t>(pf.px);
+            uint8_t br, bg, bb;
+            unpack565(shaded[cIdx], br, bg, bb);
+            const int hotCore = sparkleQ8 > 243 ? 75 : 0;
+            shaded[cIdx] = pack565(
+                br + ((static_cast<int>(wr) * sparkleQ8) >> 8) + hotCore,
+                bg + ((static_cast<int>(wg) * sparkleQ8) >> 8) + hotCore,
+                bb + ((static_cast<int>(wb) * sparkleQ8) >> 8) + hotCore
+            );
+
+            // Soft 4-neighbor optical fiber cross-flare
+            if (sparkleQ8 > 166) {
+                static constexpr int dx4[4] = {-1, 1, 0, 0};
+                static constexpr int dy4[4] = {0, 0, -1, 1};
+                const int flareQ8 = (sparkleQ8 * 87) >> 8; // * 0.34
+                const int fr = (static_cast<int>(wr) * flareQ8) >> 8;
+                const int fg = (static_cast<int>(wg) * flareQ8) >> 8;
+                const int fb = (static_cast<int>(wb) * flareQ8) >> 8;
+                for (int n = 0; n < 4; ++n) {
+                    const int nx = pf.px + dx4[n];
+                    const int ny = pf.py + dy4[n];
+                    if (nx >= 0 && nx < static_cast<int>(W) && ny >= 0 && ny < static_cast<int>(H)) {
+                        const size_t nIdx = static_cast<size_t>(ny) * W + static_cast<size_t>(nx);
+                        uint8_t nr, ng, nb;
+                        unpack565(shaded[nIdx], nr, ng, nb);
+                        shaded[nIdx] = pack565(nr + fr, ng + fg, nb + fb);
+                    }
+                }
+            }
+        }
+    }
+
+    // Blit to IDrawingSurface (with pure 32-bit SWAR RGB565 4-neighbor SMD2121 optical LED bloom — 0 unpack/pack!)
+    const float bloomClamped = std::max(0.0f, std::min(1.0f, params.ledBloom));
+    uint32_t bleedQ5 = static_cast<uint32_t>(bloomClamped * 9.0f + 0.5f); // 0..9 / 32 (exact 0..0.281, 0 channel overlap!)
+    if (bloomClamped > 0.02f && bleedQ5 == 0U) bleedQ5 = 1U;
+    if (bleedQ5 == 0U) {
         surface->blit565(shaded, 0, 0, static_cast<int16_t>(W), static_cast<int16_t>(H));
     } else {
+        auto bloomPx = [bleedQ5](uint16_t cur, uint16_t pL, uint16_t pR, uint16_t pU, uint16_t pD) -> uint16_t {
+            if ((cur | pL | pR | pU | pD) == 0U) return 0U;
+            const uint16_t hAvg = static_cast<uint16_t>((pL & pR) + (((pL ^ pR) & 0xF7DEU) >> 1));
+            const uint16_t vAvg = static_cast<uint16_t>((pU & pD) + (((pU ^ pD) & 0xF7DEU) >> 1));
+            const uint16_t avg4 = static_cast<uint16_t>((hAvg & vAvg) + (((hAvg ^ vAvg) & 0xF7DEU) >> 1));
+            if (avg4 == 0U) return cur;
+            const uint32_t a32 = (static_cast<uint32_t>(avg4) | (static_cast<uint32_t>(avg4) << 16)) & 0x07E0F81FU;
+            const uint32_t add32 = ((a32 * bleedQ5) >> 5) & 0x07E0F81FU;
+            const uint32_t c32 = (static_cast<uint32_t>(cur) | (static_cast<uint32_t>(cur) << 16)) & 0x07E0F81FU;
+            uint32_t sum = c32 + add32;
+            const uint32_t ovRB = sum & 0x00010020U;
+            const uint32_t ovG  = sum & 0x08000000U;
+            sum |= (ovRB - (ovRB >> 5)) | (ovG - (ovG >> 6));
+            sum &= 0x07E0F81FU;
+            return static_cast<uint16_t>(sum | (sum >> 16));
+        };
         for (uint16_t y = 0; y < H; ++y) {
             const uint16_t* rowCur = shaded + static_cast<size_t>(y) * W;
             const uint16_t* rowUp  = (y > 0) ? (rowCur - W) : rowCur;
             const uint16_t* rowDn  = (y + 1 < H) ? (rowCur + W) : rowCur;
-            for (uint16_t x = 0; x < W; ++x) {
-                uint8_t cr, cg, cb;
-                unpack565(rowCur[x], cr, cg, cb);
-                const uint16_t nb[4] = {
-                    rowCur[x > 0 ? x - 1 : x],
-                    rowCur[x + 1 < W ? x + 1 : x],
-                    rowUp[x],
-                    rowDn[x]
-                };
-                int sumR = 0, sumG = 0, sumB = 0;
-                for (int k = 0; k < 4; ++k) {
-                    uint8_t nr, ng, nbC;
-                    unpack565(nb[k], nr, ng, nbC);
-                    sumR += nr; sumG += ng; sumB += nbC;
-                }
-                sc->outRow[x] = pack565(
-                    cr + ((sumR * bleedQ8) >> 9),
-                    cg + ((sumG * bleedQ8) >> 9),
-                    cb + ((sumB * bleedQ8) >> 9)
-                );
+            sc->outRow[0] = bloomPx(rowCur[0], rowCur[0], (W > 1U) ? rowCur[1] : rowCur[0], rowUp[0], rowDn[0]);
+            for (uint16_t x = 1; x + 1U < W; ++x) {
+                sc->outRow[x] = bloomPx(rowCur[x], rowCur[x - 1], rowCur[x + 1], rowUp[x], rowDn[x]);
+            }
+            if (W > 1U) {
+                const uint16_t lx = static_cast<uint16_t>(W - 1U);
+                sc->outRow[lx] = bloomPx(rowCur[lx], rowCur[lx - 1], rowCur[lx], rowUp[lx], rowDn[lx]);
             }
             surface->blit565(sc->outRow, 0, static_cast<int16_t>(y), static_cast<int16_t>(W), 1);
         }

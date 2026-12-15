@@ -170,49 +170,62 @@ struct VsgProjFiber {
     uint8_t wheelMode;
 };
 
-struct VsgScanHit {
-    float x;
+struct VsgEdge {
+    int32_t xQ16;
+    int32_t dxDyQ16;
+    uint8_t yStart;
+    uint8_t yEnd;
     int8_t dir;
+    uint8_t _pad;
 };
 
-#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
-using VsgNearPixel = uint8_t;  // Compact RGB332 halo propagation color (-4 KB DRAM on esp32dev 128x32)
-#else
-using VsgNearPixel = uint16_t; // Full RGB565 halo propagation color on PSRAM / host builds
-#endif
+// Unified compact RGB332 halo propagation color (1 B/px on both esp32dev and ESP32-S3 -> halves cache traffic)
+using VsgNearPixel = uint8_t;
 
 struct VsgWorkScratch {
 #if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
-    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): keeps sizeof(VsgWorkScratch) ~9.2 KB (< 10 KB contiguous)
+    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): sizeof(VsgWorkScratch) = 10208 B <= 10240 B
     static constexpr size_t kMaxProjPts = 512U;
     static constexpr size_t kMaxRingSpans = 64U;
     static constexpr size_t kMaxSideQuads = 192U;
+    static constexpr size_t kMaxEdges = 312U;
     static constexpr size_t kMaxProjFibers = 128U;
     static constexpr size_t kMaxRowWidth = 128U;
+    static constexpr size_t kMaxSpanHeight = 128U;
 #else
-    // PSRAM tier (ESP32-S3 up to 256x64 HD & host native tests): ~17.9 KB in PSRAM
+    // ESP32-S3 HD tier (up to 256x64 / 64x256 TATE & host tests): ~24.5 KB in internal SRAM
     static constexpr size_t kMaxProjPts = 1024U;
     static constexpr size_t kMaxRingSpans = 96U;
     static constexpr size_t kMaxSideQuads = 384U;
+    static constexpr size_t kMaxEdges = 1024U;
     static constexpr size_t kMaxProjFibers = 256U;
     static constexpr size_t kMaxRowWidth = 256U;
+    static constexpr size_t kMaxSpanHeight = 256U;
 #endif
 
     VsgProjPt projPts[kMaxProjPts];
     uint16_t ringStart[kMaxRingSpans];
     uint16_t ringCount[kMaxRingSpans];
     uint8_t ringClosed[kMaxRingSpans];
-    VsgSideQuad sideQuads[kMaxSideQuads];
+    // `sideQuads` (Spin360 sorting) and `edges` (AET polygon fill) never overlap in lifetime -> zero extra RAM!
+    union {
+        VsgSideQuad sideQuads[kMaxSideQuads];
+        VsgEdge edges[kMaxEdges];
+    } work;
     VsgProjFiber projFibers[kMaxProjFibers];
-    VsgScanHit xHits[64];
+    // Packed Q16.16 X intersection with winding direction in bit 0 (1 = +1, 0 = -1)
+    int32_t xHits[64];
+    int16_t quadMinX[kMaxSpanHeight];
+    int16_t quadMaxX[kMaxSpanHeight];
     uint16_t outRow[kMaxRowWidth];
 };
 
 /**
  * @class VsgFrameWorkspace
- * @brief Pre-allocated zero-hot-path-allocation scratch buffers (`4 B/px` on `esp32dev`, `5 B/px` on PSRAM,
- *        using `distQ2 == 0` as the lit-glyph mask instead of a separate `cov8` plane, so total workspace
- *        DRAM on `esp32dev` `128x32` is `~25.9 KB` and max single contiguous block stays `<= 10 KB`).
+ * @brief Pre-allocated zero-hot-path-allocation scratch buffers with 1-bit glyph coverage (`m_litBits`)
+ *        and adaptive Half-Res (`W/2 x H/2`) Chamfer neon EDT on HD panels (`256x64` -> `128x32` = `8 KB`
+ *        fitting entirely inside ESP32-S3's 32 KB L1 DCache). On ESP32-S3, prioritizes 0-wait-state
+ *        Internal SRAM with graceful PSRAM fallback to eliminate Octal-PSRAM cache thrashing.
  */
 class VsgFrameWorkspace {
 public:
@@ -227,12 +240,16 @@ public:
 
     uint16_t width() const { return m_w; }
     uint16_t height() const { return m_h; }
+    uint16_t haloWidth() const { return m_haloW; }
+    uint16_t haloHeight() const { return m_haloH; }
+    uint8_t haloShift() const { return m_haloShift; }
     bool ready() const {
-        return m_body565 != nullptr && m_nearCol != nullptr &&
-               m_distQ2 != nullptr && m_scratch != nullptr;
+        return m_body565 != nullptr && m_litBits != nullptr &&
+               m_nearCol != nullptr && m_distQ2 != nullptr && m_scratch != nullptr;
     }
 
     uint16_t* body565() { return m_body565; }
+    uint8_t* litBits() { return m_litBits; }
     VsgNearPixel* nearCol() { return m_nearCol; }
     uint8_t* distQ2() { return m_distQ2; }
     VsgWorkScratch* scratch() { return m_scratch; }
@@ -240,7 +257,11 @@ public:
 private:
     uint16_t m_w = 0;
     uint16_t m_h = 0;
+    uint16_t m_haloW = 0;
+    uint16_t m_haloH = 0;
+    uint8_t m_haloShift = 0;
     uint16_t* m_body565 = nullptr;
+    uint8_t* m_litBits = nullptr;
     VsgNearPixel* m_nearCol = nullptr;
     uint8_t* m_distQ2 = nullptr;
     VsgWorkScratch* m_scratch = nullptr;
