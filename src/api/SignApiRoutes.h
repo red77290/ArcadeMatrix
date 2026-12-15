@@ -174,13 +174,13 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     static constexpr const char* kCatalogBaseUrl =
         "https://raw.githubusercontent.com/red77290/arcadematrix_sign_studio/main/_catalog/";
 
+    static constexpr size_t kMaxSyncRows = 64U;
     struct TsvSignRow {
         char slug[48];
         uint32_t crc32;
         uint32_t bytes;
     };
     struct SyncWorkArea {
-        static constexpr size_t kMaxSyncRows = 64U;
         TsvSignRow rows[kMaxSyncRows];
         char lineBuf[160];
         char url[176];
@@ -249,7 +249,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
 
                         const char* cur = tsvBody.c_str();
                         bool isFirstLine = true;
-                        while (*cur && rowCount < SyncWorkArea::kMaxSyncRows) {
+                        while (*cur && rowCount < kMaxSyncRows) {
                             const char* nl = strchr(cur, '\n');
                             const size_t lineLen = nl ? static_cast<size_t>(nl - cur) : strlen(cur);
                             const char* nextCur = nl ? (nl + 1) : (cur + lineLen);
