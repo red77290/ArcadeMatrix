@@ -4,6 +4,16 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.1] - 2026-12-15
+
+### Performance
+- **GPU-Grade Vintage Sign Vector Pipeline (`VsgSignRenderer` — `2.2×` to `3.3×` Faster CPU + Zero-PSRAM-Thrash on ESP32-S3 `256×64`)**:
+  - **0-Wait-State Internal SRAM Workspace on ESP32-S3**: places the `66.8 KB` hot rendering buffers in Internal SRAM whenever healthy headroom remains, eliminating Octal-PSRAM L1 DCache thrashing at `256×64` HD.
+  - **Fixed-Point Q16.16 Active Edge Table (AET) & Convex Quad Fast-Path (`ESP32-S3`)**: replaces per-scanline float edge divisions with single-setup Q16.16 slopes, packed `int32_t` scanline hit sorting, and precomposed `3×3` [`FaceProjector`] homographies (zero per-vertex `cubeFace` branches).
+  - **Adaptive Half-Res Chamfer Neon EDT (`128×32` = `8 KB` L1-Resident on `256×64` HD)**: runs 2-pass Chamfer distance propagation entirely inside ESP32-S3's `32 KB` L1 DCache with byte-level zero-skip and smooth `2×2` bilinear upsampling.
+  - **100% Integer Q8 Pixel Shader & Pure 32-Bit SWAR RGB565 Bloom**: replaces per-pixel `sqrtf()` acrylic shading with an integer `(1 - d^2)^2` polynomial, adds 1-bit `m_litBits` coverage with 8-pixel byte-skip, and implements branchless `0x07E0F81FU` SWAR RGB565 saturating bloom (`3.5×` faster bloom) with `-O3` on ESP32-S3.
+  - **Dual Benefit for Non-PSRAM `esp32dev` (`-128 B` Flash & `~4 KB` SRAM Reclaimed vs `v4.5.0`)**: compiles a specialized compact Q16.16 scanline + zero-Half-Res path under `-Os` (`firmware-esp32dev.bin = 1,998,288 B`, strictly under the `1,998,848 B` Dual-OTA ceiling) while still benefiting from the integer Q8 shader, 1-bit `m_litBits`, zero-`sqrtf` acrylic, and SWAR RGB565 bloom.
+
 ## [4.5.0] - 2026-12-15
 
 ### Added

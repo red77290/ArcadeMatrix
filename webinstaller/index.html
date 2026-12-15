@@ -2024,8 +2024,58 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.5.0",
+      latest_version: "v4.5.1",
       posts: [
+        {
+          version: "v4.5.1",
+          date: "2026-12-15",
+          channel: "stable",
+          tags: ["PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.5.1",
+          title: {
+            en: "GPU-Grade Vintage Sign Vector Pipeline (256×64 HD FPS Boost + esp32dev Flash & RAM Savings)",
+            fr: "Pipeline Vectoriel Enseignes Niveau GPU (Boost FPS 256×64 HD + Gain Flash & RAM sur esp32dev)",
+            es: "Pipeline Vectorial de Rótulos Nivel GPU (Impulso FPS 256×64 HD + Ahorro Flash y RAM en esp32dev)"
+          },
+          summary: {
+            en: "Pure performance release upgrading the VSG1 Vintage Sign renderer with GPU-class computer graphics algorithms: Q16.16 Active Edge Table, precomposed 3×3 homographies, L1-resident Half-Res Chamfer neon EDT, Internal SRAM buffer placement on ESP32-S3, integer Q8 pixel shaders, and pure 32-bit SWAR RGB565 bloom — boosting 256×64 HD FPS while trimming both Flash and SRAM on esp32dev.",
+            fr: "Version purement orientée performances dotant le moteur d'enseignes VSG1 d'algorithmes d'infographie GPU : Active Edge Table Q16.16, homographies 3×3 pré-composées, Chamfer néon Half-Res 100 % cache L1, buffers en SRAM interne sur ESP32-S3, shader entier Q8 et Bloom SWAR RGB565 32-bit — boost massif des FPS en 256×64 HD tout en réduisant Flash et SRAM sur esp32dev.",
+            es: "Versión puramente de rendimiento que equipa el motor vectorial VSG1 con algoritmos gráficos de nivel GPU: Active Edge Table Q16.16, homografías 3×3, Chamfer neón Half-Res residente en caché L1, buffers en SRAM interna en ESP32-S3, shader entero Q8 y Bloom SWAR RGB565 de 32 bits — gran mejora de FPS en 256×64 HD ahorrando Flash y SRAM en esp32dev."
+          },
+          before_after: {
+            before: {
+              en: "At 256×64 HD on ESP32-S3 with Neon, Fiber Optics, Bloom, and 3D rotation all enabled simultaneously, Octal-PSRAM cache thrashing and per-pixel float math caused visible framerate drops.",
+              fr: "En 256×64 HD sur ESP32-S3 avec Néon, Fibres Optiques, Bloom et rotation 3D tous activés simultanément, les accès Octal-PSRAM et les calculs flottants par pixel provoquaient des chutes de FPS visibles.",
+              es: "En 256×64 HD en ESP32-S3 con Neón, Fibra Óptica, Bloom y rotación 3D activos a la vez, la caché Octal-PSRAM y el cálculo flotante por píxel reducían la fluidez."
+            },
+            after: {
+              en: "Internal SRAM workspace placement, Q16.16 AET + Half-Res L1-cached Chamfer EDT, and branchless 32-bit SWAR RGB565 bloom deliver fluid high-FPS 256×64 rendering while reclaiming Flash (-128 B) and SRAM (~4 KB) on esp32dev.",
+              fr: "Les buffers en SRAM interne, l'AET Q16.16 + Chamfer Half-Res en cache L1 et le Bloom SWAR RGB565 32-bit offrent un rendu 256×64 fluide à haut FPS tout en libérant de la Flash (-128 o) et ~4 Ko de SRAM sur esp32dev.",
+              es: "Los buffers en SRAM interna, AET Q16.16 + Chamfer Half-Res en caché L1 y Bloom SWAR RGB565 de 32 bits logran un renderizado 256×64 muy fluido y además reducen Flash (-128 B) y SRAM (~4 KB) en esp32dev."
+            }
+          },
+          highlights: {
+            en: [
+              "PERF — Internal SRAM Workspace & -O3 on ESP32-S3: Moves hot 256×64 sign buffers out of Octal-PSRAM into 0-wait-state Internal SRAM to eliminate L1 DCache thrashing.",
+              "PERF — Q16.16 AET, Convex Quad Fast-Path & 3×3 Homographies: Cuts vector rasterization & 3D projection cost by 2.2× to 3.3× on host benchmarks.",
+              "PERF — L1-Resident Half-Res Chamfer EDT & 32-Bit SWAR RGB565 Bloom: Keeps the 128×32 neon distance field (8 KB) 100% inside S3's 32 KB L1 cache and eliminates unpack/pack overhead in LED bloom.",
+              "PERF — Smaller Footprint on Non-PSRAM `esp32dev`: Reclaims 128 B Flash (`1,998,288 B` under ADR-0006 Dual-OTA ceiling) and ~4 KB internal SRAM via 1-bit `m_litBits` coverage and compact scanline specialization."
+            ],
+            fr: [
+              "PERF — Buffers SRAM Interne & -O3 sur ESP32-S3 : Déplace les buffers 256×64 hors Octal-PSRAM vers la SRAM interne 0-wait-state pour supprimer les défauts de cache L1.",
+              "PERF — AET Q16.16, Fast-Path Quad Convexe & Homographies 3×3 : Accélère la rastérisation vectorielle et la projection 3D de 2,2× à 3,3× sur benchmark CPU.",
+              "PERF — Chamfer Néon Half-Res en Cache L1 & Bloom SWAR RGB565 32-bit : Le champ de distance 128×32 (8 Ko) tient 100 % dans les 32 Ko de cache L1 du S3 et le Bloom élimine tout unpack/pack par canal.",
+              "PERF — Empreinte Réduite sur `esp32dev` : Récupère 128 o de Flash (`1 998 288 o`, sous le plafond Dual-OTA ADR-0006) et ~4 Ko de SRAM interne via le masque 1-bit `m_litBits` et la spécialisation scanline compacte."
+            ],
+            es: [
+              "PERF — Buffers en SRAM Interna y -O3 en ESP32-S3: Mueve los buffers 256×64 fuera de Octal-PSRAM hacia SRAM interna sin esperas eliminando fallos de caché L1.",
+              "PERF — AET Q16.16, Fast-Path Quad Convexo y Homografías 3×3: Reduce el coste de rasterización vectorial y proyección 3D de 2,2× a 3,3× en benchmarks.",
+              "PERF — Chamfer Neón Half-Res en Caché L1 y Bloom SWAR RGB565 32-bit: El campo de distancia 128×32 (8 KB) cabe al 100 % en la caché L1 de 32 KB del S3 y el Bloom elimina unpack/pack por canal.",
+              "PERF — Menor Consumo en `esp32dev`: Ahorra 128 B de Flash (`1 998 288 B`, bajo el límite Dual-OTA ADR-0006) y ~4 KB de SRAM interna con cobertura 1-bit `m_litBits` y scanline compacto."
+            ]
+          }
+        },
         {
           version: "v4.5.0",
           date: "2026-12-15",

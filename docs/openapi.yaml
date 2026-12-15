@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: ArcadeMatrix Local API
   description: API for controlling and configuring the ArcadeMatrix ESP32 firmware locally over Wi-Fi.
-  version: 4.5.0
+  version: 4.5.1
 servers:
   - url: http://ArcadeMatrix.local
     description: Default local mDNS address (or use the device's assigned IP)
