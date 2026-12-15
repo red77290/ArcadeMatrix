@@ -1,7 +1,57 @@
 {
   "project": "esp32",
-  "latest_version": "v4.4.1",
+  "latest_version": "v4.5.0",
   "posts": [
+    {
+      "version": "v4.5.0",
+      "date": "2026-12-15",
+      "channel": "stable",
+      "tags": ["NEW", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.5.0",
+      "title": {
+        "en": "Vintage Arcade Sign Studio (VSG1 3D Vector Neon & Fiber-Optic), 4-Face Cube Selector & Browser-Relayed Sync",
+        "fr": "Studio Enseignes Vintage d'Arcade (Vecteurs VSG1 3D Néon & Fibre Optique), Sélecteur Cube 4 Faces & Sync Navigateur",
+        "es": "Estudio de Rótulos Vintage Arcade (Vectores VSG1 3D Neón y Fibra Óptica), Selector Cubo 4 Caras y Sync por Navegador"
+      },
+      "summary": {
+        "en": "Introduces the real-time 60 FPS VSG1 vector Vintage Arcade Sign engine (42 retro arcade & publisher signs, monolithic 3D extrusion, neon gas flicker, fiber-optic sparkles, 4-face Cube selector with zero-RAM duplication) in both rotation and max-priority preemption studio, plus browser-relayed GitHub catalog sync and -24 KB esp32dev DRAM reclamation.",
+        "fr": "Ajoute le moteur temps réel 60 FPS d'enseignes vintage vectorielles VSG1 (42 enseignes arcade & éditeurs, extrusion 3D monobloc, scintillement néon, fibres optiques, sélecteur Cube 4 Faces zéro-duplication RAM) en rotation et en studio de préemption, la synchro catalogue GitHub relayée par le navigateur et -24 Ko de DRAM libérés sur esp32dev.",
+        "es": "Introduce el motor vectorial VSG1 a 60 FPS de rótulos arcade vintage (42 rótulos de salas y editores, extrusión 3D sólida, parpadeo neón, fibra óptica y selector Cubo 4 Caras sin duplicar RAM) en rotación y preempción en vivo, más sincronización GitHub vía navegador y -24 KB de DRAM liberados en esp32dev."
+      },
+      "before_after": {
+        "before": {
+          "en": "Displaying retro arcade brand signs required fixed-resolution compressed GIFs with no interactive 3D rotation, live neon/fiber physics, or multi-face cube composition.",
+          "fr": "Afficher des enseignes rétro d'arcade imposait des GIFs compressés à résolution fixe sans rotation 3D temps réel, sans physique néon/fibre optique ni composition en cube 4 faces.",
+          "es": "Mostrar rótulos retro de arcade exigía GIFs comprimidos de resolución fija sin rotación 3D en tiempo real, física de neón/fibra óptica ni cubo de 4 caras."
+        },
+        "after": {
+          "en": "Every VSG1 sign renders live in pure RGB at any resolution (up to 256×64 & TATE) with Spin 360, Gimbal, custom 4-Face Cube dock (🧊 buttons), live sliders, OpenAPI docs, and rock-solid Wi-Fi on esp32dev.",
+          "fr": "Chaque enseigne VSG1 est calculée en temps réel en pur RGB à toute résolution (jusqu'à 256×64 & TATE) avec Spin 360, Gimbal, dock Cube 4 Faces (boutons 🧊), sliders temps réel, OpenAPI complet et Wi-Fi ultra-stable sur esp32dev.",
+          "es": "Cada rótulo VSG1 se renderiza en tiempo real en RGB puro a cualquier resolución (hasta 256×64 y TATE) con Spin 360, Gimbal, dock Cubo 4 Caras (botones 🧊), sliders en vivo, OpenAPI completo y Wi-Fi estable en esp32dev."
+        }
+      },
+      "highlights": {
+        "en": [
+          "NEW — Real-Time VSG1 Vector Sign Engine (`SignEngine` + `VsgSignRenderer`): 42 arcade & console signs (Mikado, SEGA, Nintendo, Capcom, Taito, Cave, SNK, PlayStation, Xbox…) with 3D extrusion, neon halo, gas flicker, fiber-optic sparkles & chrome sweep.",
+          "NEW — Interactive 4-Face Cube Selector (`Cube 4` Dock + `🧊` Buttons): Pick 1 to 4 signs directly in the catalog (random auto-duplication with zero RAM duplication via `faceMap[4]`) and launch live on the DMD.",
+          "NEW — Browser-Relayed GitHub Sync & Complete OpenAPI (`docs/openapi.yaml`): Syncs all 42 `.vsg` files to microSD without ESP32 TLS spikes, plus full `/api/signs*` OpenAPI 3.0.3 documentation.",
+          "PERF — Zero-Fragmentation `esp32dev` Fit (`-24 KB` DRAM): Core 1 QSBR epoch reclamation, `RGB332` neon halo buffer, exact-capacity vector decoding, and strict Dual-OTA ceiling compliance (`<= 1,998,848 B`)."
+        ],
+        "fr": [
+          "NOUVEAU — Moteur d'Enseignes Vectorielles VSG1 Temps Réel (`SignEngine` + `VsgSignRenderer`) : 42 enseignes arcade & éditeurs (Mikado, SEGA, Nintendo, Capcom, Taito, Cave, SNK, PlayStation, Xbox…) avec extrusion 3D, halo néon, fibres optiques et reflet chrome.",
+          "NOUVEAU — Sélecteur Interactif Cube 4 Faces (Dock `Cube 4` + Boutons `🧊`) : Choisissez 1 à 4 enseignes dans le catalogue (duplication aléatoire zéro-RAM via `faceMap[4]`) avec mise à jour live sur le DMD.",
+          "NOUVEAU — Synchro GitHub Relayée par le Navigateur & OpenAPI Complet (`docs/openapi.yaml`) : Synchronise les 42 fichiers `.vsg` sur carte SD sans surcoût TLS sur ESP32, avec documentation OpenAPI 3.0.3 complète `/api/signs*`.",
+          "PERF — Optimisation DRAM `esp32dev` (`-24 Ko`) : Libération QSBR Core 1 immédiate, buffer halo néon `RGB332`, décodage vectoriel capacité exacte et respect strict du plafond Dual-OTA (`<= 1 998 848 o`)."
+        ],
+        "es": [
+          "NUEVO — Motor Vectorial VSG1 en Tiempo Real (`SignEngine` + `VsgSignRenderer`): 42 rótulos de arcade y consolas (Mikado, SEGA, Nintendo, Capcom, Taito, Cave, SNK, PlayStation, Xbox…) con extrusión 3D, halo neón, fibra óptica y barrido cromo.",
+          "NUEVO — Selector Interactivo Cubo 4 Caras (Dock `Cubo 4` + Botones `🧊`): Elige de 1 a 4 rótulos en el catálogo (duplicación aleatoria sin duplicar RAM vía `faceMap[4]`) con actualización en vivo en el DMD.",
+          "NUEVO — Sync GitHub vía Navegador y OpenAPI Completo (`docs/openapi.yaml`): Sincroniza los 42 archivos `.vsg` a microSD sin picos TLS en ESP32, más especificación OpenAPI 3.0.3 completa `/api/signs*`.",
+          "PERF — Optimización DRAM en `esp32dev` (`-24 KB`): Liberación QSBR en Core 1, buffer halo neón `RGB332`, decodificación exacta y estricto límite Dual-OTA (`<= 1 998 848 B`)."
+        ]
+      }
+    },
     {
       "version": "v4.4.1",
       "date": "2026-12-14",

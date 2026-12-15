@@ -4,6 +4,21 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.0] - 2026-12-15
+
+### Added
+- **Vintage Arcade Sign Engine (`SignEngine` + `VsgSignRenderer` + `SignApiRoutes`)**:
+  - Real-time 60 FPS pure-RGB vector renderer for `VSG1` binary signs across any LED panel resolution (`64x32` up to `256x64` & vertical TATE), with monolithic 3D solid extrusion, `2D` / `Spin 360` / `Gimbal` / `Cube 4` modes, neon gas tube ignition & flicker, fiber-optic sparkles, chrome specular sweep, and 6 fiber color-wheel palettes.
+  - **Dual-Mode Architecture**: works both as multi-instance screens in the normal rotation (with bounded min/max sliders in the WebUI) and as a dedicated **Signs Studio** max-priority preemption page (`SignPreemptController` + `SIGN_PREEMPT`) with live sliders, optical layer toggles, carousel mode, and custom `.vsg` upload.
+  - **4-Face Cube Selector (`Cube 4`)**: per-card `🧊` toggles (max 4 signs) + visual `F1`–`F4` Cube Dock with live DMD updates and zero-RAM-duplication `faceMap[4]` (1–3 selected signs randomly duplicate to fill empty faces without duplicating decoded signs in DRAM; 0 signs uses salted Auto mode).
+  - **Unified Browser-Relayed GitHub Catalog Sync**: fetches the 42 curated signs (`Mikado`, `SEGA`, `Nintendo`, `Capcom`, `Taito`, `Cave`, `SNK`, `PlayStation`, `Xbox`, etc.) from `arcadematrix_sign_studio` via browser HTTPS and uploads missing/updated `.vsg` files to microSD `/signs/` with zero ESP32 TLS overhead.
+  - **Complete OpenAPI 3.0.3 Specification (`docs/openapi.yaml`)**: documents `/api/signs`, `/api/signs/state`, `/api/signs/preempt`, `/api/signs/live`, `/api/signs/upload`, `/api/signs/file`, `cubeFaces`, and boot reset diagnostics (`reset_reason`, `unexpected_reset`, `last_reset_engine`) on `/api/status`.
+
+### Performance & Fixed
+- **Zero-Fragmentation `esp32dev` Non-PSRAM Sign Engine (`-24 KB` DRAM & Dual-OTA ADR-0006 Fit)**:
+  - Reclaims inactive `SignPreemptController` double-buffer slots immediately via Core 1 lock-free QSBR render epoch (`releaseInactiveSlotAfterFrame`), drops redundant `m_cov8` plane (`-4 KB` in `128x32`), compacts `VsgNearPixel` halo to `RGB332` on `!AM_CAP_PSRAM_FEATURES` (`-4 KB`), and pre-scans exact vector capacities (`reserveExact`) to eliminate `2×` heap slack and Wi-Fi drops while browsing signs.
+  - Excludes S3-only audio/sensor engines and WebUI audio controls on `esp32dev` to keep `firmware-esp32dev.bin` strictly within the Dual-OTA `ota_0`/`ota_1` ceiling (`<= 1,998,848 B`), while preserving all 42 built-in signs, audio, and sensors on ESP32-S3.
+
 ## [4.4.1] - 2026-12-14
 
 ### Fixed & Performance
