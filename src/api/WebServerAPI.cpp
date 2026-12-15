@@ -1139,9 +1139,11 @@ void WebServerAPI::setupRoutes() {
             }
         }
         
+#if AM_CAP_AUDIO_SUBSYSTEM
         if (targetEngineId == "audiovisualizer" && visualizer) {
             static_cast<IEngine*>(visualizer)->onConfigChanged(&activeConfig);
         }
+#endif
         
         if (!saved) { sendConfigSaveFailed(request); return; }
         request->send(200, "application/json", "{\"success\":true}");
@@ -1599,10 +1601,10 @@ void WebServerAPI::setupRoutes() {
 
     // API: Get Indoor Environment Sensor (Home Automation / REST Sensor)
     server.on("/api/sensor", HTTP_GET, [](AsyncWebServerRequest *request){
+#if AM_CAP_ENV_SENSORS
         extern ConfigLoader config;
         ConfigSnapshotGuard guard = config.acquireSnapshot();
         const ConfigSnapshot& snap = guard.get();
-#if AM_CAP_ENV_SENSORS
         EnvironmentData data = hardwareHAL.readEnvironment();
         SpiRamJsonDocument doc(256);
         doc["available"] = data.available;
@@ -1613,12 +1615,7 @@ void WebServerAPI::setupRoutes() {
         doc["status"] = data.available ? "ok" : "not_detected";
         sendJsonResponse(request, doc);
 #else
-        char buf[128];
-        const char* u = (snap.system.unit == "F") ? "F" : "C";
-        snprintf(buf, sizeof(buf),
-                 "{\"available\":false,\"temperature_c\":0,\"temperature_f\":32,\"humidity\":0,\"unit\":\"%s\",\"status\":\"not_detected\"}",
-                 u);
-        request->send(200, "application/json", buf);
+        request->send(200, "application/json", "{\"available\":false,\"status\":\"not_detected\"}");
 #endif
     });
 
@@ -4874,8 +4871,10 @@ void WebServerAPI::setupRoutes() {
     });
     server.addHandler(orientHandler);
 
+#if AM_CAP_AUDIO_SUBSYSTEM
     // Register DLNA MediaRenderer description, SCPD and SOAP endpoints
     dlnaService.registerRoutes(&server);
+#endif
 
     // Helper to serve marquee and custom assets from SD card
     auto serveMarqueeFile = [](AsyncWebServerRequest *request, const String& path) {
@@ -4941,11 +4940,7 @@ void WebServerAPI::setupRoutes() {
         request->send(resp);
     };
 
-    api::signs::registerSignApiRoutes(
-        server,
-        checkAuth,
-        [this](AsyncWebServerRequest* r, JsonDocument& d) { this->sendJsonResponse(r, d); }
-    );
+    api::signs::registerSignApiRoutes(server, checkAuth);
 
     // Handle Preflight CORS & asset routes (e.g. /marquees/...)
     server.onNotFound([serveMarqueeFile](AsyncWebServerRequest *request) {

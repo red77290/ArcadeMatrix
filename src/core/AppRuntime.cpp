@@ -548,7 +548,9 @@ void AppRuntime::initialize() {
     MemTrace::mark("after early web server begin");
 
     // Step 3d: AudioHub & Core0 lifecycle dispatcher before HUB75 DMA allocations
+#if AM_CAP_AUDIO_SUBSYSTEM
     audioHub.begin();
+#endif
     Core0LifecycleDispatcher::instance().begin();
 
     // Step 3e: Pre-allocate ALL permanent runtime & engine singletons in the Persistent System Zone
@@ -581,12 +583,14 @@ void AppRuntime::initialize() {
     m_displayRuntime.setSurface(m_drawingSurface.get());
     MemTrace::mark("after display runtime");
 
+#if AM_CAP_AUDIO_SUBSYSTEM
     auto desc = EngineRegistry::getDescriptor("audiovisualizer");
     if (desc && desc->available && desc->factory) {
         auto visPtr = desc->factory();
         visualizerEngine = static_cast<VisualizerEngine*>(visPtr.release());
     }
     MemTrace::mark("after visualizer engine");
+#endif
 
     auto msgDesc = EngineRegistry::getDescriptor("message");
     if (msgDesc && msgDesc->factory) {
@@ -626,7 +630,9 @@ void AppRuntime::initialize() {
     m_signPreemptEngine = new SignEngine(true);
 
     m_webServer->setMessageEngine(m_messageEngine);
+#if AM_CAP_AUDIO_SUBSYSTEM
     m_webServer->setVisualizerEngine(visualizerEngine);
+#endif
     m_webServer->setMarqueeEngine(m_marqueeEngine);
 
     m_lastConsoleAutoPower = snapshot.mqtt.auto_sync_console_power;
@@ -655,8 +661,10 @@ void AppRuntime::initialize() {
     }
 
     rotationManager->begin(config);
+#if AM_CAP_AUDIO_SUBSYSTEM
     audioSessionManager.begin();
     audioSessionManager.update(snapshot);
+#endif
     MemTrace::mark("after persistent singletons");
 
     // =========================================================================
@@ -863,10 +871,12 @@ void AppRuntime::initialize() {
     }
 
     // Bind pre-allocated preemption engines now that `displayOrientationManager` holds the live panel geometry
+#if AM_CAP_AUDIO_SUBSYSTEM
     if (visualizerEngine) {
         static_cast<IEngine*>(visualizerEngine)->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::VISUALIZER, visualizerEngine, EngineHandle("audiovisualizer", "visualizer_main"));
     }
+#endif
     if (m_messageEngine) {
         m_messageEngine->initialize(m_appCtx, nullptr);
         m_displayRuntime.registerSourceEngine(DisplaySourceId::MQTT, m_messageEngine, EngineHandle("message", "message_main"));
@@ -1504,6 +1514,7 @@ void AppRuntime::syncMqtt(const ConfigSnapshot& snapshot) {
 }
 
 void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
+#if AM_CAP_AUDIO_SUBSYSTEM
     if (visualizerEngine) {
         bool visRequested = false;
         const EngineInstanceSnapshot* activeInst = nullptr;
@@ -1539,6 +1550,7 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
             }
         }
     }
+#endif
 
     if (m_marqueeEngine) {
         bool active = m_marqueeEngine->isActive() && m_marqueeEngine->hasRawBuffer();
@@ -1723,7 +1735,9 @@ void AppRuntime::update() {
     }
     evaluateDisplayRequests(snapshot);
 
+#if AM_CAP_AUDIO_SUBSYSTEM
     audioSessionManager.update(snapshot);
+#endif
 
     // Non-blocking Wi-Fi background health check (10 s cadence recovers rapidly from missed 1-shot auto-reconnect)
     static unsigned long lastWifiCheck = millis();

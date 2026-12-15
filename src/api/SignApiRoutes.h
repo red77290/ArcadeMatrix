@@ -16,7 +16,6 @@
 #include "../core/RotationManager.h"
 #include "../core/SdLockGuard.h"
 #include "../core/SDUtils.h"
-#include "../core/SpiRamJsonDocument.h"
 #include "../core/net/SecureHttpSession.h"
 #include "../engines/GifEngine.h"
 #include "../engines/SignEngine.h"
@@ -245,33 +244,39 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         tsvResp.consume();
 
         // Format: <slug>\t<crc32_hex8>\t<bytes>\t<category>\t<label>
-        int lineStart = 0;
+        const char* cur = tsvBody.c_str();
         bool isFirstLine = true;
-        while (lineStart < tsvBody.length() && rowCount < kMaxSyncRows) {
-            int nl = tsvBody.indexOf('\n', lineStart);
-            String line = (nl == -1) ? tsvBody.substring(lineStart) : tsvBody.substring(lineStart, nl);
-            lineStart = (nl == -1) ? tsvBody.length() : (nl + 1);
-            line.trim();
-            if (line.isEmpty()) continue;
-            if (isFirstLine) {
-                isFirstLine = false;
-                if (line.startsWith("id\t") || line.startsWith("slug\t")) continue;
-            }
-            const int t1 = line.indexOf('\t');
-            const int t2 = (t1 > 0) ? line.indexOf('\t', t1 + 1) : -1;
-            const int t3 = (t2 > t1) ? line.indexOf('\t', t2 + 1) : -1;
-            if (t1 > 0 && t2 > t1) {
-                String slugStr = line.substring(0, t1);
-                String crcStr = line.substring(t1 + 1, t2);
-                String bytesStr = (t3 > t2) ? line.substring(t2 + 1, t3) : line.substring(t2 + 1);
-                TsvSignRow r{};
-                SignEngine::sanitizeSlug(slugStr.c_str(), r.slug, sizeof(r.slug));
-                r.crc32 = static_cast<uint32_t>(strtoul(crcStr.c_str(), nullptr, 16));
-                r.bytes = static_cast<uint32_t>(bytesStr.toInt());
-                if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
-                    rows[rowCount++] = r;
+        while (*cur && rowCount < kMaxSyncRows) {
+            const char* nl = strchr(cur, '\n');
+            const size_t lineLen = nl ? static_cast<size_t>(nl - cur) : strlen(cur);
+            const char* nextCur = nl ? (nl + 1) : (cur + lineLen);
+            if (lineLen > 0U) {
+                char lineBuf[160];
+                const size_t cp = (lineLen < sizeof(lineBuf) - 1U) ? lineLen : (sizeof(lineBuf) - 1U);
+                memcpy(lineBuf, cur, cp);
+                lineBuf[cp] = '\0';
+                char* t1 = strchr(lineBuf, '\t');
+                char* t2 = t1 ? strchr(t1 + 1, '\t') : nullptr;
+                if (isFirstLine) {
+                    isFirstLine = false;
+                    if (strncmp(lineBuf, "id\t", 3) == 0 || strncmp(lineBuf, "slug\t", 5) == 0) {
+                        cur = nextCur;
+                        continue;
+                    }
+                }
+                if (t1 && t2) {
+                    *t1 = '\0';
+                    *t2 = '\0';
+                    TsvSignRow r{};
+                    SignEngine::sanitizeSlug(lineBuf, r.slug, sizeof(r.slug));
+                    r.crc32 = static_cast<uint32_t>(strtoul(t1 + 1, nullptr, 16));
+                    r.bytes = static_cast<uint32_t>(strtoul(t2 + 1, nullptr, 10));
+                    if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
+                        rows[rowCount++] = r;
+                    }
                 }
             }
+            cur = nextCur;
         }
     }
 
@@ -301,7 +306,8 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
             continue;
         }
 
-        String urlPath = String("/red77290/arcadematrix_sign_studio/main/_catalog/") + r.slug + ".vsg";
+        char urlPath[128];
+        snprintf(urlPath, sizeof(urlPath), "/red77290/arcadematrix_sign_studio/main/_catalog/%s.vsg", r.slug);
         auto resp = session.get(urlPath);
         if (!resp.ok()) {
             resp.consume();
@@ -353,90 +359,98 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     vTaskDelete(nullptr);
 }
 
-template <typename CheckAuthFn, typename SendJsonFn>
+template <typename CheckAuthFn>
 inline void registerSignApiRoutes(
     AsyncWebServer& server,
-    CheckAuthFn checkAuth,
-    SendJsonFn sendJsonResponse
+    CheckAuthFn checkAuth
 ) {
-    // 1. GET /api/signs — Dynamic options endpoint + catalog metadata
-    server.on("/api/signs", HTTP_GET, [sendJsonResponse](AsyncWebServerRequest* request) {
+    // 1. GET /api/signs — Dynamic options endpoint + catalog metadata (zero SpiRamJsonDocument)
+    server.on("/api/signs", HTTP_GET, [](AsyncWebServerRequest* request) {
         std::vector<SignCatalogItem> items;
         SignEngine::listCatalog(items);
 
-        SpiRamJsonDocument doc(8192);
-        JsonArray arr = doc.to<JsonArray>();
-
-        auto pushPreset = [&](const char* val, const char* lbl) {
-            JsonObject o = arr.createNestedObject();
-            o["value"] = val;
-            o["label"] = lbl;
-            o["preset"] = true;
-        };
-        pushPreset("random", "Random (All Signs)");
-        pushPreset("cat_arcade_jp", "Tokyo Game Centers");
-        pushPreset("cat_publishers", "Arcade & Publishers");
-        pushPreset("cat_consoles", "Consoles");
-
+        String out;
+        out.reserve(512U + items.size() * 96U);
+        out = "[{\"value\":\"random\",\"label\":\"Random (All Signs)\",\"preset\":true},"
+              "{\"value\":\"cat_arcade_jp\",\"label\":\"Tokyo Game Centers\",\"preset\":true},"
+              "{\"value\":\"cat_publishers\",\"label\":\"Arcade & Publishers\",\"preset\":true},"
+              "{\"value\":\"cat_consoles\",\"label\":\"Consoles\",\"preset\":true}";
+        char entry[192];
         for (const auto& it : items) {
-            JsonObject o = arr.createNestedObject();
-            o["value"] = it.id;
-            o["label"] = it.label;
-            o["category"] = it.category;
-            o["bytes"] = it.bytes;
-            o["fromSd"] = it.fromSd;
+            snprintf(
+                entry, sizeof(entry),
+                ",{\"value\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"bytes\":%u,\"fromSd\":%s}",
+                it.id,
+                it.label,
+                it.category,
+                static_cast<unsigned>(it.bytes),
+                it.fromSd ? "true" : "false"
+            );
+            out += entry;
         }
-        sendJsonResponse(request, doc);
+        out += "]";
+        request->send(200, "application/json", out);
     });
 
-    // 2. GET /api/signs/state — Live preemption & 60 FPS light-physics state
-    server.on("/api/signs/state", HTTP_GET, [sendJsonResponse](AsyncWebServerRequest* request) {
+    // 2. GET /api/signs/state — Live preemption & 60 FPS light-physics state (zero-alloc snprintf)
+    server.on("/api/signs/state", HTTP_GET, [](AsyncWebServerRequest* request) {
         const SignLiveStatePod st = SignPreemptController::instance().readState();
         const DecodedSignScene& sc = SignPreemptController::instance().activeScene();
-
-        SpiRamJsonDocument doc(1024);
-        doc["pinned"] = st.pinned;
-        doc["carousel"] = st.carousel;
-        doc["carouselIntervalSec"] = st.carouselIntervalSec;
-        doc["id"] = st.requestedId;
-        doc["resolvedId"] = sc.resolvedId;
-        doc["sdAvailable"] = BoardProfile::current().isStorageAvailable();
-        doc["hasPsram"] = hardwareHAL.capabilities().hasPsram;
-        doc["mode3d"] = engines::signs::signMode3DToStr(st.physics.mode3d);
-        doc["wheelPalette"] = engines::signs::signWheelModeToStr(st.physics.wheelOverride);
-        size_t n = 0;
-        const SignFloatFieldSpec* specs = signFloatFields(n);
-        for (size_t i = 0; i < n; ++i) {
-            doc[specs[i].key] = st.physics.*(specs[i].member);
-        }
-
-        JsonObject ly = doc.createNestedObject("layers");
-        static constexpr const char* kLayerKeys[5] = {"body", "box", "neon", "fiber", "sweep"};
-        for (uint8_t i = 0; i < 5U; ++i) {
-            ly[kLayerKeys[i]] = (st.physics.layerMask & static_cast<uint8_t>(1U << i)) != 0U;
-        }
-        sendJsonResponse(request, doc);
+        const auto& p = st.physics;
+        const uint8_t m = p.layerMask;
+        char buf[640];
+        snprintf(
+            buf, sizeof(buf),
+            "{\"pinned\":%s,\"carousel\":%s,\"carouselIntervalSec\":%u,\"id\":\"%s\",\"resolvedId\":\"%s\","
+            "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\","
+            "\"fiberSpeed\":%.2f,\"neonGlow\":%.2f,\"speed3d\":%.2f,\"depth3d\":%.2f,"
+            "\"gasFlicker\":%.2f,\"ledBloom\":%.2f,\"coreIntensity\":%.2f,\"yawOffset\":%.3f,\"pitchOffset\":%.3f,"
+            "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s}}",
+            st.pinned ? "true" : "false",
+            st.carousel ? "true" : "false",
+            static_cast<unsigned>(st.carouselIntervalSec),
+            st.requestedId,
+            sc.resolvedId,
+            BoardProfile::current().isStorageAvailable() ? "true" : "false",
+            hardwareHAL.capabilities().hasPsram ? "true" : "false",
+            engines::signs::signMode3DToStr(p.mode3d),
+            engines::signs::signWheelModeToStr(p.wheelOverride),
+            static_cast<double>(p.fiberSpeed),
+            static_cast<double>(p.neonGlow),
+            static_cast<double>(p.speed3d),
+            static_cast<double>(p.depth3d),
+            static_cast<double>(p.gasFlicker),
+            static_cast<double>(p.ledBloom),
+            static_cast<double>(p.coreIntensity),
+            static_cast<double>(p.yawOffset),
+            static_cast<double>(p.pitchOffset),
+            (m & 1U) ? "true" : "false",
+            (m & 2U) ? "true" : "false",
+            (m & 4U) ? "true" : "false",
+            (m & 8U) ? "true" : "false",
+            (m & 16U) ? "true" : "false"
+        );
+        request->send(200, "application/json", buf);
     });
 
-    // 3. GET /api/signs/sync-status — Progress bar telemetry for GitHub `_catalog/` sync
-    server.on("/api/signs/sync-status", HTTP_GET, [sendJsonResponse](AsyncWebServerRequest* request) {
+    // 3. GET /api/signs/sync-status — Progress bar telemetry for GitHub `_catalog/` sync (zero-alloc snprintf)
+    server.on("/api/signs/sync-status", HTTP_GET, [](AsyncWebServerRequest* request) {
         const auto& tele = syncTelemetry();
         const uint8_t stCode = tele.state.load(std::memory_order_acquire);
         const char* stStr = (stCode == 1U) ? "running" : ((stCode == 2U) ? "done" : ((stCode == 3U) ? "error" : "idle"));
-
-        char slug[48], err[96];
+        char slug[48], err[96], buf[256];
         tele.readSlugAndError(slug, sizeof(slug), err, sizeof(err));
-
-        SpiRamJsonDocument doc(512);
-        doc["state"] = stStr;
-        doc["completed"] = tele.completed.load(std::memory_order_acquire);
-        doc["total"] = tele.total.load(std::memory_order_acquire);
-        doc["dmdBlanked"] = tele.dmdBlanked.load(std::memory_order_acquire);
-        doc["currentSlug"] = slug;
-        if (err[0] != '\0') {
-            doc["error"] = err;
-        }
-        sendJsonResponse(request, doc);
+        snprintf(
+            buf, sizeof(buf),
+            "{\"state\":\"%s\",\"completed\":%u,\"total\":%u,\"dmdBlanked\":%s,\"currentSlug\":\"%s\",\"error\":\"%s\"}",
+            stStr,
+            static_cast<unsigned>(tele.completed.load(std::memory_order_acquire)),
+            static_cast<unsigned>(tele.total.load(std::memory_order_acquire)),
+            tele.dmdBlanked.load(std::memory_order_acquire) ? "true" : "false",
+            slug,
+            err
+        );
+        request->send(200, "application/json", buf);
     });
 
     // 4. POST /api/signs/sync — Trigger Keep-Alive TLS download of `_catalog/` to `/signs/`

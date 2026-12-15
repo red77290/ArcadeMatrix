@@ -310,6 +310,20 @@ void fillQuadProjected(
     fillCompoundPolygon(ws, 0, 1, true, color565);
 }
 
+VSG_SIZE_OPT void projectAndFillQuad(
+    VsgFrameWorkspace& ws,
+    const Camera3D& cam,
+    const float pts[4][3],
+    uint16_t color565
+) {
+    VsgProjPt q[4];
+    float persp = 1.0f;
+    for (int i = 0; i < 4; ++i) {
+        cam.project(pts[i][0], pts[i][1], pts[i][2], q[i].x, q[i].y, persp);
+    }
+    fillQuadProjected(ws, q, color565);
+}
+
 void fillRadialAcrylicQuad(
     VsgFrameWorkspace& ws,
     const VsgProjPt q[4],
@@ -360,7 +374,7 @@ void fillRadialAcrylicQuad(
     }
 }
 
-float computeBallastGain(uint32_t elapsedMs, float nowSec, uint8_t group, float gasFlicker) {
+VSG_SIZE_OPT float computeBallastGain(uint32_t elapsedMs, float nowSec, uint8_t group, float gasFlicker) {
     float env = 1.0f;
     const uint32_t delayMs = static_cast<uint32_t>(group) * 105U;
     if (elapsedMs < delayMs) {
@@ -389,7 +403,7 @@ float computeBallastGain(uint32_t elapsedMs, float nowSec, uint8_t group, float 
     return env < 0.02f ? 0.02f : env;
 }
 
-void sampleDichroicWheelRgb(SignWheelMode mode, float phase01, uint8_t& outR, uint8_t& outG, uint8_t& outB) {
+VSG_SIZE_OPT void sampleDichroicWheelRgb(SignWheelMode mode, float phase01, uint8_t& outR, uint8_t& outG, uint8_t& outB) {
     static constexpr uint8_t kPalRainbow[6][3] = {
         {255, 45, 95}, {255, 195, 25}, {65, 255, 110}, {0, 225, 255}, {95, 110, 255}, {255, 65, 235}
     };
@@ -1072,21 +1086,12 @@ void renderVsgVectorFrame(
         const float effPitch = (panelRatio > 2.3f) ? (pitch * 0.42f) : pitch;
         const Camera3D cam = Camera3D::make(W, H, yaw, effPitch, camDist, 0.96f);
 
-        float persp = 1.0f;
         if (cam.Oy < -Sy) {
-            VsgProjPt roof[4];
-            cam.project(-S, -Sy, -S, roof[0].x, roof[0].y, persp);
-            cam.project( S, -Sy, -S, roof[1].x, roof[1].y, persp);
-            cam.project( S, -Sy,  S, roof[2].x, roof[2].y, persp);
-            cam.project(-S, -Sy,  S, roof[3].x, roof[3].y, persp);
-            fillQuadProjected(ws, roof, pack565(20, 26, 38));
+            const float roofPts[4][3] = {{-S, -Sy, -S}, {S, -Sy, -S}, {S, -Sy, S}, {-S, -Sy, S}};
+            projectAndFillQuad(ws, cam, roofPts, pack565(20, 26, 38));
         } else if (cam.Oy > Sy) {
-            VsgProjPt floorQ[4];
-            cam.project(-S, Sy,  S, floorQ[0].x, floorQ[0].y, persp);
-            cam.project( S, Sy,  S, floorQ[1].x, floorQ[1].y, persp);
-            cam.project( S, Sy, -S, floorQ[2].x, floorQ[2].y, persp);
-            cam.project(-S, Sy, -S, floorQ[3].x, floorQ[3].y, persp);
-            fillQuadProjected(ws, floorQ, pack565(12, 16, 24));
+            const float floorPts[4][3] = {{-S, Sy, S}, {S, Sy, S}, {S, Sy, -S}, {-S, Sy, -S}};
+            projectAndFillQuad(ws, cam, floorPts, pack565(12, 16, 24));
         }
 
         for (int faceIdx = 0; faceIdx < 4; ++faceIdx) {
@@ -1102,32 +1107,20 @@ void renderVsgVectorFrame(
                 ? cubeFaces[faceIdx % cubeFaceCount]
                 : &primarySign;
 
-            auto mapFace = [&](float u, float v, float& x3, float& y3, float& z3) {
-                y3 = v;
-                if (faceIdx == 0) { x3 = u; z3 = -S; }
-                else if (faceIdx == 1) { x3 = S; z3 = u; }
-                else if (faceIdx == 2) { x3 = -u; z3 = S; }
-                else { x3 = -S; z3 = -u; }
-            };
-
-            VsgProjPt fOuter[4], fInner[4];
+            const FaceMapSpec fmBox{static_cast<int8_t>(faceIdx), 1.0f, 1.0f, S};
             const float fInW = S * 0.94f, fInH = Sy * 0.90f;
             const float oc[4][2] = {{-S, -Sy}, {S, -Sy}, {S, Sy}, {-S, Sy}};
-            const float ic[4][2] = {{-fInW, -fInH}, {fInW, -fInH}, {fInW, fInH}, {-fInW, fInH}};
-            for (int c = 0; c < 4; ++c) {
-                float x3, y3, z3;
-                mapFace(oc[c][0], oc[c][1], x3, y3, z3);
-                cam.project(x3, y3, z3, fOuter[c].x, fOuter[c].y, persp);
-                mapFace(ic[c][0], ic[c][1], x3, y3, z3);
-                cam.project(x3, y3, z3, fInner[c].x, fInner[c].y, persp);
-            }
-            fillQuadProjected(ws, fOuter, pack565(static_cast<int>(24 * shade), static_cast<int>(95 * shade), static_cast<int>(155 * shade)));
+            float oPts[4][3];
+            for (int c = 0; c < 4; ++c) fmBox.map(oc[c][0], oc[c][1], oPts[c][0], oPts[c][1], oPts[c][2]);
+            projectAndFillQuad(ws, cam, oPts, pack565(static_cast<int>(24 * shade), static_cast<int>(95 * shade), static_cast<int>(155 * shade)));
 
             if (fb->hasBox && drawBox) {
-                const FaceMapSpec fmBox{static_cast<int8_t>(faceIdx), 1.0f, 1.0f, S};
                 drawAcrylicBoxProjected(ws, cam, *fb, fmBox, fInW, fInH, (0.30f + 0.70f * gains[0]) * shade, 0);
             } else {
-                fillQuadProjected(ws, fInner, pack565(8, 11, 18));
+                const float ic[4][2] = {{-fInW, -fInH}, {fInW, -fInH}, {fInW, fInH}, {-fInW, fInH}};
+                float iPts[4][3];
+                for (int c = 0; c < 4; ++c) fmBox.map(ic[c][0], ic[c][1], iPts[c][0], iPts[c][1], iPts[c][2]);
+                projectAndFillQuad(ws, cam, iPts, pack565(8, 11, 18));
             }
 
             const float padRatio = fb->hasBox ? 0.82f : 0.87f;
@@ -1169,7 +1162,6 @@ void renderVsgVectorFrame(
         const float specDot = std::max(0.32f, std::fabs(cam.Ez2) * 0.85f + 0.15f);
         const float glintWave = std::max(0.0f, 1.0f - std::fabs(std::fabs(cam.Ez2) - 0.90f) * 4.5f);
         const int glintAdd = static_cast<int>(glintWave * glintWave * 36.0f);
-        float persp = 1.0f;
 
         if (hasBox) {
             const float bw = std::min(1.85f, primarySign.signHalfW * 1.11f + 0.04f) * fitScale;
@@ -1190,13 +1182,10 @@ void renderVsgVectorFrame(
             };
             for (int wIdx = 0; wIdx < 4; ++wIdx) {
                 if (!walls[wIdx].vis) continue;
-                VsgProjPt wq[4];
-                for (int c = 0; c < 4; ++c) {
-                    cam.project(walls[wIdx].c[c][0], walls[wIdx].c[c][1], walls[wIdx].c[c][2], wq[c].x, wq[c].y, persp);
-                }
-                fillQuadProjected(
+                projectAndFillQuad(
                     ws,
-                    wq,
+                    cam,
+                    walls[wIdx].c,
                     pack565(static_cast<int>(mr * walls[wIdx].sh), static_cast<int>(mg * walls[wIdx].sh), static_cast<int>(mb * walls[wIdx].sh))
                 );
             }
@@ -1276,11 +1265,12 @@ void renderVsgVectorFrame(
                 const float ay = static_cast<float>(it.ayQ4) / 256.0f;
                 const float bx = static_cast<float>(it.bxQ4) / 256.0f;
                 const float by = static_cast<float>(it.byQ4) / 256.0f;
+                const float qPts[4][3] = {{ax, ay, nearZ}, {bx, by, nearZ}, {bx, by, farZ}, {ax, ay, farZ}};
                 VsgProjPt qp[4];
-                cam.project(ax, ay, nearZ, qp[0].x, qp[0].y, persp);
-                cam.project(bx, by, nearZ, qp[1].x, qp[1].y, persp);
-                cam.project(bx, by, farZ,  qp[2].x, qp[2].y, persp);
-                cam.project(ax, ay, farZ,  qp[3].x, qp[3].y, persp);
+                float persp = 1.0f;
+                for (int c = 0; c < 4; ++c) {
+                    cam.project(qPts[c][0], qPts[c][1], qPts[c][2], qp[c].x, qp[c].y, persp);
+                }
                 fillQuadProjected(ws, qp, it.color565);
                 if (it.halfStrokePx > 0U) {
                     const float rPx = static_cast<float>(it.halfStrokePx) * persp;
