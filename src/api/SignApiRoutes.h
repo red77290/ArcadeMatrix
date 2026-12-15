@@ -171,220 +171,211 @@ inline bool sdSignMatchesCrcAndSize(
 
 inline void signGithubSyncWorkerTask(void* /*param*/) {
     auto& tele = syncTelemetry();
-    const bool needsFullDmdSuspend = !hardwareHAL.capabilities().hasPsram;
-    tele.dmdBlanked.store(needsFullDmdSuspend, std::memory_order_release);
+    static constexpr const char* kCatalogBaseUrl =
+        "https://raw.githubusercontent.com/red77290/arcadematrix_sign_studio/main/_catalog/";
 
-    // Allow HTTP 200 {"status":"started"} to flush before reclaiming internal SRAM
-    vTaskDelay(pdMS_TO_TICKS(300));
-
-    if (needsFullDmdSuspend) {
-        // Mirror 1-Click Auto-OTA + DisplayRuntime TLS teardown:
-        // 1) Pause PicoMQTT/FrontendSync and retire FighterEngine (`setOtaUpdateActive`)
-        // 2) Evict all rotation/preempt engines and fully `releasePanel()` on Core 1 (OE=HIGH, ~52 KB DMA freed)
-        SignPreemptController::instance().unpin();
-        NetworkBudget::setOtaUpdateActive(true);
-        if (gifEngine) gifEngine->stop();
-        if (rotationManager) rotationManager->setSuspended(true);
-        app.requestFullDmdSuspendForTls(true);
-        const uint32_t waitStart = millis();
-        while (!app.isFullDmdSuspendedForTls() && (millis() - waitStart) < 3000U) {
-            vTaskDelay(pdMS_TO_TICKS(20));
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
-        LOGI("SignSync", "DMD fully suspended for TLS sync (free=%u, largest=%u)",
-             static_cast<unsigned>(NetworkBudget::freeInternal()),
-             static_cast<unsigned>(NetworkBudget::largestInternalBlock()));
-    }
-
-    auto restoreDmdIfSuspended = [&]() {
-        if (needsFullDmdSuspend) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-            NetworkBudget::setOtaUpdateActive(false);
-            app.requestFullDmdSuspendForTls(false);
-            if (rotationManager) rotationManager->setSuspended(false);
-        }
-        tele.dmdBlanked.store(false, std::memory_order_release);
+    struct TsvSignRow {
+        char slug[48];
+        uint32_t crc32;
+        uint32_t bytes;
+    };
+    struct SyncWorkArea {
+        static constexpr size_t kMaxSyncRows = 64U;
+        TsvSignRow rows[kMaxSyncRows];
+        char lineBuf[160];
+        char url[176];
+        char errBuf[80];
+        char errSlug[48];
     };
 
-    char errBuf[80] = "";
-    char errSlug[48] = "";
     uint16_t okCount = 0;
+    bool okDone = false;
 
-    if (!BoardProfile::current().isStorageAvailable()) {
-        strncpy(errBuf, "SD not mounted", sizeof(errBuf) - 1);
-    } else {
-        // Scoped TLS block guarantees WiFiClientSecure (~42 KB mbedTLS DRAM) + buffers are 100% freed
-        // BEFORE Core 1 restores HUB75 DMA via `restoreDmdIfSuspended()`.
-        struct TsvSignRow {
-            char slug[48];
-            uint32_t crc32;
-            uint32_t bytes;
-        };
-        static constexpr size_t kMaxSyncRows = 64U;
-        std::unique_ptr<TsvSignRow[]> rows(new (std::nothrow) TsvSignRow[kMaxSyncRows]);
-        std::unique_ptr<WiFiClientSecure> tlsClient(new (std::nothrow) WiFiClientSecure());
-        size_t rowCount = 0;
-        size_t maxRowBytes = 0;
-
-        if (!rows || !tlsClient) {
-            snprintf(errBuf, sizeof(errBuf), "OOM init (free=%u)", static_cast<unsigned>(NetworkBudget::freeInternal()));
+    {
+        // Keep ALL buffers, HTTPClient, and WiFiClientSecure strictly on heap inside this scoped block
+        // so the FreeRTOS task stack stays >13 KB free for mbedTLS and 100% of DRAM is released BEFORE
+        // notifySignGithubSyncDone() tells Core 1 to re-allocate HUB75 DMA.
+        std::unique_ptr<SyncWorkArea> work(new (std::nothrow) SyncWorkArea());
+        if (!work) {
+            tele.setSlugAndError("", "OOM work area");
         } else {
-            tlsClient->setInsecure();
-            tlsClient->setTimeout(15000);
-            tlsClient->setHandshakeTimeout(15);
+            work->errBuf[0] = '\0';
+            work->errSlug[0] = '\0';
 
-            HTTPClient http;
-            http.setTimeout(15000);
-            http.setReuse(true);
-            http.setUserAgent("ArcadeMatrix-Signs");
-
-            auto performGet = [&](const char* url) -> int {
-                for (int attempt = 0; attempt < 2; ++attempt) {
-                    if (!http.begin(*tlsClient, url)) return -1;
-                    SemaphoreHandle_t mtx = NetworkBudget::getTlsHandshakeMutex();
-                    const bool locked = (mtx != nullptr) && (xSemaphoreTake(mtx, pdMS_TO_TICKS(10000)) == pdTRUE);
-                    const int code = http.GET();
-                    if (locked) xSemaphoreGive(mtx);
-                    if (code > 0 || attempt == 1) return code;
-                    http.end();
-                    tlsClient->stop();
-                    vTaskDelay(pdMS_TO_TICKS(150));
-                }
-                return -1;
-            };
-
-            // 1. Fetch `_catalog/signs.tsv` over TLS (establishes reusable keep-alive TLS session)
-            tele.setSlugAndError("signs.tsv", "");
-            const int tsvCode = performGet("https://raw.githubusercontent.com/red77290/arcadematrix_sign_studio/main/_catalog/signs.tsv");
-            if (tsvCode != HTTP_CODE_OK) {
-                snprintf(errBuf, sizeof(errBuf), "Manifest HTTP %d (free=%u)", tsvCode, static_cast<unsigned>(NetworkBudget::freeInternal()));
-                http.end();
+            if (!BoardProfile::current().isStorageAvailable()) {
+                strncpy(work->errBuf, "SD not mounted", sizeof(work->errBuf) - 1);
+            } else if (WiFi.status() != WL_CONNECTED) {
+                strncpy(work->errBuf, "WiFi offline", sizeof(work->errBuf) - 1);
             } else {
-                String tsvBody = http.getString();
-                http.end();
-
-                const char* cur = tsvBody.c_str();
-                bool isFirstLine = true;
-                while (*cur && rowCount < kMaxSyncRows) {
-                    const char* nl = strchr(cur, '\n');
-                    const size_t lineLen = nl ? static_cast<size_t>(nl - cur) : strlen(cur);
-                    const char* nextCur = nl ? (nl + 1) : (cur + lineLen);
-                    if (lineLen > 0U) {
-                        char lineBuf[160];
-                        const size_t cp = (lineLen < sizeof(lineBuf) - 1U) ? lineLen : (sizeof(lineBuf) - 1U);
-                        memcpy(lineBuf, cur, cp);
-                        lineBuf[cp] = '\0';
-                        char* t1 = strchr(lineBuf, '\t');
-                        char* t2 = t1 ? strchr(t1 + 1, '\t') : nullptr;
-                        if (isFirstLine) {
-                            isFirstLine = false;
-                            if (strncmp(lineBuf, "id\t", 3) == 0 || strncmp(lineBuf, "slug\t", 5) == 0) {
-                                cur = nextCur;
-                                continue;
-                            }
-                        }
-                        if (t1 && t2) {
-                            *t1 = '\0';
-                            *t2 = '\0';
-                            TsvSignRow r{};
-                            SignEngine::sanitizeSlug(lineBuf, r.slug, sizeof(r.slug));
-                            r.crc32 = static_cast<uint32_t>(strtoul(t1 + 1, nullptr, 16));
-                            r.bytes = static_cast<uint32_t>(strtoul(t2 + 1, nullptr, 10));
-                            if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
-                                if (r.bytes > maxRowBytes) maxRowBytes = r.bytes;
-                                rows[rowCount++] = r;
-                            }
-                        }
-                    }
-                    cur = nextCur;
-                }
-                tsvBody = String(); // Release TSV string immediately before allocating vsgBuf
-            }
-
-            if (errBuf[0] == '\0' && rowCount == 0U) {
-                strncpy(errBuf, "Empty signs.tsv", sizeof(errBuf) - 1);
-            }
-
-            if (errBuf[0] == '\0') {
-                tele.total.store(static_cast<uint16_t>(rowCount), std::memory_order_release);
-                tele.completed.store(0U, std::memory_order_release);
-
-                const size_t bufCap = (maxRowBytes < 512U) ? 512U : maxRowBytes;
-                std::unique_ptr<uint8_t[]> vsgBuf(new (std::nothrow) uint8_t[bufCap]);
-                if (!vsgBuf) {
-                    snprintf(errBuf, sizeof(errBuf), "OOM %uB buf", static_cast<unsigned>(bufCap));
+                std::unique_ptr<WiFiClientSecure> tlsClient(new (std::nothrow) WiFiClientSecure());
+                std::unique_ptr<HTTPClient> http(new (std::nothrow) HTTPClient());
+                if (!tlsClient || !http) {
+                    snprintf(work->errBuf, sizeof(work->errBuf), "OOM TLS (%u)", static_cast<unsigned>(NetworkBudget::freeInternal()));
                 } else {
-                    for (size_t i = 0; i < rowCount; ++i) {
-                        const auto& r = rows[i];
-                        tele.setSlugAndError(r.slug, "");
+                    tlsClient->setInsecure();
+                    tlsClient->setTimeout(15000);
+                    tlsClient->setHandshakeTimeout(15);
+                    http->setTimeout(15000);
+                    http->setReuse(true);
+                    http->setUserAgent("ArcadeMatrix-Signs");
 
-                        if (sdSignMatchesCrcAndSize(r.slug, r.crc32, r.bytes, vsgBuf.get(), bufCap)) {
-                            ++okCount;
-                            tele.completed.store(okCount, std::memory_order_release);
-                            vTaskDelay(pdMS_TO_TICKS(5));
-                            continue;
+                    auto performGet = [&](const char* targetUrl) -> int {
+                        for (int attempt = 0; attempt < 2; ++attempt) {
+                            if (!http->begin(*tlsClient, targetUrl)) return -1;
+                            SemaphoreHandle_t mtx = NetworkBudget::getTlsHandshakeMutex();
+                            const bool locked = (mtx != nullptr) && (xSemaphoreTake(mtx, pdMS_TO_TICKS(10000)) == pdTRUE);
+                            const int code = http->GET();
+                            if (locked) xSemaphoreGive(mtx);
+                            if (code > 0 || attempt == 1) return code;
+                            http->end();
+                            tlsClient->stop();
+                            vTaskDelay(pdMS_TO_TICKS(150));
                         }
+                        return -1;
+                    };
 
-                        char url[160];
-                        snprintf(url, sizeof(url), "https://raw.githubusercontent.com/red77290/arcadematrix_sign_studio/main/_catalog/%s.vsg", r.slug);
-                        const int code = performGet(url);
-                        if (code != HTTP_CODE_OK) {
-                            http.end();
-                            strncpy(errSlug, r.slug, sizeof(errSlug) - 1);
-                            snprintf(errBuf, sizeof(errBuf), "HTTP %d (%s)", code, r.slug);
-                            break;
+                    size_t rowCount = 0;
+                    size_t maxRowBytes = 0;
+
+                    tele.setSlugAndError("signs.tsv", "");
+                    snprintf(work->url, sizeof(work->url), "%ssigns.tsv", kCatalogBaseUrl);
+                    const int tsvCode = performGet(work->url);
+                    if (tsvCode != HTTP_CODE_OK) {
+                        snprintf(work->errBuf, sizeof(work->errBuf), "Manifest HTTP %d", tsvCode);
+                        http->end();
+                    } else {
+                        String tsvBody = http->getString();
+                        http->end();
+
+                        const char* cur = tsvBody.c_str();
+                        bool isFirstLine = true;
+                        while (*cur && rowCount < SyncWorkArea::kMaxSyncRows) {
+                            const char* nl = strchr(cur, '\n');
+                            const size_t lineLen = nl ? static_cast<size_t>(nl - cur) : strlen(cur);
+                            const char* nextCur = nl ? (nl + 1) : (cur + lineLen);
+                            if (lineLen > 0U) {
+                                const size_t cp = (lineLen < sizeof(work->lineBuf) - 1U) ? lineLen : (sizeof(work->lineBuf) - 1U);
+                                memcpy(work->lineBuf, cur, cp);
+                                work->lineBuf[cp] = '\0';
+                                char* t1 = strchr(work->lineBuf, '\t');
+                                char* t2 = t1 ? strchr(t1 + 1, '\t') : nullptr;
+                                if (isFirstLine) {
+                                    isFirstLine = false;
+                                    if (strncmp(work->lineBuf, "id\t", 3) == 0 || strncmp(work->lineBuf, "slug\t", 5) == 0) {
+                                        cur = nextCur;
+                                        continue;
+                                    }
+                                }
+                                if (t1 && t2) {
+                                    *t1 = '\0';
+                                    *t2 = '\0';
+                                    TsvSignRow& r = work->rows[rowCount];
+                                    r = TsvSignRow{};
+                                    SignEngine::sanitizeSlug(work->lineBuf, r.slug, sizeof(r.slug));
+                                    r.crc32 = static_cast<uint32_t>(strtoul(t1 + 1, nullptr, 16));
+                                    r.bytes = static_cast<uint32_t>(strtoul(t2 + 1, nullptr, 10));
+                                    if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
+                                        if (r.bytes > maxRowBytes) maxRowBytes = r.bytes;
+                                        ++rowCount;
+                                    }
+                                }
+                            }
+                            cur = nextCur;
                         }
+                        tsvBody = String();
+                    }
 
-                        const int contentLen = http.getSize();
-                        const size_t targetLen = (contentLen >= 28 && static_cast<size_t>(contentLen) <= bufCap)
-                            ? static_cast<size_t>(contentLen)
-                            : r.bytes;
-                        WiFiClient* st = http.getStreamPtr();
-                        size_t totalRead = 0;
-                        const uint32_t dlStart = millis();
-                        while (st && totalRead < targetLen && (millis() - dlStart) < 10000U) {
-                            const int avail = st->available();
-                            if (avail > 0) {
-                                const size_t rem = targetLen - totalRead;
-                                const size_t toRead = (static_cast<size_t>(avail) < rem) ? static_cast<size_t>(avail) : rem;
-                                const int got = st->read(vsgBuf.get() + totalRead, toRead);
-                                if (got > 0) totalRead += static_cast<size_t>(got);
-                            } else {
-                                if (!http.connected()) break;
-                                vTaskDelay(pdMS_TO_TICKS(8));
+                    if (work->errBuf[0] == '\0' && rowCount == 0U) {
+                        strncpy(work->errBuf, "Empty signs.tsv", sizeof(work->errBuf) - 1);
+                    }
+
+                    if (work->errBuf[0] == '\0') {
+                        tele.total.store(static_cast<uint16_t>(rowCount), std::memory_order_release);
+                        tele.completed.store(0U, std::memory_order_release);
+
+                        const size_t bufCap = (maxRowBytes < 512U) ? 512U : maxRowBytes;
+                        std::unique_ptr<uint8_t[]> vsgBuf(new (std::nothrow) uint8_t[bufCap]);
+                        if (!vsgBuf) {
+                            snprintf(work->errBuf, sizeof(work->errBuf), "OOM %uB", static_cast<unsigned>(bufCap));
+                        } else {
+                            for (size_t i = 0; i < rowCount; ++i) {
+                                const auto& r = work->rows[i];
+                                tele.setSlugAndError(r.slug, "");
+
+                                if (sdSignMatchesCrcAndSize(r.slug, r.crc32, r.bytes, vsgBuf.get(), bufCap)) {
+                                    ++okCount;
+                                    tele.completed.store(okCount, std::memory_order_release);
+                                    vTaskDelay(pdMS_TO_TICKS(5));
+                                    continue;
+                                }
+
+                                snprintf(work->url, sizeof(work->url), "%s%s.vsg", kCatalogBaseUrl, r.slug);
+                                const int code = performGet(work->url);
+                                if (code != HTTP_CODE_OK) {
+                                    http->end();
+                                    strncpy(work->errSlug, r.slug, sizeof(work->errSlug) - 1);
+                                    snprintf(work->errBuf, sizeof(work->errBuf), "HTTP %d (%s)", code, r.slug);
+                                    break;
+                                }
+
+                                const int contentLen = http->getSize();
+                                const size_t targetLen = (contentLen >= 28 && static_cast<size_t>(contentLen) <= bufCap)
+                                    ? static_cast<size_t>(contentLen)
+                                    : r.bytes;
+                                WiFiClient* st = http->getStreamPtr();
+                                size_t totalRead = 0;
+                                const uint32_t dlStart = millis();
+                                while (st && totalRead < targetLen && (millis() - dlStart) < 10000U) {
+                                    const int avail = st->available();
+                                    if (avail > 0) {
+                                        const size_t rem = targetLen - totalRead;
+                                        const size_t toRead = (static_cast<size_t>(avail) < rem) ? static_cast<size_t>(avail) : rem;
+                                        const int got = st->read(vsgBuf.get() + totalRead, toRead);
+                                        if (got > 0) totalRead += static_cast<size_t>(got);
+                                    } else {
+                                        if (!http->connected()) break;
+                                        vTaskDelay(pdMS_TO_TICKS(8));
+                                    }
+                                }
+                                http->end();
+
+                                if (totalRead < 28U || !SignEngine::saveVsgToSd(r.slug, vsgBuf.get(), totalRead)) {
+                                    strncpy(work->errSlug, r.slug, sizeof(work->errSlug) - 1);
+                                    snprintf(work->errBuf, sizeof(work->errBuf), "Bad CRC/SD (%s)", r.slug);
+                                    break;
+                                }
+
+                                ++okCount;
+                                tele.completed.store(okCount, std::memory_order_release);
+                                vTaskDelay(pdMS_TO_TICKS(15));
                             }
                         }
-                        http.end();
-
-                        if (totalRead < 28U || !SignEngine::saveVsgToSd(r.slug, vsgBuf.get(), totalRead)) {
-                            strncpy(errSlug, r.slug, sizeof(errSlug) - 1);
-                            snprintf(errBuf, sizeof(errBuf), "Bad CRC/SD (%s, %uB)", r.slug, static_cast<unsigned>(totalRead));
-                            break;
-                        }
-
-                        ++okCount;
-                        tele.completed.store(okCount, std::memory_order_release);
-                        vTaskDelay(pdMS_TO_TICKS(15));
                     }
+
+                    http->end();
+                    tlsClient->stop();
                 }
             }
 
-            http.end();
-            tlsClient->stop();
+            if (work->errBuf[0] != '\0') {
+                tele.setSlugAndError(work->errSlug, work->errBuf);
+                LOGW("SignSync", "Sync failed: %s", work->errBuf);
+            } else {
+                okDone = true;
+            }
         }
     }
 
-    if (errBuf[0] != '\0') {
-        tele.setSlugAndError(errSlug, errBuf);
-        tele.state.store(3U, std::memory_order_release);
-        LOGW("SignSync", "Sync failed: %s", errBuf);
-    } else {
+    if (okDone) {
         tele.setSlugAndError("done", "");
         tele.state.store(2U, std::memory_order_release);
         LOGI("SignSync", "Synced %u VSG1 signs to /signs/ on microSD.", static_cast<unsigned>(okCount));
+    } else {
+        tele.state.store(3U, std::memory_order_release);
     }
 
-    restoreDmdIfSuspended();
+    tele.dmdBlanked.store(false, std::memory_order_release);
+    app.notifySignGithubSyncDone();
     vTaskDelete(nullptr);
 }
 
@@ -482,36 +473,21 @@ inline void registerSignApiRoutes(
         request->send(200, "application/json", buf);
     });
 
-    // 4. POST /api/signs/sync — Trigger Keep-Alive TLS download of `_catalog/` to `/signs/`
+    // 4. POST /api/signs/sync — Hand off full DMD suspend & TLS worker launch to Core 1 (zero alloc in HTTP handler)
     server.on("/api/signs/sync", HTTP_POST, [checkAuth](AsyncWebServerRequest* request) {
         if (!checkAuth(request)) return;
         auto& tele = syncTelemetry();
-        uint8_t cur = tele.state.load(std::memory_order_acquire);
-        if (cur == 1U) {
+        if (tele.state.load(std::memory_order_acquire) == 1U) {
             request->send(200, "application/json", "{\"status\":\"already_running\"}");
             return;
         }
+        SignPreemptController::instance().unpin();
         tele.completed.store(0U, std::memory_order_release);
         tele.total.store(42U, std::memory_order_release);
-        tele.setSlugAndError("manifest", "");
+        tele.dmdBlanked.store(!hardwareHAL.capabilities().hasPsram, std::memory_order_release);
+        tele.setSlugAndError("suspending", "");
         tele.state.store(1U, std::memory_order_release);
-
-        const uint32_t stackSz = hardwareHAL.capabilities().hasPsram ? 12288U : 10240U;
-        BaseType_t ok = xTaskCreatePinnedToCore(
-            signGithubSyncWorkerTask,
-            "sign_gh_sync",
-            stackSz,
-            nullptr,
-            1,
-            nullptr,
-            0
-        );
-        if (ok != pdPASS) {
-            tele.setSlugAndError("", "Failed to spawn sync worker task");
-            tele.state.store(3U, std::memory_order_release);
-            request->send(500, "application/json", "{\"status\":\"error\",\"message\":\"Out of memory\"}");
-            return;
-        }
+        app.requestSignGithubSync(&signGithubSyncWorkerTask);
         request->send(200, "application/json", "{\"status\":\"started\"}");
     });
 

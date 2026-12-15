@@ -106,8 +106,16 @@ void AppRuntime::releaseWebUiSyncWindow() {
     m_displayArbiter.cancelRequest(DisplaySourceId::WEBUI_SYNC);
 }
 
-void AppRuntime::requestFullDmdSuspendForTls(bool active) {
-    m_tlsFullSuspendRequested.store(active, std::memory_order_release);
+void AppRuntime::requestSignGithubSync(void (*workerFn)(void*)) {
+    if (!workerFn || m_signSyncWorkerActive.load(std::memory_order_acquire)) {
+        return;
+    }
+    m_signSyncWorkerFn = workerFn;
+    m_signSyncStartPending.store(true, std::memory_order_release);
+}
+
+void AppRuntime::notifySignGithubSyncDone() {
+    m_signSyncWorkerActive.store(false, std::memory_order_release);
 }
 
 void AppRuntime::releaseDmaPanelOnCore1() {
@@ -1729,36 +1737,79 @@ void AppRuntime::update() {
         return;
     }
 
-    if (m_tlsFullSuspendRequested.load(std::memory_order_acquire)) {
-        if (!m_tlsFullSuspended.load(std::memory_order_acquire)) {
-            if (m_frontendListener) {
-                // Allow FrontendSyncEngine to observe NetworkBudget::isOtaUpdateActive() and pause PicoMQTT
-                m_frontendListener->loop();
+    if (m_signSyncStartPending.exchange(false, std::memory_order_acq_rel)) {
+        void (*workerFn)(void*) = m_signSyncWorkerFn;
+        if (workerFn && !m_signSyncWorkerActive.load(std::memory_order_acquire)) {
+            const bool needFullDmdSuspend = !hardwareHAL.capabilities().hasPsram;
+            if (needFullDmdSuspend && !m_tlsFullSuspended) {
+                // Allow HTTP 200 {"status":"started"} to flush before tearing down HUB75 DMA
+                for (int i = 0; i < 10; ++i) {
+                    esp_task_wdt_reset();
+                    delay(25);
+                }
+                NetworkBudget::setOtaUpdateActive(true);
+                if (m_frontendListener) {
+                    m_frontendListener->loop();
+                }
+                m_displayRuntime.evictOverlaysForMemory();
+                if (m_syncSignPreempt.active) {
+                    m_syncSignPreempt.active = false;
+                    m_syncSignPreempt.requestId = 0;
+                    m_syncSignPreempt.handle = EngineHandle();
+                    m_displayArbiter.cancelRequest(DisplaySourceId::SIGN_PREEMPT);
+                }
+                if (m_signPreemptEngine) {
+                    m_displayRuntime.purgeEngineReferences(m_signPreemptEngine, "sign_preempt_main");
+                    m_signPreemptEngine->deactivate();
+                }
+                if (gifEngine) {
+                    gifEngine->stop();
+                }
+                if (rotationManager) {
+                    rotationManager->evictAllActiveEnginesForMemory();
+                    rotationManager->setSuspended(true);
+                }
+                const uint32_t waitStart = millis();
+                while (Core0LifecycleDispatcher::instance().hasPending() && (millis() - waitStart) < 500U) {
+                    esp_task_wdt_reset();
+                    delay(10);
+                }
+                const uint8_t curDepth = matrixEngine.getActiveColorDepth();
+                m_tlsSavedDepth = (curDepth >= 2U && curDepth <= 8U) ? curDepth : 8U;
+                releaseDmaPanelOnCore1();
+                m_tlsFullSuspended = true;
+                LOGI("AppRuntime", "DMD fully suspended on Core 1 for Sign TLS sync (free=%u, largest=%u)",
+                     static_cast<unsigned>(NetworkBudget::freeInternal()),
+                     static_cast<unsigned>(NetworkBudget::largestInternalBlock()));
             }
-            m_displayRuntime.evictOverlaysForMemory();
-            if (m_signPreemptEngine) {
-                m_displayRuntime.purgeEngineReferences(m_signPreemptEngine, "sign_preempt");
-                m_signPreemptEngine->deactivate();
+            m_signSyncWorkerActive.store(true, std::memory_order_release);
+            const uint32_t stackSz = needFullDmdSuspend ? 14336U : 16384U;
+            if (xTaskCreatePinnedToCore(workerFn, "sign_gh_sync", stackSz, nullptr, 1, nullptr, 0) != pdPASS) {
+                m_signSyncWorkerActive.store(false, std::memory_order_release);
+                LOGE("AppRuntime", "Failed to spawn sign_gh_sync worker (stack=%u, free=%u)",
+                     static_cast<unsigned>(stackSz),
+                     static_cast<unsigned>(NetworkBudget::freeInternal()));
             }
-            if (rotationManager) {
-                rotationManager->evictAllActiveEnginesForMemory();
-            }
-            const uint32_t waitStart = millis();
-            while (Core0LifecycleDispatcher::instance().hasPending() && (millis() - waitStart) < 500U) {
-                esp_task_wdt_reset();
-                delay(10);
-            }
-            const uint8_t curDepth = matrixEngine.getActiveColorDepth();
-            m_tlsSavedDepth = (curDepth >= 2U && curDepth <= 8U) ? curDepth : 8U;
-            releaseDmaPanelOnCore1();
-            m_tlsFullSuspended.store(true, std::memory_order_release);
         }
-        delay(25);
-        return;
-    } else if (m_tlsFullSuspended.load(std::memory_order_acquire)) {
+    }
+
+    if (m_tlsFullSuspended) {
+        if (m_signSyncWorkerActive.load(std::memory_order_acquire)) {
+            delay(25);
+            return;
+        }
+        // Let Core 0 FreeRTOS Idle task reclaim the self-deleted 14 KB worker stack before reallocating HUB75 DMA
+        for (int i = 0; i < 8; ++i) {
+            esp_task_wdt_reset();
+            delay(25);
+        }
+        NetworkBudget::setOtaUpdateActive(false);
         restoreDmaPanelOnCore1(m_tlsSavedDepth);
         m_lastAppliedBrightness = -1;
-        m_tlsFullSuspended.store(false, std::memory_order_release);
+        if (rotationManager) {
+            rotationManager->setSuspended(false);
+        }
+        m_tlsFullSuspended = false;
     }
 
     tickConsolePresenceProbe(snapshot);
