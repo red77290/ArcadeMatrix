@@ -592,6 +592,11 @@ def minify_webui(content, catalog, themes, meta_map):
                 html_head_body,
             )
             html_head_body = re.sub(
+                r'(<input\b[^>]*?)\s+placeholder="[^"]*"([^>]*\bdata-i18n-placeholder="([A-Za-z0-9_]+)")',
+                lambda m: f'{m.group(1)}{m.group(2)}' if m.group(3) in verified_i18n_keys else m.group(0),
+                html_head_body,
+            )
+            html_head_body = re.sub(
                 r'style="([^"]+)"',
                 lambda m: 'style="' + re.sub(r'\s*([:;])\s*', r'\1', re.sub(r'\s+', ' ', m.group(1).strip())).rstrip(';') + '"',
                 html_head_body,
@@ -618,11 +623,19 @@ def minify_webui(content, catalog, themes, meta_map):
     # Extract and minify <script> and <pre>/<textarea> blocks before normalizing static HTML whitespace
     saved_blocks = []
     script_idx = [0]
+    _pat_verified_t = re.compile(
+        r"""(?<![A-Za-z0-9_$.])t\(\s*(['"])([A-Za-z0-9_]+)\1\s*,\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\s*\)"""
+    )
     def save_special_block(tag, attrs, body):
         idx = len(saved_blocks)
         if tag == 'script':
             s_i = script_idx[0]
             script_idx[0] += 1
+            if verified_i18n_keys:
+                body = _pat_verified_t.sub(
+                    lambda m: f"t('{m.group(2)}')" if m.group(2) in verified_i18n_keys else m.group(0),
+                    body,
+                )
             body = _minify_js_tokens_safe(body, use_dom_helpers=(use_dom_helpers and s_i == 0))
         saved_blocks.append((tag, attrs, body))
         return f'\x00SAVED_BLK_{idx}\x00'
