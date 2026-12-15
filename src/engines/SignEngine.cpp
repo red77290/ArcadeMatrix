@@ -459,17 +459,16 @@ bool SignEngine::loadDecodedScene(
         chosenIdx = static_cast<int>(salt % catalog.size());
     } else if (startsWithIgnoreCase(req, "cat_")) {
         const char* catName = req + 4;
-        std::vector<size_t> matches;
-        for (size_t i = 0; i < catalog.size(); ++i) {
+        uint16_t matches[64];
+        size_t matchCount = 0;
+        for (size_t i = 0; i < catalog.size() && matchCount < 64U; ++i) {
             if (equalsIgnoreCase(catalog[i].category, catName)) {
-                matches.push_back(i);
+                matches[matchCount++] = static_cast<uint16_t>(i);
             }
         }
-        if (!matches.empty()) {
-            chosenIdx = static_cast<int>(matches[salt % matches.size()]);
-        } else {
-            chosenIdx = static_cast<int>(salt % catalog.size());
-        }
+        chosenIdx = (matchCount > 0U)
+            ? static_cast<int>(matches[salt % matchCount])
+            : static_cast<int>(salt % catalog.size());
     } else {
         char cleanReq[48];
         sanitizeSlug(req, cleanReq, sizeof(cleanReq));
@@ -517,19 +516,20 @@ bool SignEngine::loadDecodedScene(
     // saving ~3x vector DRAM on non-PSRAM esp32dev for 2D / Spin360 / Gimbal modes.
     outScene.neighborCount = 0;
     if (needCubeNeighbors || outScene.primary.default3d == engines::signs::SignMode3D::Cube4) {
-        std::vector<size_t> pool;
-        for (size_t i = 0; i < catalog.size(); ++i) {
+        uint16_t pool[64];
+        size_t poolCount = 0;
+        for (size_t i = 0; i < catalog.size() && poolCount < 64U; ++i) {
             if (static_cast<int>(i) != chosenIdx && equalsIgnoreCase(catalog[i].category, outScene.category)) {
-                pool.push_back(i);
+                pool[poolCount++] = static_cast<uint16_t>(i);
             }
         }
-        for (size_t i = 0; i < catalog.size() && pool.size() < 3U; ++i) {
+        for (size_t i = 0; i < catalog.size() && poolCount < 3U; ++i) {
             if (static_cast<int>(i) != chosenIdx) {
-                pool.push_back(i);
+                pool[poolCount++] = static_cast<uint16_t>(i);
             }
         }
 
-        for (size_t f = 0; f < pool.size() && outScene.neighborCount < 3U; ++f) {
+        for (size_t f = 0; f < poolCount && outScene.neighborCount < 3U; ++f) {
             if (decodeCatalogIdx(pool[f], outScene.neighbors[outScene.neighborCount])) {
                 ++outScene.neighborCount;
             }

@@ -9,14 +9,18 @@
 #include "GifEngine.h"
 #include "CryptoEngine.h"
 #include "StockEngine.h"
+#if AM_CAP_AUDIO_SUBSYSTEM
 #include "VisualizerEngine.h"
 #include "DecibelEngine.h"
+#include "MusicEngine.h"
+#endif
+#if AM_CAP_ENV_SENSORS
 #include "TempEngine.h"
+#endif
 #include "MessageEngine.h"
 #include "GoogleCastEngine.h"
 #include "SpotifyEngine.h"
 #include "SysInfoEngine.h"
-#include "MusicEngine.h"
 #include "DashboardEngine.h"
 #include "GNewsEngine.h"
 #include "MarqueeEngine.h"
@@ -70,14 +74,18 @@ void EngineRegistrar::registerAll() {
     static const GifEngineDescriptorHandler gifHandler;
     static const CryptoEngineDescriptorHandler cryptoHandler;
     static const StockEngineDescriptorHandler stockHandler;
+#if AM_CAP_AUDIO_SUBSYSTEM
     static const VisualizerEngineDescriptorHandler visualizerHandler;
     static const DecibelEngineDescriptorHandler decibelHandler;
+    static const MusicEngineDescriptorHandler musicHandler;
+#endif
+#if AM_CAP_ENV_SENSORS
     static const TempEngineDescriptorHandler tempHandler;
+#endif
     static const MessageEngineDescriptorHandler messageHandler;
     static const GoogleCastDescriptorHandler googleCastHandler;
     static const SpotifyDescriptorHandler spotifyHandler;
     static const SysInfoEngineDescriptorHandler sysInfoHandler;
-    static const MusicEngineDescriptorHandler musicHandler;
     static const DashboardEngineDescriptorHandler dashboardHandler;
     static const GNewsEngineDescriptorHandler gnewsHandler;
     static const MarqueeEngineDescriptorHandler marqueeHandler;
@@ -96,14 +104,18 @@ void EngineRegistrar::registerAll() {
         &gifHandler,
         &cryptoHandler,
         &stockHandler,
+#if AM_CAP_AUDIO_SUBSYSTEM
         &visualizerHandler,
         &decibelHandler,
+        &musicHandler,
+#endif
+#if AM_CAP_ENV_SENSORS
         &tempHandler,
+#endif
         &messageHandler,
         &googleCastHandler,
         &spotifyHandler,
         &sysInfoHandler,
-        &musicHandler,
         &dashboardHandler,
         &gnewsHandler,
         &marqueeHandler,

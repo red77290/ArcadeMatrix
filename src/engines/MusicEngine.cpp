@@ -367,8 +367,6 @@ void MusicEngine::render(EngineContext* context) {
     }
 }
 
-#endif // AM_CAP_AUDIO_SUBSYSTEM
-
 EngineDescriptor MusicEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc;
     desc.metadata = { "music_player", "Universal Music Player", "media", FIRMWARE_VERSION };
@@ -391,3 +389,5 @@ EngineDescriptor MusicEngineDescriptorHandler::getDescriptor() const {
     desc.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, MusicEngine);
     return desc;
 }
+
+#endif // AM_CAP_AUDIO_SUBSYSTEM

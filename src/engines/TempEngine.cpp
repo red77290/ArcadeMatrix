@@ -178,8 +178,6 @@ void TempEngine::render(EngineContext* context) {
     }
 }
 
-#endif // AM_CAP_ENV_SENSORS
-
 EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_temp;
     desc_temp.metadata = {"temp", "Environment Sensor", "sensor", FIRMWARE_VERSION};
@@ -197,6 +195,8 @@ EngineDescriptor TempEngineDescriptorHandler::getDescriptor() const {
     desc_temp.factory = AM_ENGINE_FACTORY_IF(AM_CAP_ENV_SENSORS, TempEngine);
     return desc_temp;
 }
+
+#endif // AM_CAP_ENV_SENSORS
 
 
 

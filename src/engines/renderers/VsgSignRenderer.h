@@ -97,6 +97,30 @@ struct VsgFiberEmitter {
     uint8_t kind; // 0=contour, 1=burst, 2=star, 3=bulb, 4=custom
 };
 
+bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap);
+bool vsgPodPush(void** ptr, uint16_t* len, uint16_t* cap, uint16_t elemSize, const void* elem);
+void vsgPodFree(void** ptr, uint16_t* len, uint16_t* cap);
+
+template <typename T>
+struct VsgPodArray {
+    T* ptr = nullptr;
+    uint16_t len = 0;
+    uint16_t cap = 0;
+
+    VsgPodArray() = default;
+    ~VsgPodArray() { clearRelease(); }
+    VsgPodArray(const VsgPodArray&) = delete;
+    VsgPodArray& operator=(const VsgPodArray&) = delete;
+
+    size_t size() const { return len; }
+    bool empty() const { return len == 0; }
+    const T& operator[](size_t i) const { return ptr[i]; }
+    T& operator[](size_t i) { return ptr[i]; }
+    bool reserve(size_t n) { return vsgPodReserve(reinterpret_cast<void**>(&ptr), &cap, sizeof(T), static_cast<uint16_t>(n)); }
+    bool push_back(const T& v) { return vsgPodPush(reinterpret_cast<void**>(&ptr), &len, &cap, sizeof(T), &v); }
+    void clearRelease() { vsgPodFree(reinterpret_cast<void**>(&ptr), &len, &cap); }
+};
+
 struct DecodedVsgSign {
     bool valid = false;
     bool hasBox = false;
@@ -114,18 +138,14 @@ struct DecodedVsgSign {
     uint16_t boxRim565 = 0xFFFF;
     uint32_t crc32 = 0;
 
-    std::vector<VsgLayerDesc> layers;
-    std::vector<VsgRingDesc> rings;
-    std::vector<VsgVertexIso> vertices;
-    std::vector<VsgFiberEmitter> fibers;
+    VsgPodArray<VsgLayerDesc> layers;
+    VsgPodArray<VsgRingDesc> rings;
+    VsgPodArray<VsgVertexIso> vertices;
+    VsgPodArray<VsgFiberEmitter> fibers;
 
-    void clearRelease() {
-        valid = false;
-        std::vector<VsgLayerDesc>().swap(layers);
-        std::vector<VsgRingDesc>().swap(rings);
-        std::vector<VsgVertexIso>().swap(vertices);
-        std::vector<VsgFiberEmitter>().swap(fibers);
-    }
+    DecodedVsgSign() = default;
+    ~DecodedVsgSign();
+    void clearRelease();
 };
 
 struct VsgProjPt {

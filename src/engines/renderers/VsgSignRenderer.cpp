@@ -138,7 +138,7 @@ struct Camera3D {
         return c;
     }
 
-    inline void project(float lx, float ly, float lz, float& outX, float& outY, float& outPersp) const {
+    VSG_SIZE_OPT void project(float lx, float ly, float lz, float& outX, float& outY, float& outPersp) const {
         const float wx = lx * Ex0 + ly * Ey0 + lz * Ez0;
         const float wy = lx * Ex1 + ly * Ey1 + lz * Ez1;
         const float wz = lx * Ex2 + ly * Ey2 + lz * Ez2;
@@ -149,6 +149,7 @@ struct Camera3D {
     }
 };
 
+__attribute__((noinline))
 void fillCompoundPolygon(
     VsgFrameWorkspace& ws,
     uint16_t ringOffset,
@@ -452,6 +453,45 @@ struct FaceMapSpec {
 };
 
 __attribute__((noinline))
+void drawAcrylicBoxProjected(
+    VsgFrameWorkspace& ws,
+    const Camera3D& cam,
+    const DecodedVsgSign& sign,
+    const FaceMapSpec& mapper,
+    float bw,
+    float bh,
+    float bEnv,
+    int glintAdd
+) {
+    VsgProjPt outerQ[4], innerQ[4];
+    float persp = 1.0f;
+    const float padW = std::max(0.03f, bw * 0.036f);
+    const float padH = std::max(0.03f, bh * 0.052f);
+    const float sx[4] = {-1.0f, 1.0f, 1.0f, -1.0f};
+    const float sy[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+    for (int i = 0; i < 4; ++i) {
+        float x3, y3, z3;
+        mapper.map(sx[i] * bw, sy[i] * bh, x3, y3, z3);
+        cam.project(x3, y3, z3, outerQ[i].x, outerQ[i].y, persp);
+        mapper.map(sx[i] * (bw - padW), sy[i] * (bh - padH), x3, y3, z3);
+        cam.project(x3, y3, z3, innerQ[i].x, innerQ[i].y, persp);
+    }
+    fillQuadProjected(ws, outerQ, scale565(sign.boxBorder565, bEnv, glintAdd));
+
+    float cx3, cy3, cz3, cpx, cpy;
+    mapper.map(0.0f, 0.0f, cx3, cy3, cz3);
+    cam.project(cx3, cy3, cz3, cpx, cpy, persp);
+    const float rdx = innerQ[1].x - innerQ[0].x;
+    const float rdy = innerQ[2].y - innerQ[1].y;
+    const float rPx = std::sqrt(rdx * rdx + rdy * rdy) * 0.58f;
+    fillRadialAcrylicQuad(
+        ws, innerQ, cpx, cpy, rPx,
+        scale565(sign.boxFill565, bEnv, glintAdd),
+        scale565(sign.boxEdge565, bEnv, glintAdd / 2)
+    );
+}
+
+__attribute__((noinline))
 void drawVectorFace3D(
     VsgFrameWorkspace& ws,
     const Camera3D& cam,
@@ -468,45 +508,7 @@ void drawVectorFace3D(
     if (sign.hasBox && drawBox) {
         const float bw = std::min(1.85f, sign.signHalfW * 1.11f + 0.04f);
         const float bh = std::min(0.94f, sign.signHalfH * 1.14f + 0.04f);
-        const float bEnv = (0.30f + 0.70f * gains[0]) * shadeGain;
-
-        VsgProjPt outerQ[4];
-        float persp = 1.0f;
-        const float corners[4][2] = {{-bw, -bh}, {bw, -bh}, {bw, bh}, {-bw, bh}};
-        for (int i = 0; i < 4; ++i) {
-            float x3, y3, z3;
-            mapper.map(corners[i][0], corners[i][1], x3, y3, z3);
-            cam.project(x3, y3, z3, outerQ[i].x, outerQ[i].y, persp);
-        }
-        fillQuadProjected(ws, outerQ, scale565(sign.boxBorder565, bEnv, glintAdd));
-
-        const float padW = std::max(0.03f, bw * 0.036f);
-        const float padH = std::max(0.03f, bh * 0.052f);
-        VsgProjPt innerQ[4];
-        const float inCorners[4][2] = {
-            {-bw + padW, -bh + padH}, {bw - padW, -bh + padH},
-            {bw - padW, bh - padH},   {-bw + padW, bh - padH}
-        };
-        for (int i = 0; i < 4; ++i) {
-            float x3, y3, z3;
-            mapper.map(inCorners[i][0], inCorners[i][1], x3, y3, z3);
-            cam.project(x3, y3, z3, innerQ[i].x, innerQ[i].y, persp);
-        }
-        float cx3, cy3, cz3, cpx, cpy;
-        mapper.map(0.0f, 0.0f, cx3, cy3, cz3);
-        cam.project(cx3, cy3, cz3, cpx, cpy, persp);
-        const float rdx = innerQ[1].x - innerQ[0].x;
-        const float rdy = innerQ[2].y - innerQ[1].y;
-        const float rPx = std::sqrt(rdx * rdx + rdy * rdy) * 0.58f;
-        fillRadialAcrylicQuad(
-            ws,
-            innerQ,
-            cpx,
-            cpy,
-            rPx,
-            scale565(sign.boxFill565, bEnv, glintAdd),
-            scale565(sign.boxEdge565, bEnv, glintAdd / 2)
-        );
+        drawAcrylicBoxProjected(ws, cam, sign, mapper, bw, bh, (0.30f + 0.70f * gains[0]) * shadeGain, glintAdd);
     }
 
     if (!drawBody) return;
@@ -562,6 +564,37 @@ void drawVectorFace3D(
             }
         } else {
             fillCompoundPolygon(ws, 0, ringCursor, ly.evenOdd, col565);
+        }
+    }
+}
+
+__attribute__((noinline))
+void projectSignFibers(
+    VsgFrameWorkspace& ws,
+    const Camera3D& cam,
+    const DecodedVsgSign& sign,
+    const FaceMapSpec& mapper,
+    size_t& projFiberCount,
+    float clipHalfW,
+    float clipHalfH
+) {
+    VsgWorkScratch* sc = ws.scratch();
+    const int16_t W = static_cast<int16_t>(ws.width());
+    const int16_t H = static_cast<int16_t>(ws.height());
+    const uint8_t wm = static_cast<uint8_t>(sign.wheelMode);
+    float persp = 1.0f;
+    for (size_t fi = 0; fi < sign.fibers.size() && projFiberCount < VsgWorkScratch::kMaxProjFibers; ++fi) {
+        const VsgFiberEmitter& vf = sign.fibers[fi];
+        if (clipHalfW > 0.0f && (std::fabs(vf.lx * mapper.scaleX) > clipHalfW || std::fabs(vf.ly * mapper.scaleY) > clipHalfH)) {
+            continue;
+        }
+        float x3, y3, z3, fpx, fpy;
+        mapper.map(vf.lx, vf.ly, x3, y3, z3);
+        cam.project(x3, y3, z3, fpx, fpy, persp);
+        const int16_t ix = static_cast<int16_t>(std::floor(fpx));
+        const int16_t iy = static_cast<int16_t>(std::floor(fpy));
+        if (ix >= 0 && ix < W && iy >= 0 && iy < H) {
+            sc->projFibers[projFiberCount++] = {ix, iy, static_cast<uint16_t>(vf.phase * 4095.0f), vf.kind, wm};
         }
     }
 }
@@ -703,29 +736,60 @@ void buildSignFiberEmitters(DecodedVsgSign& outSign) {
     } else if (outSign.fiberStyle == SignFiberStyle::Bulbs) {
         const float bw = std::min(1.85f, outSign.signHalfW * 1.10f + 0.04f);
         const float bh = std::min(0.92f, outSign.signHalfH * 1.12f + 0.04f);
-        const int nx = 14;
-        const int ny = 6;
         int idx = 0;
-        for (int i = 0; i <= nx; ++i) {
-            const float x = -bw + (2.0f * bw * i) / nx;
-            outSign.fibers.push_back({x, -bh, static_cast<float>(idx++ % 3) / 3.0f, 3U});
-        }
-        for (int i = 1; i < ny; ++i) {
-            const float y = -bh + (2.0f * bh * i) / ny;
-            outSign.fibers.push_back({bw, y, static_cast<float>(idx++ % 3) / 3.0f, 3U});
-        }
-        for (int i = nx; i >= 0; --i) {
-            const float x = -bw + (2.0f * bw * i) / nx;
-            outSign.fibers.push_back({x, bh, static_cast<float>(idx++ % 3) / 3.0f, 3U});
-        }
-        for (int i = ny - 1; i >= 1; --i) {
-            const float y = -bh + (2.0f * bh * i) / ny;
-            outSign.fibers.push_back({-bw, y, static_cast<float>(idx++ % 3) / 3.0f, 3U});
-        }
+        auto pushBulb = [&](float x, float y) {
+            VsgFiberEmitter em{x, y, static_cast<float>(idx++ % 3) / 3.0f, 3U};
+            outSign.fibers.push_back(em);
+        };
+        for (int i = 0; i <= 14; ++i) pushBulb(-bw + (2.0f * bw * i) / 14.0f, -bh);
+        for (int i = 1; i < 6; ++i)   pushBulb(bw, -bh + (2.0f * bh * i) / 6.0f);
+        for (int i = 14; i >= 0; --i) pushBulb(-bw + (2.0f * bw * i) / 14.0f, bh);
+        for (int i = 5; i >= 1; --i)  pushBulb(-bw, -bh + (2.0f * bh * i) / 6.0f);
     }
 }
 
 } // namespace
+
+bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap) {
+    if (minCap <= *cap) return true;
+    uint16_t nextCap = (*cap == 0U) ? 8U : static_cast<uint16_t>(*cap * 2U);
+    if (nextCap < minCap) nextCap = minCap;
+    void* next = std::realloc(*ptr, static_cast<size_t>(nextCap) * elemSize);
+    if (!next) return false;
+    *ptr = next;
+    *cap = nextCap;
+    return true;
+}
+
+bool vsgPodPush(void** ptr, uint16_t* len, uint16_t* cap, uint16_t elemSize, const void* elem) {
+    if (*len >= *cap) {
+        if (!vsgPodReserve(ptr, cap, elemSize, static_cast<uint16_t>(*len + 1U))) return false;
+    }
+    std::memcpy(static_cast<uint8_t*>(*ptr) + static_cast<size_t>(*len) * elemSize, elem, elemSize);
+    *len = static_cast<uint16_t>(*len + 1U);
+    return true;
+}
+
+void vsgPodFree(void** ptr, uint16_t* len, uint16_t* cap) {
+    if (*ptr) {
+        std::free(*ptr);
+        *ptr = nullptr;
+    }
+    *len = 0;
+    *cap = 0;
+}
+
+DecodedVsgSign::~DecodedVsgSign() {
+    clearRelease();
+}
+
+void DecodedVsgSign::clearRelease() {
+    valid = false;
+    layers.clearRelease();
+    rings.clearRelease();
+    vertices.clearRelease();
+    fibers.clearRelease();
+}
 
 bool VsgFrameWorkspace::ensure(uint16_t w, uint16_t h, bool preferPsram) {
     if (w == 0 || h == 0 || w > VsgWorkScratch::kMaxRowWidth || h > 256U) {
@@ -1060,23 +1124,8 @@ void renderVsgVectorFrame(
             fillQuadProjected(ws, fOuter, pack565(static_cast<int>(24 * shade), static_cast<int>(95 * shade), static_cast<int>(155 * shade)));
 
             if (fb->hasBox && drawBox) {
-                const float bEnv = (0.30f + 0.70f * gains[0]) * shade;
-                fillQuadProjected(ws, fInner, scale565(fb->boxBorder565, bEnv));
-                VsgProjPt acQ[4];
-                const float acW = fInW * 0.95f, acH = fInH * 0.91f;
-                const float ac[4][2] = {{-acW, -acH}, {acW, -acH}, {acW, acH}, {-acW, acH}};
-                for (int c = 0; c < 4; ++c) {
-                    float x3, y3, z3;
-                    mapFace(ac[c][0], ac[c][1], x3, y3, z3);
-                    cam.project(x3, y3, z3, acQ[c].x, acQ[c].y, persp);
-                }
-                float cx3, cy3, cz3, cpx, cpy;
-                mapFace(0.0f, 0.0f, cx3, cy3, cz3);
-                cam.project(cx3, cy3, cz3, cpx, cpy, persp);
-                const float acDx = acQ[1].x - acQ[0].x;
-                const float acDy = acQ[2].y - acQ[1].y;
-                const float rPx = std::sqrt(acDx * acDx + acDy * acDy) * 0.58f;
-                fillRadialAcrylicQuad(ws, acQ, cpx, cpy, rPx, scale565(fb->boxFill565, bEnv), scale565(fb->boxEdge565, bEnv));
+                const FaceMapSpec fmBox{static_cast<int8_t>(faceIdx), 1.0f, 1.0f, S};
+                drawAcrylicBoxProjected(ws, cam, *fb, fmBox, fInW, fInH, (0.30f + 0.70f * gains[0]) * shade, 0);
             } else {
                 fillQuadProjected(ws, fInner, pack565(8, 11, 18));
             }
@@ -1087,27 +1136,13 @@ void renderVsgVectorFrame(
                 (Sy * padRatio) / std::max(0.05f, fb->signHalfH)
             );
 
+            const FaceMapSpec fm{static_cast<int8_t>(faceIdx), logoScale, logoScale, S};
             if (drawBody) {
-                const FaceMapSpec fm{static_cast<int8_t>(faceIdx), logoScale, logoScale, S};
                 drawVectorFace3D(ws, cam, *fb, fm, gains, shade, 0, false, true);
             }
 
             if (drawFiber) {
-                const uint8_t wm = static_cast<uint8_t>(fb->wheelMode);
-                for (size_t fi = 0; fi < fb->fibers.size() && projFiberCount < VsgWorkScratch::kMaxProjFibers; ++fi) {
-                    const VsgFiberEmitter& vf = fb->fibers[fi];
-                    const float fu = vf.lx * logoScale;
-                    const float fv = vf.ly * logoScale;
-                    if (std::fabs(fu) > fInW || std::fabs(fv) > fInH) continue;
-                    float x3, y3, z3, fpx, fpy;
-                    mapFace(fu, fv, x3, y3, z3);
-                    cam.project(x3, y3, z3, fpx, fpy, persp);
-                    const int16_t ix = static_cast<int16_t>(std::floor(fpx));
-                    const int16_t iy = static_cast<int16_t>(std::floor(fpy));
-                    if (ix >= 0 && ix < static_cast<int16_t>(W) && iy >= 0 && iy < static_cast<int16_t>(H)) {
-                        sc->projFibers[projFiberCount++] = {ix, iy, static_cast<uint16_t>(vf.phase * 4095.0f), vf.kind, wm};
-                    }
-                }
+                projectSignFibers(ws, cam, *fb, fm, projFiberCount, fInW, fInH);
             }
         }
     } else if (effMode == SignMode3D::Front2D && std::fabs(yaw) < 0.005f && std::fabs(pitch) < 0.005f) {
@@ -1116,18 +1151,7 @@ void renderVsgVectorFrame(
         drawVectorFace3D(ws, cam, primarySign, fm, gains, 1.0f, 0, drawBox, drawBody);
 
         if (drawFiber) {
-            float persp = 1.0f;
-            const uint8_t wm = static_cast<uint8_t>(primarySign.wheelMode);
-            for (size_t fi = 0; fi < primarySign.fibers.size() && projFiberCount < VsgWorkScratch::kMaxProjFibers; ++fi) {
-                const VsgFiberEmitter& vf = primarySign.fibers[fi];
-                float fpx, fpy;
-                cam.project(vf.lx * fitScale, vf.ly * fitScale, 0.0f, fpx, fpy, persp);
-                const int16_t ix = static_cast<int16_t>(std::floor(fpx));
-                const int16_t iy = static_cast<int16_t>(std::floor(fpy));
-                if (ix >= 0 && ix < static_cast<int16_t>(W) && iy >= 0 && iy < static_cast<int16_t>(H)) {
-                    sc->projFibers[projFiberCount++] = {ix, iy, static_cast<uint16_t>(vf.phase * 4095.0f), vf.kind, wm};
-                }
-            }
+            projectSignFibers(ws, cam, primarySign, fm, projFiberCount, 0.0f, 0.0f);
         }
     } else {
         // Monolithic 3D solid-block extrusion (`Spin360`, `Gimbal`, or manual 3D orbit!)
@@ -1271,17 +1295,8 @@ void renderVsgVectorFrame(
         }
 
         if (drawFiber && std::fabs(cam.Oz) > halfThick * 0.35f) {
-            const uint8_t wm = static_cast<uint8_t>(primarySign.wheelMode);
-            for (size_t fi = 0; fi < primarySign.fibers.size() && projFiberCount < VsgWorkScratch::kMaxProjFibers; ++fi) {
-                const VsgFiberEmitter& vf = primarySign.fibers[fi];
-                float fpx, fpy;
-                cam.project(vf.lx * fitScale * uFlip, vf.ly * fitScale, nearZ, fpx, fpy, persp);
-                const int16_t ix = static_cast<int16_t>(std::floor(fpx));
-                const int16_t iy = static_cast<int16_t>(std::floor(fpy));
-                if (ix >= 0 && ix < static_cast<int16_t>(W) && iy >= 0 && iy < static_cast<int16_t>(H)) {
-                    sc->projFibers[projFiberCount++] = {ix, iy, static_cast<uint16_t>(vf.phase * 4095.0f), vf.kind, wm};
-                }
-            }
+            const FaceMapSpec fmFib{-1, fitScale * uFlip, fitScale, nearZ};
+            projectSignFibers(ws, cam, primarySign, fmFib, projFiberCount, 0.0f, 0.0f);
         }
     }
 
@@ -1422,16 +1437,20 @@ void renderVsgVectorFrame(
             const uint16_t* rowUp  = (y > 0) ? (rowCur - W) : rowCur;
             const uint16_t* rowDn  = (y + 1 < H) ? (rowCur + W) : rowCur;
             for (uint16_t x = 0; x < W; ++x) {
-                uint8_t cr, cg, cb, lr, lg, lb, rr, rg, rb, ur, ug, ub, dr, dg, db;
+                uint8_t cr, cg, cb;
                 unpack565(rowCur[x], cr, cg, cb);
-                unpack565(rowCur[x > 0 ? x - 1 : x], lr, lg, lb);
-                unpack565(rowCur[x + 1 < W ? x + 1 : x], rr, rg, rb);
-                unpack565(rowUp[x], ur, ug, ub);
-                unpack565(rowDn[x], dr, dg, db);
-
-                const int sumR = static_cast<int>(lr) + rr + ur + dr;
-                const int sumG = static_cast<int>(lg) + rg + ug + dg;
-                const int sumB = static_cast<int>(lb) + rb + ub + db;
+                const uint16_t nb[4] = {
+                    rowCur[x > 0 ? x - 1 : x],
+                    rowCur[x + 1 < W ? x + 1 : x],
+                    rowUp[x],
+                    rowDn[x]
+                };
+                int sumR = 0, sumG = 0, sumB = 0;
+                for (int k = 0; k < 4; ++k) {
+                    uint8_t nr, ng, nbC;
+                    unpack565(nb[k], nr, ng, nbC);
+                    sumR += nr; sumG += ng; sumB += nbC;
+                }
                 sc->outRow[x] = pack565(
                     cr + ((sumR * bleedQ8) >> 9),
                     cg + ((sumG * bleedQ8) >> 9),

@@ -317,8 +317,6 @@ void DecibelEngine::render(EngineContext* context) {
     }
 }
 
-#endif // AM_CAP_AUDIO_SUBSYSTEM
-
 EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_decibel;
     desc_decibel.metadata = {"decibelMeter", "Noise Level", "audio", FIRMWARE_VERSION};
@@ -337,6 +335,8 @@ EngineDescriptor DecibelEngineDescriptorHandler::getDescriptor() const {
     desc_decibel.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, DecibelEngine);
     return desc_decibel;
 }
+
+#endif // AM_CAP_AUDIO_SUBSYSTEM
 
 
 

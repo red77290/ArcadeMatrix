@@ -241,8 +241,6 @@ void VisualizerEngine::render(EngineContext* context) {
     }
 }
 
-#endif // AM_CAP_AUDIO_SUBSYSTEM
-
 EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
     EngineDescriptor desc_visualizer;
     desc_visualizer.metadata = {"audiovisualizer", "Audio Visualizer", "audio", FIRMWARE_VERSION};
@@ -264,4 +262,6 @@ EngineDescriptor VisualizerEngineDescriptorHandler::getDescriptor() const {
     desc_visualizer.factory = AM_ENGINE_FACTORY_IF(AM_CAP_AUDIO_SUBSYSTEM, VisualizerEngine);
     return desc_visualizer;
 }
+
+#endif // AM_CAP_AUDIO_SUBSYSTEM
 

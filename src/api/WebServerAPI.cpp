@@ -795,6 +795,7 @@ void WebServerAPI::setupRoutes() {
         psramObj["available"] = caps.hasPsram;
         psramObj["bytes"] = caps.psramBytes;
         doc["microphone"] = caps.hasMicrophone;
+        doc["audio_output"] = caps.audio.output;
         doc["temperature_sensor"] = caps.hasTempSensor;
         doc["gyroscope"] = gyroHAL.isAvailable();
         doc["max_color_depth"] = 8;
@@ -1863,8 +1864,12 @@ void WebServerAPI::setupRoutes() {
         doc["clock_duration_sec"] = getRot("clock_main");
         doc["date_duration_sec"] = getRot("date_main");
         doc["weather_duration_sec"] = getRot("weather_main");
+#if AM_CAP_ENV_SENSORS
         doc["temp_duration_sec"] = getRot("temp_main");
+#endif
+#if AM_CAP_AUDIO_SUBSYSTEM
         doc["decibel_duration_sec"] = getRot("decibel_main");
+#endif
         
         auto fighterInst = getInst("fighter_main");
         if (fighterInst) {
@@ -1875,7 +1880,7 @@ void WebServerAPI::setupRoutes() {
         // Environment & Audio
         doc["temp_unit"] = snap.system.unit;
         doc["temp_offset"] = snap.system.temp_offset;
-        
+#if AM_CAP_AUDIO_SUBSYSTEM
         auto visInst = getInst("visualizer_main");
         if (visInst) {
             doc["visualizer_enabled"] = visInst->config.getBool("enabled");
@@ -1883,6 +1888,7 @@ void WebServerAPI::setupRoutes() {
             doc["mic_gain"] = visInst->config.getFloat("gain");
             doc["db_calibration"] = visInst->config.getFloat("db_calibration");
         }
+#endif
 
         doc["sensor_available"] = hardwareHAL.isTempSensorAvailable();
         doc["audio_available"] = hardwareHAL.isAudioAvailable();
@@ -2101,8 +2107,12 @@ void WebServerAPI::setupRoutes() {
             if (!doc["clock_duration_sec"].isNull()) setRot("clock_main", doc["clock_duration_sec"].as<int>());
             if (!doc["date_duration_sec"].isNull()) setRot("date_main", doc["date_duration_sec"].as<int>());
             if (!doc["weather_duration_sec"].isNull()) setRot("weather_main", doc["weather_duration_sec"].as<int>());
+#if AM_CAP_ENV_SENSORS
             if (!doc["temp_duration_sec"].isNull()) setRot("temp_main", doc["temp_duration_sec"].as<int>());
+#endif
+#if AM_CAP_AUDIO_SUBSYSTEM
             if (!doc["decibel_duration_sec"].isNull()) setRot("decibel_main", doc["decibel_duration_sec"].as<int>());
+#endif
             
             auto fighterInst = getInst("fighter_main");
             if (fighterInst) {
@@ -2114,6 +2124,7 @@ void WebServerAPI::setupRoutes() {
             if (!doc["unit"].isNull()) cfg.system.unit = doc["unit"].as<String>();
             if (!doc["temp_offset"].isNull()) cfg.system.temp_offset = doc["temp_offset"].as<float>();
 
+#if AM_CAP_AUDIO_SUBSYSTEM
             auto visInst = getInst("visualizer_main");
             if (visInst) {
                 if (!doc["visualizer_enabled"].isNull()) {
@@ -2135,6 +2146,7 @@ void WebServerAPI::setupRoutes() {
                 }
                 if (!doc["db_calibration"].isNull()) visInst->config.setString("db_calibration", String(doc["db_calibration"].as<float>()));
             }
+#endif
 
             auto clockInst = getInst("clock_main");
             if (clockInst) {
@@ -2675,6 +2687,7 @@ void WebServerAPI::setupRoutes() {
             psramObj["available"] = caps.hasPsram;
             psramObj["bytes"] = caps.psramBytes;
             hw["microphone"] = caps.hasMicrophone;
+            hw["audio_output"] = caps.audio.output;
             hw["temperature_sensor"] = caps.hasTempSensor;
             hw["gyroscope"] = gyroHAL.isAvailable();
             JsonObject capabilitiesObj = hw.createNestedObject("capabilities");
@@ -4663,23 +4676,7 @@ void WebServerAPI::setupRoutes() {
     // API: GET /api/audio/status — Returns current audio playback snapshot
 #if !AM_CAP_AUDIO_SUBSYSTEM
     server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest *request){
-        request->send(200, "application/json", "{\"source\":\"None\",\"status\":0,\"title\":\"\",\"artist\":\"\",\"album\":\"\",\"duration_ms\":0,\"position_ms\":0,\"volume\":80,\"artwork_id\":\"\",\"generation\":0}");
-    });
-    server.on("/api/audio/volume", HTTP_POST, [](AsyncWebServerRequest *request){
-        if (!checkAuth(request)) return;
-        request->send(200, "application/json", "{\"success\":true}");
-    });
-    server.on("/api/audio/radio", HTTP_POST, [](AsyncWebServerRequest *request){
-        if (!checkAuth(request)) return;
-        request->send(501, "application/json", "{\"error\":\"Audio output unsupported on ESP32 Standard\"}");
-    });
-    server.on("/api/audio/stop", HTTP_POST, [](AsyncWebServerRequest *request){
-        if (!checkAuth(request)) return;
-        request->send(200, "application/json", "{\"success\":true}");
-    });
-    server.on("/api/audio/test", HTTP_POST, [](AsyncWebServerRequest *request){
-        if (!checkAuth(request)) return;
-        request->send(501, "application/json", "{\"error\":\"Audio output unsupported on ESP32 Standard\"}");
+        request->send(200, "application/json", "{\"supported\":false,\"status\":0}");
     });
 #else
     server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest *request){

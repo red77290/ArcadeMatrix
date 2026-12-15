@@ -201,11 +201,15 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         tele.dmdBlanked.store(false, std::memory_order_release);
     };
 
-    if (!BoardProfile::current().isStorageAvailable()) {
-        tele.setSlugAndError("", "MicroSD card not mounted");
+    auto failSync = [&](const char* slug, const char* msg) {
+        tele.setSlugAndError(slug, msg);
         tele.state.store(3U, std::memory_order_release);
         restoreDmdIfBlanked();
         vTaskDelete(nullptr);
+    };
+
+    if (!BoardProfile::current().isStorageAvailable()) {
+        failSync("", "SD not mounted");
         return;
     }
 
@@ -219,10 +223,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     std::unique_ptr<TsvSignRow[]> rows(new (std::nothrow) TsvSignRow[kMaxSyncRows]);
     size_t rowCount = 0;
     if (!rows) {
-        tele.setSlugAndError("", "OOM manifest");
-        tele.state.store(3U, std::memory_order_release);
-        restoreDmdIfBlanked();
-        vTaskDelete(nullptr);
+        failSync("", "OOM manifest");
         return;
     }
 
@@ -234,12 +235,9 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     {
         auto tsvResp = session.get("/red77290/arcadematrix_sign_studio/main/_catalog/signs.tsv");
         if (!tsvResp.ok()) {
-            char errBuf[96];
-            snprintf(errBuf, sizeof(errBuf), "Manifest HTTP %d (%s)", tsvResp.statusCode(), tsvResp.errorMessage());
-            tele.setSlugAndError("", errBuf);
-            tele.state.store(3U, std::memory_order_release);
-            restoreDmdIfBlanked();
-            vTaskDelete(nullptr);
+            char errBuf[64];
+            snprintf(errBuf, sizeof(errBuf), "HTTP %d (%s)", tsvResp.statusCode(), tsvResp.errorMessage());
+            failSync("", errBuf);
             return;
         }
 
@@ -278,10 +276,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     }
 
     if (rowCount == 0U) {
-        tele.setSlugAndError("", "Empty signs.tsv");
-        tele.state.store(3U, std::memory_order_release);
-        restoreDmdIfBlanked();
-        vTaskDelete(nullptr);
+        failSync("", "Empty signs.tsv");
         return;
     }
 
@@ -290,10 +285,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
 
     std::unique_ptr<uint8_t[]> vsgBuf(new (std::nothrow) uint8_t[engines::signs::kVsgMaxFileBytes]);
     if (!vsgBuf) {
-        tele.setSlugAndError("", "OOM 12KB buffer");
-        tele.state.store(3U, std::memory_order_release);
-        restoreDmdIfBlanked();
-        vTaskDelete(nullptr);
+        failSync("", "OOM 12KB buffer");
         return;
     }
 
@@ -313,12 +305,9 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         auto resp = session.get(urlPath);
         if (!resp.ok()) {
             resp.consume();
-            char errBuf[96];
-            snprintf(errBuf, sizeof(errBuf), "HTTP %d fetching %s.vsg", resp.statusCode(), r.slug);
-            tele.setSlugAndError(r.slug, errBuf);
-            tele.state.store(3U, std::memory_order_release);
-            restoreDmdIfBlanked();
-            vTaskDelete(nullptr);
+            char errBuf[64];
+            snprintf(errBuf, sizeof(errBuf), "HTTP %d %s", resp.statusCode(), r.slug);
+            failSync(r.slug, errBuf);
             return;
         }
 
@@ -346,12 +335,9 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         resp.consume();
 
         if (!SignEngine::saveVsgToSd(r.slug, vsgBuf.get(), totalRead)) {
-            char errBuf[96];
-            snprintf(errBuf, sizeof(errBuf), "Invalid VSG1 CRC or SD write error on %s", r.slug);
-            tele.setSlugAndError(r.slug, errBuf);
-            tele.state.store(3U, std::memory_order_release);
-            restoreDmdIfBlanked();
-            vTaskDelete(nullptr);
+            char errBuf[64];
+            snprintf(errBuf, sizeof(errBuf), "Bad CRC/SD %s", r.slug);
+            failSync(r.slug, errBuf);
             return;
         }
 
@@ -493,61 +479,45 @@ inline void registerSignApiRoutes(
         request->send(200, "application/json", "{\"status\":\"resumed\",\"pinned\":false}");
     });
 
-    // 6. POST /api/signs/preempt — Pin sign in Max-Priority Preemption
-    AsyncCallbackJsonWebHandler* preemptHandler = new AsyncCallbackJsonWebHandler(
-        "/api/signs/preempt",
-        [checkAuth](AsyncWebServerRequest* request, JsonVariant& json) {
-            if (!checkAuth(request)) return;
-            if (!json.is<JsonObject>()) {
-                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid JSON\"}");
-                return;
-            }
-            JsonObjectConst body = json.as<JsonObjectConst>();
-            SignLiveStatePod cur = SignPreemptController::instance().readState();
-            engines::signs::SignPhysicsParams nextPhys = cur.physics;
-            parsePhysicsFromJson(body, nextPhys);
+    // 6 & 7. POST /api/signs/preempt & POST /api/signs/live — shared JSON handler to save Flash
+    auto makePhysicsHandler = [checkAuth](const char* uri, bool isPreempt) {
+        return new AsyncCallbackJsonWebHandler(
+            uri,
+            [checkAuth, isPreempt](AsyncWebServerRequest* request, JsonVariant& json) {
+                if (!checkAuth(request)) return;
+                if (!json.is<JsonObject>()) {
+                    request->send(400, "application/json", "{\"status\":\"error\"}");
+                    return;
+                }
+                JsonObjectConst body = json.as<JsonObjectConst>();
+                SignLiveStatePod cur = SignPreemptController::instance().readState();
+                engines::signs::SignPhysicsParams nextPhys = cur.physics;
+                parsePhysicsFromJson(body, nextPhys);
 
-            const char* reqId = body["id"] | cur.requestedId;
-            if (!SignPreemptController::instance().pinSign(reqId, &nextPhys)) {
-                request->send(404, "application/json", "{\"status\":\"error\",\"message\":\"Failed to decode VSG1 sign\"}");
-                return;
+                int carouselToggle = -1;
+                if (!body["carousel"].isNull()) {
+                    carouselToggle = body["carousel"].as<bool>() ? 1 : 0;
+                }
+                if (isPreempt) {
+                    const char* reqId = body["id"] | cur.requestedId;
+                    if (!SignPreemptController::instance().pinSign(reqId, &nextPhys)) {
+                        request->send(404, "application/json", "{\"status\":\"error\"}");
+                        return;
+                    }
+                    if (carouselToggle >= 0) {
+                        SignPreemptController::instance().updateLivePhysics(nextPhys, false, carouselToggle);
+                    }
+                    request->send(200, "application/json", "{\"status\":\"pinned\",\"pinned\":true}");
+                } else {
+                    const bool ignite = body["ignite"] | false;
+                    SignPreemptController::instance().updateLivePhysics(nextPhys, ignite, carouselToggle);
+                    request->send(200, "application/json", "{\"status\":\"ok\"}");
+                }
             }
-            if (!body["carousel"].isNull()) {
-                SignPreemptController::instance().updateLivePhysics(
-                    nextPhys,
-                    false,
-                    body["carousel"].as<bool>() ? 1 : 0
-                );
-            }
-            request->send(200, "application/json", "{\"status\":\"pinned\",\"pinned\":true}");
-        }
-    );
-    server.addHandler(preemptHandler);
-
-    // 7. POST /api/signs/live — Live 60 FPS light-physics, 3D depth, angle, starter ignite & carousel updates
-    AsyncCallbackJsonWebHandler* liveHandler = new AsyncCallbackJsonWebHandler(
-        "/api/signs/live",
-        [checkAuth](AsyncWebServerRequest* request, JsonVariant& json) {
-            if (!checkAuth(request)) return;
-            if (!json.is<JsonObject>()) {
-                request->send(400, "application/json", "{\"status\":\"error\"}");
-                return;
-            }
-            JsonObjectConst body = json.as<JsonObjectConst>();
-            SignLiveStatePod cur = SignPreemptController::instance().readState();
-            engines::signs::SignPhysicsParams nextPhys = cur.physics;
-            parsePhysicsFromJson(body, nextPhys);
-
-            const bool ignite = body["ignite"] | false;
-            int carouselToggle = -1;
-            if (!body["carousel"].isNull()) {
-                carouselToggle = body["carousel"].as<bool>() ? 1 : 0;
-            }
-            SignPreemptController::instance().updateLivePhysics(nextPhys, ignite, carouselToggle);
-            request->send(200, "application/json", "{\"status\":\"ok\"}");
-        }
-    );
-    server.addHandler(liveHandler);
+        );
+    };
+    server.addHandler(makePhysicsHandler("/api/signs/preempt", true));
+    server.addHandler(makePhysicsHandler("/api/signs/live", false));
 
     // 8. POST /api/signs/upload?id=<slug> — Raw binary `.vsg` upload with CRC-32 verification
     server.on(
