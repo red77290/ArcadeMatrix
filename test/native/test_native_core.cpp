@@ -7817,7 +7817,8 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
 
     // 3. Monolithic 3D solid extrusion thickness scales monotonically with `depth3d` at oblique yaw (70 deg)
     DecodedSignScene channelScene;
-    TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("sega_neon_glass", 2U, channelScene));
+    TEST_ASSERT_TRUE(SignEngine::loadDecodedScene("sega_neon_glass", 2U, channelScene, /*needCubeNeighbors=*/false));
+    TEST_ASSERT_EQUAL_UINT8(0U, channelScene.neighborCount);
     MockPresentationBackend mockBackend64(64, 32);
     CanvasBufferedSurface surf64x32(64, 32, CanvasStorage::SRAM, &mockBackend64);
     TEST_ASSERT_TRUE(ws.ensure(64, 32, false));
@@ -7868,6 +7869,8 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
 
     SignPreemptController::instance().unpin();
     TEST_ASSERT_FALSE(SignPreemptController::instance().readState().pinned);
+    SignPreemptController::instance().releaseAllIfUnpinned();
+    TEST_ASSERT_FALSE(SignPreemptController::instance().activeScene().primary.valid);
     arbiter.cancelRequest(DisplaySourceId::SIGN_PREEMPT);
     DisplayDecision dResume = arbiter.evaluate();
     TEST_ASSERT_EQUAL(DisplaySourceId::ROTATION, dResume.sourceId);

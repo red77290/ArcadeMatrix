@@ -21,6 +21,7 @@
 #include "../engines/GifEngine.h"
 #include "../engines/SignEngine.h"
 #include "../engines/WebUiSyncEngine.h"
+#include "../hal/BoardProfile.h"
 #include "../hal/HardwareHAL.h"
 
 namespace api {
@@ -129,18 +130,36 @@ inline void parsePhysicsFromJson(JsonObjectConst body, engines::signs::SignPhysi
     }
 }
 
-inline bool sdSignMatchesSize(const char* cleanSlug, uint32_t expectedBytes) {
-    if (!sdAvailable || !cleanSlug || cleanSlug[0] == '\0' || expectedBytes < 28U) return false;
-    SdLockGuard guard(pdMS_TO_TICKS(120));
+inline bool sdSignMatchesCrcAndSize(
+    const char* cleanSlug,
+    uint32_t expectedCrc,
+    uint32_t expectedBytes,
+    uint8_t* scratchBuf
+) {
+    if (!BoardProfile::current().isStorageAvailable() || !cleanSlug || cleanSlug[0] == '\0' ||
+        expectedBytes < 28U || expectedBytes > engines::signs::kVsgMaxFileBytes || !scratchBuf) {
+        return false;
+    }
+    SdLockGuard guard(pdMS_TO_TICKS(150));
     if (!guard) return false;
     char path[80];
     snprintf(path, sizeof(path), "/signs/%s.vsg", cleanSlug);
-    if (!SD.exists(path)) return false;
-    File f = SD.open(path, FILE_READ);
+    if (!sd.exists(path)) return false;
+    FsFile f = sd.open(path, FILE_OPEN_READ);
     if (!f) return false;
     const size_t sz = f.size();
+    if (sz != expectedBytes) {
+        f.close();
+        return false;
+    }
+    const size_t got = f.read(scratchBuf, sz);
     f.close();
-    return sz == expectedBytes;
+    if (got != sz) return false;
+    uint32_t actualCrc = 0U;
+    if (!engines::signs::validateVsgHeaderAndCrc(scratchBuf, sz, &actualCrc)) {
+        return false;
+    }
+    return (expectedCrc == 0U) || (actualCrc == expectedCrc);
 }
 
 inline void signGithubSyncWorkerTask(void* /*param*/) {
@@ -154,22 +173,25 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     tele.dmdBlanked.store(needsDmdBlank, std::memory_order_release);
 
     if (needsDmdBlank) {
-        // Evict active Sandbox engines & blank physical HUB75 LEDs on esp32dev so internal DRAM coalesces for TLS
+        // Evict active Sandbox engines & engage WEBUI_SYNC on Core 1 so internal DRAM coalesces for TLS
+        // without touching HUB75 display buffers directly from Core 0.
         SignPreemptController::instance().unpin();
         if (gifEngine) gifEngine->stop();
         if (rotationManager) rotationManager->setSuspended(true);
         app.requestWebUiSyncWindow(120000U);
-        vTaskDelay(pdMS_TO_TICKS(600));
-        matrixEngine.setBrightness(0);
-        if (matrixEngine.getDisplay()) {
-            matrixEngine.getDisplay()->fillScreen(0);
-            matrixEngine.present();
+        const uint32_t waitStart = millis();
+        while (!WebUiSyncEngine::isReadyForServing() && (millis() - waitStart) < 1200U) {
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
+        // Clear any lingering WebUI SPA bulk-transfer tail so SecureHttpSession::ensureConnected() is admitted.
+        NetworkBudget::clearBulkTransfer();
+        // Blank LEDs purely via HUB75 OE brightness register once Core 1 is safely parked in WEBUI_SYNC.
+        matrixEngine.setBrightness(0);
     }
 
     auto restoreDmdIfBlanked = [&]() {
         if (needsDmdBlank) {
-            WebUiSyncEngine::resetState();
+            app.releaseWebUiSyncWindow();
             if (rotationManager) rotationManager->setSuspended(false);
             ConfigSnapshotGuard guard = config.acquireSnapshot();
             matrixEngine.setBrightness(guard.get().matrix.powerLimitPercent);
@@ -177,7 +199,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         tele.dmdBlanked.store(false, std::memory_order_release);
     };
 
-    if (!sdAvailable) {
+    if (!BoardProfile::current().isStorageAvailable()) {
         tele.setSlugAndError("", "MicroSD card not mounted");
         tele.state.store(3U, std::memory_order_release);
         restoreDmdIfBlanked();
@@ -187,7 +209,7 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
 
     struct TsvSignRow {
         char slug[48];
-        char vsgPath[96];
+        uint32_t crc32;
         uint32_t bytes;
     };
 
@@ -195,8 +217,8 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
     rows.reserve(48);
 
     net::SecureHttpOptions opts;
-    opts.connectTimeoutMs = 9000;
-    opts.readTimeoutMs = 12000;
+    opts.handshakeTimeoutSec = 9;
+    opts.requestTimeoutMs = 12000;
     net::SecureHttpSession session("raw.githubusercontent.com", 443, opts);
 
     {
@@ -214,31 +236,31 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         String tsvBody = tsvResp.body();
         tsvResp.consume();
 
+        // Format: <slug>\t<crc32_hex8>\t<bytes>\t<category>\t<label>
         int lineStart = 0;
-        bool isHeader = true;
+        bool isFirstLine = true;
         while (lineStart < tsvBody.length()) {
             int nl = tsvBody.indexOf('\n', lineStart);
             String line = (nl == -1) ? tsvBody.substring(lineStart) : tsvBody.substring(lineStart, nl);
             lineStart = (nl == -1) ? tsvBody.length() : (nl + 1);
             line.trim();
             if (line.isEmpty()) continue;
-            if (isHeader) {
-                isHeader = false;
-                if (line.startsWith("id\t")) continue;
+            if (isFirstLine) {
+                isFirstLine = false;
+                if (line.startsWith("id\t") || line.startsWith("slug\t")) continue;
             }
             const int t1 = line.indexOf('\t');
             const int t2 = (t1 > 0) ? line.indexOf('\t', t1 + 1) : -1;
-            const int t3 = (t2 > 0) ? line.indexOf('\t', t2 + 1) : -1;
-            const int t4 = (t3 > 0) ? line.indexOf('\t', t3 + 1) : -1;
-            if (t1 > 0 && t2 > t1 && t3 > t2) {
-                String idStr = line.substring(0, t1);
-                String pathStr = line.substring(t2 + 1, t3);
-                String bytesStr = (t4 > t3) ? line.substring(t3 + 1, t4) : line.substring(t3 + 1);
+            const int t3 = (t2 > t1) ? line.indexOf('\t', t2 + 1) : -1;
+            if (t1 > 0 && t2 > t1) {
+                String slugStr = line.substring(0, t1);
+                String crcStr = line.substring(t1 + 1, t2);
+                String bytesStr = (t3 > t2) ? line.substring(t2 + 1, t3) : line.substring(t2 + 1);
                 TsvSignRow r{};
-                SignEngine::sanitizeSlug(idStr.c_str(), r.slug, sizeof(r.slug));
-                strncpy(r.vsgPath, pathStr.c_str(), sizeof(r.vsgPath) - 1);
+                SignEngine::sanitizeSlug(slugStr.c_str(), r.slug, sizeof(r.slug));
+                r.crc32 = static_cast<uint32_t>(strtoul(crcStr.c_str(), nullptr, 16));
                 r.bytes = static_cast<uint32_t>(bytesStr.toInt());
-                if (r.slug[0] != '\0' && r.vsgPath[0] != '\0') {
+                if (r.slug[0] != '\0' && r.bytes >= 28U && r.bytes <= engines::signs::kVsgMaxFileBytes) {
                     rows.push_back(r);
                 }
             }
@@ -270,14 +292,14 @@ inline void signGithubSyncWorkerTask(void* /*param*/) {
         const auto& r = rows[i];
         tele.setSlugAndError(r.slug, "");
 
-        if (r.bytes >= 28U && sdSignMatchesSize(r.slug, r.bytes)) {
+        if (r.bytes >= 28U && sdSignMatchesCrcAndSize(r.slug, r.crc32, r.bytes, vsgBuf.get())) {
             ++okCount;
             tele.completed.store(okCount, std::memory_order_release);
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
 
-        String urlPath = String("/red77290/arcadematrix_sign_studio/main/") + r.vsgPath;
+        String urlPath = String("/red77290/arcadematrix_sign_studio/main/_catalog/") + r.slug + ".vsg";
         auto resp = session.get(urlPath);
         if (!resp.ok()) {
             resp.consume();
@@ -382,7 +404,7 @@ inline void registerSignApiRoutes(
         doc["carouselIntervalSec"] = st.carouselIntervalSec;
         doc["id"] = st.requestedId;
         doc["resolvedId"] = sc.resolvedId;
-        doc["sdAvailable"] = sdAvailable;
+        doc["sdAvailable"] = BoardProfile::current().isStorageAvailable();
         doc["hasPsram"] = hardwareHAL.capabilities().hasPsram;
         doc["mode3d"] = engines::signs::signMode3DToStr(st.physics.mode3d);
         doc["wheelPalette"] = engines::signs::signWheelModeToStr(st.physics.wheelOverride);

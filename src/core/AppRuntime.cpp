@@ -98,6 +98,14 @@ void AppRuntime::requestWebUiSyncWindow(uint32_t durationMs) {
     m_displayArbiter.submitRequest(req, /*restartTimer=*/true);
 }
 
+void AppRuntime::releaseWebUiSyncWindow() {
+    if (hardwareHAL.capabilities().hasPsram) {
+        return;
+    }
+    WebUiSyncEngine::resetState();
+    m_displayArbiter.cancelRequest(DisplaySourceId::WEBUI_SYNC);
+}
+
 String getPosixTimezone(String tz) {
     if (tz == "Europe/Paris" || tz == "Europe/Berlin" || tz == "Europe/Madrid" || tz == "Europe/Rome" || tz == "Europe/Brussels" || tz == "Europe/Amsterdam" || tz == "Europe/Vienna" || tz == "Europe/Zurich" || tz == "Europe/Warsaw" || tz == "Europe/Prague" || tz == "Europe/Stockholm" || tz == "Europe/Oslo" || tz == "Europe/Copenhagen") return "CET-1CEST,M3.5.0,M10.5.0/3";
     if (tz == "Europe/London" || tz == "Europe/Lisbon" || tz == "Atlantic/Canary") return "GMT0BST,M3.5.0/1,M10.5.0";
@@ -1650,7 +1658,6 @@ void AppRuntime::evaluateDisplayRequests(const ConfigSnapshot& snapshot) {
     }
 
     if (m_signPreemptEngine) {
-        SignPreemptController::instance().advanceCarouselIfDue(millis());
         const SignLiveStatePod signLive = SignPreemptController::instance().readState();
         EngineHandle handle("sign_preempt", "sign_preempt_main");
         if (signLive.pinned) {

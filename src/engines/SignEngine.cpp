@@ -5,8 +5,11 @@
 #include "signs/BuiltinVsgCatalog.h"
 #include "../core/Logger.h"
 #if defined(ESP32) && !defined(UNIT_TEST)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "../core/SdLockGuard.h"
 #include "../core/SDUtils.h"
+#include "../hal/BoardProfile.h"
 #endif
 #include "../core/drawing/IDrawingSurface.h"
 
@@ -73,15 +76,15 @@ bool readVsgFileFromSd(const char* cleanSlug, std::vector<uint8_t>& outBytes) {
     outBytes.clear();
     if (!cleanSlug || cleanSlug[0] == '\0') return false;
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!sdAvailable) return false;
+    if (!BoardProfile::current().isStorageAvailable()) return false;
     SdLockGuard guard(pdMS_TO_TICKS(150));
     if (!guard) return false;
 
     char path[80];
     snprintf(path, sizeof(path), "/signs/%s.vsg", cleanSlug);
-    if (!SD.exists(path)) return false;
+    if (!sd.exists(path)) return false;
 
-    File f = SD.open(path, FILE_READ);
+    FsFile f = sd.open(path, FILE_OPEN_READ);
     if (!f) return false;
     const size_t sz = f.size();
     if (sz < 28U || sz > engines::signs::kVsgMaxFileBytes) {
@@ -159,29 +162,38 @@ SignLiveStatePod SignPreemptController::readState() const {
 }
 
 bool SignPreemptController::pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics) {
-    std::lock_guard<std::mutex> lock(m_core0Mutex);
+    bool shouldRunCarousel = false;
+    {
+        std::lock_guard<std::mutex> lock(m_core0Mutex);
 
-    const uint8_t nextSlot = (m_activeSlot.load(std::memory_order_relaxed) ^ 1U) & 1U;
-    const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : m_statePod.requestedId;
-    ++m_carouselSalt;
+        const uint8_t nextSlot = (m_activeSlot.load(std::memory_order_relaxed) ^ 1U) & 1U;
+        const char* target = (slugOrFilter && slugOrFilter[0] != '\0') ? slugOrFilter : m_statePod.requestedId;
+        const engines::signs::SignMode3D effMode = optionalPhysics ? optionalPhysics->mode3d : m_statePod.physics.mode3d;
+        const bool needCubeNeighbors = (effMode == engines::signs::SignMode3D::Cube4);
+        ++m_carouselSalt;
 
-    if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot])) {
-        return false;
+        if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors)) {
+            return false;
+        }
+        m_activeSlot.store(nextSlot, std::memory_order_release);
+
+        SignLiveStatePod next = m_statePod;
+        next.pinned = true;
+        strncpy(next.requestedId, target, sizeof(next.requestedId) - 1);
+        next.requestedId[sizeof(next.requestedId) - 1] = '\0';
+        if (optionalPhysics) {
+            next.physics = *optionalPhysics;
+        }
+        next.igniteSeq += 1U;
+        next.requestSeq += 1U;
+        if (next.requestSeq == 0U) next.requestSeq = 1U;
+        m_lastCarouselStepMs = millis();
+        shouldRunCarousel = next.carousel;
+        writeStatePod(next);
     }
-    m_activeSlot.store(nextSlot, std::memory_order_release);
-
-    SignLiveStatePod next = m_statePod;
-    next.pinned = true;
-    strncpy(next.requestedId, target, sizeof(next.requestedId) - 1);
-    next.requestedId[sizeof(next.requestedId) - 1] = '\0';
-    if (optionalPhysics) {
-        next.physics = *optionalPhysics;
+    if (shouldRunCarousel) {
+        ensureCarouselWorkerRunning();
     }
-    next.igniteSeq += 1U;
-    next.requestSeq += 1U;
-    if (next.requestSeq == 0U) next.requestSeq = 1U;
-    m_lastCarouselStepMs = millis();
-    writeStatePod(next);
     return true;
 }
 
@@ -191,26 +203,99 @@ void SignPreemptController::unpin() {
     next.pinned = false;
     next.carousel = false;
     writeStatePod(next);
+
+    // Immediately release the inactive double-buffer slot; the previously active slot is
+    // freed deterministically by SignEngine::deactivate() -> releaseAllIfUnpinned() once Core 1 stops rendering it.
+    const uint8_t inactiveSlot = (m_activeSlot.load(std::memory_order_acquire) ^ 1U) & 1U;
+    m_scenes[inactiveSlot].clearRelease();
 }
+
+void SignPreemptController::releaseAllIfUnpinned() {
+    std::lock_guard<std::mutex> lock(m_core0Mutex);
+    if (!m_statePod.pinned) {
+        m_scenes[0].clearRelease();
+        m_scenes[1].clearRelease();
+    }
+}
+
+void SignPreemptController::ensureCarouselWorkerRunning() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    bool expected = false;
+    if (!m_carouselTaskRunning.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        return;
+    }
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        &SignPreemptController::carouselWorkerTask,
+        "sign_carousel",
+        4096U,
+        this,
+        1,
+        nullptr,
+        0
+    );
+    if (ok != pdPASS) {
+        m_carouselTaskRunning.store(false, std::memory_order_release);
+    }
+#endif
+}
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+void SignPreemptController::carouselWorkerTask(void* param) {
+    auto* self = static_cast<SignPreemptController*>(param);
+    while (self) {
+        const SignLiveStatePod cur = self->readState();
+        if (!cur.pinned || !cur.carousel) {
+            break;
+        }
+        self->advanceCarouselIfDue(millis());
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    if (self) {
+        self->m_carouselTaskRunning.store(false, std::memory_order_release);
+    }
+    vTaskDelete(nullptr);
+}
+#endif
 
 void SignPreemptController::updateLivePhysics(
     const engines::signs::SignPhysicsParams& physics,
     bool triggerIgnite,
     int carouselToggle
 ) {
-    std::lock_guard<std::mutex> lock(m_core0Mutex);
-    SignLiveStatePod next = m_statePod;
-    next.physics = physics;
-    if (triggerIgnite) {
-        next.igniteSeq += 1U;
+    bool shouldRunCarousel = false;
+    {
+        std::lock_guard<std::mutex> lock(m_core0Mutex);
+        SignLiveStatePod next = m_statePod;
+        next.physics = physics;
+        if (triggerIgnite) {
+            next.igniteSeq += 1U;
+        }
+        if (carouselToggle == 0) {
+            next.carousel = false;
+        } else if (carouselToggle == 1) {
+            next.carousel = true;
+            m_lastCarouselStepMs = millis();
+        }
+
+        // Lazy-load 3 category neighbors on Core 0 if switching live into 4-face Akihabara Cube mode
+        const uint8_t curSlot = m_activeSlot.load(std::memory_order_acquire) & 1U;
+        if (next.pinned && physics.mode3d == engines::signs::SignMode3D::Cube4 &&
+            m_scenes[curSlot].primary.valid && m_scenes[curSlot].neighborCount == 0U) {
+            const uint8_t nextSlot = (curSlot ^ 1U) & 1U;
+            const char* target = (m_scenes[curSlot].resolvedId[0] != '\0')
+                ? m_scenes[curSlot].resolvedId
+                : next.requestedId;
+            if (SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], /*needCubeNeighbors=*/true)) {
+                m_activeSlot.store(nextSlot, std::memory_order_release);
+            }
+        }
+
+        shouldRunCarousel = next.pinned && next.carousel;
+        writeStatePod(next);
     }
-    if (carouselToggle == 0) {
-        next.carousel = false;
-    } else if (carouselToggle == 1) {
-        next.carousel = true;
-        m_lastCarouselStepMs = millis();
+    if (shouldRunCarousel) {
+        ensureCarouselWorkerRunning();
     }
-    writeStatePod(next);
 }
 
 void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
@@ -238,8 +323,9 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     }
 
     const uint8_t nextSlot = (m_activeSlot.load(std::memory_order_relaxed) ^ 1U) & 1U;
+    const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
     ++m_carouselSalt;
-    if (SignEngine::loadDecodedScene(items[idx].id, m_carouselSalt, m_scenes[nextSlot])) {
+    if (SignEngine::loadDecodedScene(items[idx].id, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors)) {
         m_activeSlot.store(nextSlot, std::memory_order_release);
         SignLiveStatePod next = m_statePod;
         strncpy(next.requestedId, items[idx].id, sizeof(next.requestedId) - 1);
@@ -303,43 +389,44 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     }
 
 #if defined(ESP32) && !defined(UNIT_TEST)
-    // 2. Overlay / append `.vsg` files stored on microSD `/signs/`
-    if (sdAvailable) {
+    // 2. Overlay / append `.vsg` files stored on microSD `/signs/` (portable SdFat / SD_MMC via SDUtils.h)
+    if (BoardProfile::current().isStorageAvailable()) {
         SdLockGuard guard(pdMS_TO_TICKS(180));
-        if (guard && SD.exists("/signs")) {
-            File dir = SD.open("/signs");
-            if (dir && dir.isDirectory()) {
-                for (int guardCount = 0; guardCount < 160; ++guardCount) {
-                    File entry = dir.openNextFile();
-                    if (!entry) break;
-                    if (!entry.isDirectory()) {
-                        const char* rawName = entry.name();
-                        const char* base = strrchr(rawName, '/');
-                        base = base ? (base + 1) : rawName;
-                        const size_t nLen = strlen(base);
-                        const size_t fSize = entry.size();
-                        if (nLen > 4 && equalsIgnoreCase(base + nLen - 4, ".vsg") &&
-                            fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
-                            char cleanId[48];
-                            sanitizeSlug(base, cleanId, sizeof(cleanId));
-                            if (cleanId[0] != '\0') {
-                                bool updated = false;
-                                for (auto& existing : outItems) {
-                                    if (equalsIgnoreCase(existing.id, cleanId)) {
-                                        existing.bytes = static_cast<uint16_t>(fSize);
-                                        existing.fromSd = true;
-                                        updated = true;
-                                        break;
+        if (guard && sd.exists("/signs")) {
+            FsFile dir = sd.open("/signs", FILE_OPEN_READ);
+            if (dir && isDirectory(dir)) {
+                FsFile entry;
+                for (int guardCount = 0; guardCount < 160 && getNextFile(dir, entry); ++guardCount) {
+                    if (!isDirectory(entry)) {
+                        char nameBuf[128];
+                        if (getFileNameBuffer(entry, nameBuf, sizeof(nameBuf)) && !isMacJunk(nameBuf)) {
+                            const char* base = strrchr(nameBuf, '/');
+                            base = base ? (base + 1) : nameBuf;
+                            const size_t nLen = strlen(base);
+                            const size_t fSize = entry.size();
+                            if (nLen > 4 && equalsIgnoreCase(base + nLen - 4, ".vsg") &&
+                                fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
+                                char cleanId[48];
+                                sanitizeSlug(base, cleanId, sizeof(cleanId));
+                                if (cleanId[0] != '\0') {
+                                    bool updated = false;
+                                    for (auto& existing : outItems) {
+                                        if (equalsIgnoreCase(existing.id, cleanId)) {
+                                            existing.bytes = static_cast<uint16_t>(fSize);
+                                            existing.fromSd = true;
+                                            updated = true;
+                                            break;
+                                        }
                                     }
-                                }
-                                if (!updated) {
-                                    SignCatalogItem item{};
-                                    strncpy(item.id, cleanId, sizeof(item.id) - 1);
-                                    strncpy(item.category, "custom", sizeof(item.category) - 1);
-                                    formatHumanLabelFromSlug(cleanId, item.label, sizeof(item.label));
-                                    item.bytes = static_cast<uint16_t>(fSize);
-                                    item.fromSd = true;
-                                    outItems.push_back(item);
+                                    if (!updated) {
+                                        SignCatalogItem item{};
+                                        strncpy(item.id, cleanId, sizeof(item.id) - 1);
+                                        strncpy(item.category, "custom", sizeof(item.category) - 1);
+                                        formatHumanLabelFromSlug(cleanId, item.label, sizeof(item.label));
+                                        item.bytes = static_cast<uint16_t>(fSize);
+                                        item.fromSd = true;
+                                        outItems.push_back(item);
+                                    }
                                 }
                             }
                         }
@@ -353,7 +440,12 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
 #endif
 }
 
-bool SignEngine::loadDecodedScene(const char* slugOrFilter, uint32_t salt, DecodedSignScene& outScene) {
+bool SignEngine::loadDecodedScene(
+    const char* slugOrFilter,
+    uint32_t salt,
+    DecodedSignScene& outScene,
+    bool needCubeNeighbors
+) {
     outScene.clearRelease();
 
     std::vector<SignCatalogItem> catalog;
@@ -421,23 +513,26 @@ bool SignEngine::loadDecodedScene(const char* slugOrFilter, uint32_t salt, Decod
         strncpy(outScene.category, catalog[chosenIdx].category, sizeof(outScene.category) - 1);
     }
 
-    // Load up to 3 category neighbors for 4-face Akihabara Rooftop Cube (`cube4`)
-    std::vector<size_t> pool;
-    for (size_t i = 0; i < catalog.size(); ++i) {
-        if (static_cast<int>(i) != chosenIdx && equalsIgnoreCase(catalog[i].category, outScene.category)) {
-            pool.push_back(i);
-        }
-    }
-    for (size_t i = 0; i < catalog.size() && pool.size() < 3U; ++i) {
-        if (static_cast<int>(i) != chosenIdx) {
-            pool.push_back(i);
-        }
-    }
-
+    // Only decode 3 category neighbors when 4-face Akihabara Rooftop Cube (`cube4`) is active or default,
+    // saving ~3x vector DRAM on non-PSRAM esp32dev for 2D / Spin360 / Gimbal modes.
     outScene.neighborCount = 0;
-    for (size_t f = 0; f < pool.size() && outScene.neighborCount < 3U; ++f) {
-        if (decodeCatalogIdx(pool[f], outScene.neighbors[outScene.neighborCount])) {
-            ++outScene.neighborCount;
+    if (needCubeNeighbors || outScene.primary.default3d == engines::signs::SignMode3D::Cube4) {
+        std::vector<size_t> pool;
+        for (size_t i = 0; i < catalog.size(); ++i) {
+            if (static_cast<int>(i) != chosenIdx && equalsIgnoreCase(catalog[i].category, outScene.category)) {
+                pool.push_back(i);
+            }
+        }
+        for (size_t i = 0; i < catalog.size() && pool.size() < 3U; ++i) {
+            if (static_cast<int>(i) != chosenIdx) {
+                pool.push_back(i);
+            }
+        }
+
+        for (size_t f = 0; f < pool.size() && outScene.neighborCount < 3U; ++f) {
+            if (decodeCatalogIdx(pool[f], outScene.neighbors[outScene.neighborCount])) {
+                ++outScene.neighborCount;
+            }
         }
     }
 
@@ -455,27 +550,27 @@ bool SignEngine::saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t le
         outCleanSlug[slugCap - 1] = '\0';
     }
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!sdAvailable) return false;
+    if (!BoardProfile::current().isStorageAvailable()) return false;
     SdLockGuard guard(pdMS_TO_TICKS(300));
     if (!guard) return false;
-    if (!SD.exists("/signs")) {
-        SD.mkdir("/signs");
+    if (!sd.exists("/signs")) {
+        sd.mkdir("/signs");
     }
     char tmpPath[84], finalPath[80];
     snprintf(tmpPath, sizeof(tmpPath), "/signs/%s.tmp", clean);
     snprintf(finalPath, sizeof(finalPath), "/signs/%s.vsg", clean);
-    if (SD.exists(tmpPath)) SD.remove(tmpPath);
-    File f = SD.open(tmpPath, FILE_WRITE);
+    if (sd.exists(tmpPath)) sd.remove(tmpPath);
+    FsFile f = sd.open(tmpPath, FILE_OPEN_WRITE);
     if (!f) return false;
     const size_t written = f.write(data, len);
     f.close();
     if (written != len) {
-        SD.remove(tmpPath);
+        sd.remove(tmpPath);
         return false;
     }
-    if (SD.exists(finalPath)) SD.remove(finalPath);
-    if (!SD.rename(tmpPath, finalPath)) {
-        SD.remove(tmpPath);
+    if (sd.exists(finalPath)) sd.remove(finalPath);
+    if (!sd.rename(tmpPath, finalPath)) {
+        sd.remove(tmpPath);
         return false;
     }
     return true;
@@ -489,13 +584,13 @@ bool SignEngine::deleteVsgFromSd(const char* rawSlug) {
     sanitizeSlug(rawSlug, clean, sizeof(clean));
     if (clean[0] == '\0') return false;
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!sdAvailable) return false;
+    if (!BoardProfile::current().isStorageAvailable()) return false;
     SdLockGuard guard(pdMS_TO_TICKS(200));
     if (!guard) return false;
     char finalPath[80];
     snprintf(finalPath, sizeof(finalPath), "/signs/%s.vsg", clean);
-    if (!SD.exists(finalPath)) return false;
-    return SD.remove(finalPath);
+    if (!sd.exists(finalPath)) return false;
+    return sd.remove(finalPath);
 #else
     return false;
 #endif
@@ -514,7 +609,12 @@ void SignEngine::applyConfig(const EngineConfig* config) {
     }
 
     String m3d = config->getString("sign_mode_3d", "auto");
-    m_params.mode3d = engines::signs::parseSignMode3D(m3d.c_str());
+    const engines::signs::SignMode3D nextMode3d = engines::signs::parseSignMode3D(m3d.c_str());
+    if (nextMode3d == engines::signs::SignMode3D::Cube4 &&
+        m_params.mode3d != engines::signs::SignMode3D::Cube4) {
+        m_sceneDirty = true;
+    }
+    m_params.mode3d = nextMode3d;
 
     String wh = config->getString("sign_wheel_palette", "auto");
     m_params.wheelOverride = engines::signs::parseSignWheelMode(wh.c_str());
@@ -541,9 +641,11 @@ void SignEngine::ensureLocalSceneLoaded() {
     const bool isRandomOrCat = equalsIgnoreCase(m_configuredSignId, "random") ||
                                equalsIgnoreCase(m_configuredSignId, "all") ||
                                startsWithIgnoreCase(m_configuredSignId, "cat_");
-    if (!m_localScene.primary.valid || m_sceneDirty || isRandomOrCat) {
+    const bool needCubeNeighbors = (m_params.mode3d == engines::signs::SignMode3D::Cube4);
+    if (!m_localScene.primary.valid || m_sceneDirty || isRandomOrCat ||
+        (needCubeNeighbors && m_localScene.neighborCount == 0U)) {
         ++m_visitSalt;
-        loadDecodedScene(m_configuredSignId, m_visitSalt + millis(), m_localScene);
+        loadDecodedScene(m_configuredSignId, m_visitSalt + millis(), m_localScene, needCubeNeighbors);
         m_sceneDirty = false;
     }
 }
@@ -552,6 +654,10 @@ EngineError SignEngine::initialize(EngineContext* context, const EngineConfig* c
     m_hasPsram = context ? context->hasPsram() : false;
     if (context) {
         m_geometry = context->getGeometry();
+        if ((m_geometry.width == 0U || m_geometry.height == 0U) && context->getSurface()) {
+            m_geometry.width = static_cast<uint16_t>(context->getSurface()->width());
+            m_geometry.height = static_cast<uint16_t>(context->getSurface()->height());
+        }
     }
     if (config && !m_preemptMode) {
         applyConfig(config);
@@ -599,11 +705,13 @@ void SignEngine::resume() {
 void SignEngine::deactivate() {
     m_paused = false;
     m_renderedNewFrame = false;
-    // Release workspace & local vectors completely (0 surviving bytes in esp32dev Sandbox Zone - Golden Rule #16/#23)
+    // Release workspace & local/preempt vectors completely (0 surviving bytes in esp32dev Sandbox Zone - Golden Rule #16/#23)
     m_workspace.release();
     if (!m_preemptMode) {
         m_localScene.clearRelease();
         m_sceneDirty = true;
+    } else {
+        SignPreemptController::instance().releaseAllIfUnpinned();
     }
 }
 
@@ -621,23 +729,13 @@ void SignEngine::onDisplayGeometryChanged(const DisplayGeometry& geometry) {
     }
 }
 
-void SignEngine::update(EngineContext* context) {
+void SignEngine::update(EngineContext* /*context*/) {
+    // Strictly zero heap allocation, zero mutex, zero SD I/O on Core 1 hot-path (`v4-invariants.md`)
     if (m_paused) return;
     const uint32_t nowMs = millis();
     uint32_t dtMs = nowMs - m_lastTickMs;
     m_lastTickMs = nowMs;
     if (dtMs > 100U) dtMs = 16U;
-
-    if (context) {
-        IDrawingSurface* s = context->getSurface();
-        if (s) {
-            const uint16_t sw = static_cast<uint16_t>(s->width());
-            const uint16_t sh = static_cast<uint16_t>(s->height());
-            if (sw > 0 && sh > 0 && (!m_workspace.ready() || m_workspace.width() != sw || m_workspace.height() != sh)) {
-                m_workspace.ensure(sw, sh, m_hasPsram);
-            }
-        }
-    }
 
     if (m_preemptMode) {
         const SignLiveStatePod live = SignPreemptController::instance().readState();
@@ -712,8 +810,8 @@ EngineDescriptor SignEngineDescriptorHandler::getDescriptor() const {
     desc.requirements.targetFps = 60;
     desc.requirements.prefersDoubleBuffer = true;
     desc.requirements.supportsSingleBuffer = true;
-    desc.requirements.internalPersistentBytes = 28000;
-    desc.requirements.internalContiguousBytes = 16384;
+    desc.requirements.internalPersistentBytes = 38000;
+    desc.requirements.internalContiguousBytes = 10240;
 
     static constexpr FieldTableEntry kFields[] = {
         ConfigField("sign_id", ConfigType::ENUM, "Arcade Sign", "Select a specific VSG1 sign, category playlist, or random rotation", "random", false, "", "", "", "", "/api/signs", false, "", ValidationPolicy::Accept),

@@ -53,12 +53,13 @@ class SignPreemptController {
 public:
     static SignPreemptController& instance();
 
-    // Core 0 methods (HTTP API / Carousel ticker)
+    // Core 0 methods (HTTP API / Carousel worker)
     bool pinSign(const char* slugOrFilter, const engines::signs::SignPhysicsParams* optionalPhysics = nullptr);
     void unpin();
     void updateLivePhysics(const engines::signs::SignPhysicsParams& physics, bool triggerIgnite, int carouselToggle = -1);
     void advanceCarouselIfDue(uint32_t nowMs);
     void reloadActiveIfMatching(const char* slug);
+    void releaseAllIfUnpinned();
 
     // Lock-free snapshot reader (safe on Core 0 and Core 1 — zero mutex, zero heap)
     SignLiveStatePod readState() const;
@@ -70,6 +71,10 @@ public:
 private:
     SignPreemptController();
     void writeStatePod(const SignLiveStatePod& next);
+    void ensureCarouselWorkerRunning();
+#if defined(ESP32) && !defined(UNIT_TEST)
+    static void carouselWorkerTask(void* param);
+#endif
 
     mutable std::mutex m_core0Mutex;
     DecodedSignScene m_scenes[2];
@@ -79,6 +84,7 @@ private:
     SignLiveStatePod m_statePod{};
     uint32_t m_lastCarouselStepMs = 0;
     uint32_t m_carouselSalt = 0;
+    std::atomic<bool> m_carouselTaskRunning{false};
 };
 
 /**
@@ -116,7 +122,7 @@ public:
 
     // Shared catalog & `.vsg` storage helpers (Core 0 / transition boundary ONLY)
     static void listCatalog(std::vector<SignCatalogItem>& outItems);
-    static bool loadDecodedScene(const char* slugOrFilter, uint32_t salt, DecodedSignScene& outScene);
+    static bool loadDecodedScene(const char* slugOrFilter, uint32_t salt, DecodedSignScene& outScene, bool needCubeNeighbors = false);
     static bool saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t len, char* outCleanSlug = nullptr, size_t slugCap = 0);
     static bool deleteVsgFromSd(const char* rawSlug);
     static void sanitizeSlug(const char* raw, char* out, size_t outCap);

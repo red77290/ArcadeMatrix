@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../hal/BuildCapabilities.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -153,11 +154,21 @@ struct VsgScanHit {
 };
 
 struct VsgWorkScratch {
+#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
+    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): keeps sizeof(VsgWorkScratch) ~9.2 KB (< 10 KB contiguous)
+    static constexpr size_t kMaxProjPts = 512U;
+    static constexpr size_t kMaxRingSpans = 64U;
+    static constexpr size_t kMaxSideQuads = 192U;
+    static constexpr size_t kMaxProjFibers = 128U;
+    static constexpr size_t kMaxRowWidth = 128U;
+#else
+    // PSRAM tier (ESP32-S3 up to 256x64 HD & host native tests): ~17.9 KB in PSRAM
     static constexpr size_t kMaxProjPts = 1024U;
     static constexpr size_t kMaxRingSpans = 96U;
     static constexpr size_t kMaxSideQuads = 384U;
     static constexpr size_t kMaxProjFibers = 256U;
     static constexpr size_t kMaxRowWidth = 256U;
+#endif
 
     VsgProjPt projPts[kMaxProjPts];
     uint16_t ringStart[kMaxRingSpans];
@@ -173,7 +184,7 @@ struct VsgWorkScratch {
  * @class VsgFrameWorkspace
  * @brief Pre-allocated zero-hot-path-allocation scratch buffers (`6 bytes/pixel` split across 4 arrays
  *        + compact geometry scratch so `loopTask` 8 KB stack usage stays `< 640 B` and max single
- *        contiguous allocation on `esp32dev` `128x64` is strictly `<= 16 KB`).
+ *        contiguous allocation on `esp32dev` `128x32` is strictly `<= 10 KB`).
  */
 class VsgFrameWorkspace {
 public:

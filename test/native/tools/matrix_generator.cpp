@@ -368,8 +368,8 @@ static std::vector<EngineDescriptor> getCanonicalEngineDescriptors() {
         d.requirements.targetFps = 60;
         d.requirements.prefersDoubleBuffer = true;
         d.requirements.supportsSingleBuffer = true;
-        d.requirements.internalPersistentBytes = 28000;
-        d.requirements.internalContiguousBytes = 16384;
+        d.requirements.internalPersistentBytes = 38000;
+        d.requirements.internalContiguousBytes = 10240;
         engines.push_back(d);
     }
 
