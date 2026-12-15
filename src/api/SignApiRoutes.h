@@ -24,6 +24,11 @@
 #include "../hal/BoardProfile.h"
 #include "../hal/HardwareHAL.h"
 
+extern ConfigLoader config;
+extern MatrixEngine matrixEngine;
+extern RotationManager* rotationManager;
+extern GifEngine* gifEngine;
+
 namespace api {
 namespace signs {
 
@@ -163,11 +168,6 @@ inline bool sdSignMatchesCrcAndSize(
 }
 
 inline void signGithubSyncWorkerTask(void* /*param*/) {
-    extern ConfigLoader config;
-    extern MatrixEngine matrixEngine;
-    extern RotationManager* rotationManager;
-    extern GifEngine* gifEngine;
-
     auto& tele = syncTelemetry();
     const bool needsDmdBlank = !hardwareHAL.capabilities().hasPsram;
     tele.dmdBlanked.store(needsDmdBlank, std::memory_order_release);
