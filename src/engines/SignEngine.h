@@ -115,6 +115,7 @@ private:
     SignLiveStatePod m_statePod{};
     uint32_t m_lastCarouselStepMs = 0;
     uint32_t m_carouselSalt = 0;
+    char m_carouselCursor[48] = "";
     std::atomic<bool> m_carouselTaskRunning{false};
     std::atomic<bool> m_carouselActive{false};
 };

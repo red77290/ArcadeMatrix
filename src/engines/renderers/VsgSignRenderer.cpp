@@ -1677,12 +1677,28 @@ void renderVsgVectorFrame(
             drawVectorFace3D(ws, cam, primarySign, fpFar, gains, 0.30f, 0, false, true);
 
             // 2) Collect & depth-sort solid 3D side-wall quads (0 sqrtf via fast L1 normal approximation)
+            //    Decimate ONLY smooth curve segments (segs >= 16 AND shallow bend angle) so sharp
+            //    polygonal corners (e.g. `0` in 100yen, `P`/`S`/`2` in PS2) NEVER get bridged by diagonals!
             VsgSideQuad* sideQuads = sc->work.sideQuads;
             size_t quadCount = 0;
             const float sxFit = fitScale * uFlip;
-            const size_t totalVerts = primarySign.vertices.size();
-            const uint16_t globalStep = (totalVerts > VsgWorkScratch::kMaxSideQuads)
-                ? static_cast<uint16_t>((totalVerts + VsgWorkScratch::kMaxSideQuads - 1U) / VsgWorkScratch::kMaxSideQuads)
+            size_t smallVerts = 0U, curveVerts = 0U;
+            for (size_t l = 0; l < primarySign.layers.size(); ++l) {
+                const VsgLayerDesc& ly = primarySign.layers[l];
+                for (uint16_t r = 0; r < ly.ringCount; ++r) {
+                    if (static_cast<size_t>(ly.startRing) + r >= primarySign.rings.size()) break;
+                    const VsgRingDesc& rd = primarySign.rings[ly.startRing + r];
+                    if (rd.vertexCount < 2) continue;
+                    const uint16_t segs = rd.closed ? rd.vertexCount : static_cast<uint16_t>(rd.vertexCount - 1U);
+                    if (segs < 16U) smallVerts += segs;
+                    else curveVerts += segs;
+                }
+            }
+            const size_t curveBudget = (VsgWorkScratch::kMaxSideQuads > smallVerts + 32U)
+                ? (VsgWorkScratch::kMaxSideQuads - smallVerts)
+                : (VsgWorkScratch::kMaxSideQuads >> 1);
+            const uint16_t curveStep = (curveVerts > curveBudget)
+                ? static_cast<uint16_t>((curveVerts + curveBudget - 1U) / curveBudget)
                 : 1U;
             for (size_t l = 0; l < primarySign.layers.size(); ++l) {
                 const VsgLayerDesc& ly = primarySign.layers[l];
@@ -1692,13 +1708,35 @@ void renderVsgVectorFrame(
                     const VsgRingDesc& rd = primarySign.rings[ly.startRing + r];
                     if (rd.vertexCount < 2 || static_cast<size_t>(rd.startVertex) + rd.vertexCount > primarySign.vertices.size()) continue;
                     const uint16_t segs = rd.closed ? rd.vertexCount : static_cast<uint16_t>(rd.vertexCount - 1U);
-                    const uint16_t step = globalStep;
-                    for (uint16_t i = 0; i < segs && quadCount < VsgWorkScratch::kMaxSideQuads; i = static_cast<uint16_t>(i + step)) {
-                        const uint16_t nextIdx = (i + step < segs)
-                            ? static_cast<uint16_t>(i + step)
+                    const uint16_t maxStep = (segs >= 16U) ? curveStep : 1U;
+                    for (uint16_t i = 0; i < segs && quadCount < VsgWorkScratch::kMaxSideQuads; ) {
+                        // Advance up to `maxStep` vertices, stopping early at any sharp corner (> ~35 deg)
+                        // so polygonal shapes inside large rings (e.g. kanji/letters) never form chord diagonals.
+                        uint16_t adv = 1U;
+                        if (maxStep > 1U) {
+                            const VsgVertexIso& v0 = primarySign.vertices[rd.startVertex + i];
+                            const VsgVertexIso& v1 = primarySign.vertices[rd.startVertex + ((i + 1U) % rd.vertexCount)];
+                            float refDx = v1.x - v0.x, refDy = v1.y - v0.y;
+                            const float refLenSq = refDx * refDx + refDy * refDy;
+                            while (adv < maxStep && (i + adv) < segs) {
+                                const VsgVertexIso& vc = primarySign.vertices[rd.startVertex + ((i + adv) % rd.vertexCount)];
+                                const VsgVertexIso& vn = primarySign.vertices[rd.startVertex + ((i + adv + 1U) % rd.vertexCount)];
+                                const float nxDx = vn.x - vc.x, nxDy = vn.y - vc.y;
+                                const float nxLenSq = nxDx * nxDx + nxDy * nxDy;
+                                const float dot = refDx * nxDx + refDy * nxDy;
+                                if (refLenSq > 1e-8f && nxLenSq > 1e-8f &&
+                                    (dot <= 0.0f || (dot * dot) < 0.65f * refLenSq * nxLenSq)) {
+                                    break; // sharp corner -> preserve vertex!
+                                }
+                                ++adv;
+                            }
+                        }
+                        const uint16_t nextIdx = (i + adv < segs)
+                            ? static_cast<uint16_t>(i + adv)
                             : (rd.closed ? 0U : static_cast<uint16_t>(rd.vertexCount - 1U));
                         const VsgVertexIso& va = primarySign.vertices[rd.startVertex + i];
                         const VsgVertexIso& vb = primarySign.vertices[rd.startVertex + nextIdx];
+                        i = static_cast<uint16_t>(i + adv);
                         const float ax = va.x * sxFit;
                         const float ay = va.y * fitScale;
                         const float bx = vb.x * sxFit;

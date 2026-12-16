@@ -129,8 +129,8 @@ bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
     uint8_t* mem = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!mem) mem = static_cast<uint8_t*>(malloc(sz));
 #else
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 3072U ||
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 6144U) {
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 2048U ||
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 4096U) {
         f.close();
         return false;
     }
@@ -247,12 +247,26 @@ bool SignPreemptController::decodeIntoControllerSlotLocked(
     const uint8_t nextSlot = (oldSlot ^ 1U) & 1U;
     ++m_carouselSalt;
 
+#if defined(ESP32) && !defined(UNIT_TEST) && !AM_CAP_PSRAM_FEATURES
+    // On non-PSRAM esp32dev, reclaim the outgoing scene's vector DRAM (~4-8 KB) BEFORE reading
+    // and decoding the next `.vsg` so two scenes + RawVsgBuf never overlap in internal SRAM.
+    m_scenes[nextSlot].clearRelease();
+    m_activeSlot.store(nextSlot, std::memory_order_release);
+    releaseInactiveSlotAfterFrame(oldSlot);
+
+    if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[oldSlot], needCubeNeighbors, customCubeIds, customCubeCount)) {
+        return false;
+    }
+    m_activeSlot.store(oldSlot, std::memory_order_release);
+    return true;
+#else
     if (!SignEngine::loadDecodedScene(target, m_carouselSalt, m_scenes[nextSlot], needCubeNeighbors, customCubeIds, customCubeCount)) {
         return false;
     }
     m_activeSlot.store(nextSlot, std::memory_order_release);
     releaseInactiveSlotAfterFrame(oldSlot);
     return true;
+#endif
 }
 
 static bool copyCubeIdsIfChanged(
@@ -316,6 +330,8 @@ bool SignPreemptController::pinSign(
 
         next.pinned = true;
         copyCstr(next.requestedId, sizeof(next.requestedId), target);
+        const uint8_t actSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+        copyCstr(m_carouselCursor, sizeof(m_carouselCursor), m_scenes[actSlot].resolvedId);
         if (optionalPhysics) {
             next.physics = *optionalPhysics;
         }
@@ -599,14 +615,16 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     if ((nowMs - m_lastCarouselStepMs) < intervalMs) return;
     m_lastCarouselStepMs = nowMs;
 
-    const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
-    char cursorId[48] = "";
-    copyCstr(cursorId, sizeof(cursorId), m_scenes[oldSlot].resolvedId);
+    const uint8_t curSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+    if (m_carouselCursor[0] == '\0') {
+        copyCstr(m_carouselCursor, sizeof(m_carouselCursor), m_scenes[curSlot].resolvedId);
+    }
 
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
-    for (uint8_t tries = 0U; tries < 4U; ++tries) {
+    for (uint8_t tries = 0U; tries < 6U; ++tries) {
         char nextId[48] = "";
-        if (!pickNextCarouselSlug(cursorId, nextId, sizeof(nextId))) return;
+        if (!pickNextCarouselSlug(m_carouselCursor, nextId, sizeof(nextId))) return;
+        copyCstr(m_carouselCursor, sizeof(m_carouselCursor), nextId);
         if (decodeIntoControllerSlotLocked(nextId, needCubeNeighbors, nullptr, 0U)) {
             SignLiveStatePod next = m_statePod;
             copyCstr(next.requestedId, sizeof(next.requestedId), nextId);
@@ -614,7 +632,6 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
             writeStatePod(next);
             return;
         }
-        copyCstr(cursorId, sizeof(cursorId), nextId);
     }
 }
 
@@ -1015,16 +1032,43 @@ bool SignEngine::loadDecodedScene(
                           equalsIgnoreCase(req, "all") ||
                           startsWithIgnoreCase(req, "cat_");
 
-    // Fast path for exact sign selection (e.g. pinning a specific sign): decode directly without
-    // allocating a 6.7 KB `std::vector<SignCatalogItem>` or scanning `/signs/` on microSD.
-    if (!isFilter && !needCubeNeighbors) {
-        if (decodeExactSlug(req, outScene.primary, outScene.resolvedId, sizeof(outScene.resolvedId), outScene.category, sizeof(outScene.category))) {
-            if (outScene.primary.default3d != engines::signs::SignMode3D::Cube4) {
-                outScene.neighborCount = 0;
-                return true;
-            }
-            outScene.clearRelease();
+    // Fast path for exact sign selection (e.g. pinning a specific sign or carousel step):
+    // decode directly without allocating a `std::vector<SignCatalogItem>` or silently falling back to ROM[0].
+    if (!isFilter) {
+        if (!decodeExactSlug(req, outScene.primary, outScene.resolvedId, sizeof(outScene.resolvedId), outScene.category, sizeof(outScene.category))) {
+            return false;
         }
+        outScene.neighborCount = 0;
+        outScene.faceMap[0] = outScene.faceMap[1] = outScene.faceMap[2] = outScene.faceMap[3] = 0;
+        const bool wantCube = needCubeNeighbors || (outScene.primary.default3d == engines::signs::SignMode3D::Cube4);
+        if (!wantCube) {
+            return true;
+        }
+        // Optional Cube4 neighbors: best-effort from catalog, never discarding `outScene.primary` on low DRAM!
+        std::vector<SignCatalogItem> catalog;
+        listCatalog(catalog);
+        uint16_t pool[64];
+        size_t poolCount = 0;
+        for (size_t i = 0; i < catalog.size() && poolCount < 64U; ++i) {
+            if (!equalsIgnoreCase(catalog[i].id, outScene.resolvedId) && equalsIgnoreCase(catalog[i].category, outScene.category)) {
+                pool[poolCount++] = static_cast<uint16_t>(i);
+            }
+        }
+        for (size_t i = 0; i < catalog.size() && poolCount < 3U; ++i) {
+            if (!equalsIgnoreCase(catalog[i].id, outScene.resolvedId)) {
+                pool[poolCount++] = static_cast<uint16_t>(i);
+            }
+        }
+        for (size_t k = 0; k < 3U && k < poolCount; ++k) {
+            const size_t pIdx = pool[(salt + k * 7U) % poolCount];
+            if (decodeExactSlug(catalog[pIdx].id, outScene.neighbors[outScene.neighborCount], nullptr, 0U, nullptr, 0U)) {
+                ++outScene.neighborCount;
+            }
+        }
+        for (uint8_t f = 0; f < 4U; ++f) {
+            outScene.faceMap[f] = (f == 0U || f <= outScene.neighborCount) ? f : 0U;
+        }
+        return true;
     }
 
     std::vector<SignCatalogItem> catalog;

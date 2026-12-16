@@ -192,10 +192,10 @@ using VsgNearPixel = uint8_t;
 
 struct VsgWorkScratch {
 #if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
-    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): sizeof(VsgWorkScratch) ~9.0 KB <= 10240 B
+    // Constrained non-PSRAM esp32dev tier (max 128x32 / 128x64): sizeof(VsgWorkScratch) ~10.1 KB <= 10240 B
     static constexpr size_t kMaxProjPts = 512U;
     static constexpr size_t kMaxRingSpans = 64U;
-    static constexpr size_t kMaxSideQuads = 192U;
+    static constexpr size_t kMaxSideQuads = 248U;
     static constexpr size_t kMaxEdges = 312U;
     static constexpr size_t kMaxProjFibers = 128U;
     static constexpr size_t kMaxHits = 128U;
