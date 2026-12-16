@@ -12,9 +12,15 @@ namespace signs {
 
 static constexpr uint32_t kVsgMagic = 0x31475356U; // "VSG1" LE
 static constexpr uint8_t kVsgVersion = 1U;
+#if defined(AM_CAP_PSRAM_FEATURES) && (AM_CAP_PSRAM_FEATURES == 0)
 static constexpr size_t kVsgMaxFileBytes = 12288U;
 static constexpr size_t kVsgMaxLayers = 64U;
 static constexpr size_t kVsgMaxTotalVertices = 2600U;
+#else
+static constexpr size_t kVsgMaxFileBytes = 49152U;
+static constexpr size_t kVsgMaxLayers = 128U;
+static constexpr size_t kVsgMaxTotalVertices = 8000U;
+#endif
 static constexpr size_t kVsgMaxCustomFibers = 255U;
 
 enum class SignMode3D : uint8_t {

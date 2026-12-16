@@ -1168,11 +1168,19 @@ void buildSignFiberEmitters(DecodedVsgSign& outSign, uint16_t extraCustomFibers)
 
 } // namespace
 
+static void* vsgPodReallocMem(void* ptr, size_t bytes) {
+#if defined(ESP32) && !defined(UNIT_TEST) && AM_CAP_PSRAM_FEATURES
+    void* p = heap_caps_realloc(ptr, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (p) return p;
+#endif
+    return std::realloc(ptr, bytes);
+}
+
 bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap) {
     if (minCap <= *cap) return true;
     uint16_t nextCap = (*cap == 0U) ? 8U : static_cast<uint16_t>(*cap * 2U);
     if (nextCap < minCap) nextCap = minCap;
-    void* next = std::realloc(*ptr, static_cast<size_t>(nextCap) * elemSize);
+    void* next = vsgPodReallocMem(*ptr, static_cast<size_t>(nextCap) * elemSize);
     if (!next) return false;
     *ptr = next;
     *cap = nextCap;
@@ -1181,7 +1189,7 @@ bool vsgPodReserve(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t minCap
 
 bool vsgPodReserveExact(void** ptr, uint16_t* cap, uint16_t elemSize, uint16_t exactCap) {
     if (exactCap <= *cap) return true;
-    void* next = std::realloc(*ptr, static_cast<size_t>(exactCap) * elemSize);
+    void* next = vsgPodReallocMem(*ptr, static_cast<size_t>(exactCap) * elemSize);
     if (!next) return false;
     *ptr = next;
     *cap = exactCap;
@@ -1199,7 +1207,7 @@ bool vsgPodPush(void** ptr, uint16_t* len, uint16_t* cap, uint16_t elemSize, con
 
 void vsgPodFree(void** ptr, uint16_t* len, uint16_t* cap) {
     if (*ptr) {
-        std::free(*ptr);
+        freeSignMem(*ptr);
         *ptr = nullptr;
     }
     *len = 0;

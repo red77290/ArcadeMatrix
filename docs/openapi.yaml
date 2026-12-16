@@ -2099,8 +2099,8 @@ paths:
       summary: Upload a binary VSG1 vector sign file to `/signs/<id>.vsg` on microSD
       description: >-
         Used for manual `.vsg` uploads and browser-relayed GitHub catalog sync (zero ESP32 TLS overhead).
-        Validates the `VSG1` header and CRC-32 checksum (28–12288 bytes) and reloads the active sign if
-        its slug matches. Returns HTTP 503 with automatic retry window on low DRAM (`esp32dev`).
+        Validates the `VSG1` header and CRC-32 checksum (28–12288 bytes on ESP32dev, up to 49152 bytes on ESP32-S3)
+        and reloads the active sign if its slug matches. Returns HTTP 503 with automatic retry window on low DRAM (`esp32dev`).
       parameters:
         - in: query
           name: id
@@ -2117,7 +2117,7 @@ paths:
             schema:
               type: string
               format: binary
-              description: Raw VSG1 binary payload (28 to 12288 bytes)
+              description: Raw VSG1 binary payload (28 to 12288 bytes on ESP32dev; up to 49152 bytes on ESP32-S3)
       responses:
         '200':
           description: VSG1 file validated and saved to microSD

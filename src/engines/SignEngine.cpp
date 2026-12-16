@@ -92,7 +92,14 @@ struct RawVsgBuf {
     uint8_t* ptr = nullptr;
     size_t len = 0;
     void release() {
-        if (ptr) { free(ptr); ptr = nullptr; }
+        if (ptr) {
+#if defined(ESP32) && !defined(UNIT_TEST) && AM_CAP_PSRAM_FEATURES
+            heap_caps_free(ptr);
+#else
+            free(ptr);
+#endif
+            ptr = nullptr;
+        }
         len = 0;
     }
     ~RawVsgBuf() { release(); }
@@ -113,12 +120,20 @@ bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
     FsFile f = sd.open(path, FILE_OPEN_READ);
     if (!f) return false;
     const size_t sz = f.size();
-    if (sz < 28U || sz > engines::signs::kVsgMaxFileBytes ||
-        heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 2048U) {
+    if (sz < 28U || sz > engines::signs::kVsgMaxFileBytes) {
+        f.close();
+        return false;
+    }
+#if AM_CAP_PSRAM_FEATURES
+    uint8_t* mem = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!mem) mem = static_cast<uint8_t*>(malloc(sz));
+#else
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 2048U) {
         f.close();
         return false;
     }
     uint8_t* mem = static_cast<uint8_t*>(malloc(sz));
+#endif
     if (!mem) {
         f.close();
         return false;
@@ -126,7 +141,11 @@ bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
     const size_t got = f.read(mem, sz);
     f.close();
     if (got != sz || !engines::signs::validateVsgHeaderAndCrc(mem, sz)) {
+#if AM_CAP_PSRAM_FEATURES
+        heap_caps_free(mem);
+#else
         free(mem);
+#endif
         return false;
     }
     outBytes.ptr = mem;
