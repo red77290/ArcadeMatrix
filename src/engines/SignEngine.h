@@ -5,7 +5,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -159,22 +158,18 @@ struct VsgSdUploadStream {
     bool begin(const char* rawSlug, size_t totalBytes);
     bool writeChunk(const uint8_t* data, size_t len, size_t offset);
     bool finish(uint32_t* outExpectedCrc = nullptr, uint32_t* outActualCrc = nullptr);
+    int finishAndFormatJson(char* out, size_t cap);
     void abort();
 };
 
 /**
- * @brief Zero-vector, zero-String chunked JSON streamer for `GET /api/signs` (~360 B total RAM),
- *        preventing `esp32dev` catalog truncation/disappearance after `.vsg` uploads.
+ * @brief Opaque zero-vector, zero-String chunked JSON streamer for `GET /api/signs` (~360 B RAM, zero shared_ptr bloat).
  */
-class SignCatalogJsonStreamer {
-public:
-    SignCatalogJsonStreamer();
-    ~SignCatalogJsonStreamer();
-    size_t fillChunk(uint8_t* buf, size_t maxLen);
-private:
-    struct Impl;
-    Impl* m_impl;
-};
+struct SignCatalogJsonStreamer;
+SignCatalogJsonStreamer* createSignCatalogStream();
+size_t fillSignCatalogChunk(SignCatalogJsonStreamer* stream, uint8_t* buf, size_t maxLen);
+void destroySignCatalogStream(SignCatalogJsonStreamer* stream);
+void formatSignStateJson(bool sdAvailable, bool hasPsram, char* buf, size_t cap);
 
 class SignEngine : public IEngine {
 public:

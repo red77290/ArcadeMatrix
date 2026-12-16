@@ -87,50 +87,13 @@ inline void registerSignApiRoutes(
 
     // 1. GET /api/signs/state — Live preemption & 60 FPS light-physics state (zero-alloc snprintf)
     server.on("/api/signs/state", HTTP_GET, [](AsyncWebServerRequest* request) {
-        const SignLiveStatePod st = SignPreemptController::instance().readState();
-        const DecodedSignScene& sc = SignPreemptController::instance().activeScene();
-        const auto& p = st.physics;
-        const uint8_t m = p.layerMask;
         char buf[896];
-        int pos = snprintf(
-            buf, sizeof(buf),
-            "{\"pinned\":%s,\"carousel\":%s,\"carouselIntervalSec\":%u,\"id\":\"%s\",\"resolvedId\":\"%s\","
-            "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\",\"doubleSided\":%s,"
-            "\"fiberSpeed\":%.2f,\"neonGlow\":%.2f,\"speed3d\":%.2f,\"depth3d\":%.2f,"
-            "\"gasFlicker\":%.2f,\"ledBloom\":%.2f,\"coreIntensity\":%.2f,\"yawOffset\":%.3f,\"pitchOffset\":%.3f,"
-            "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s},\"cubeFaces\":[",
-            st.pinned ? "true" : "false",
-            st.carousel ? "true" : "false",
-            static_cast<unsigned>(st.carouselIntervalSec),
-            st.requestedId,
-            sc.resolvedId,
-            BoardProfile::current().isStorageAvailable() ? "true" : "false",
-            hardwareHAL.capabilities().hasPsram ? "true" : "false",
-            engines::signs::signMode3DToStr(p.mode3d),
-            engines::signs::signWheelModeToStr(p.wheelOverride),
-            p.doubleSided ? "true" : "false",
-            static_cast<double>(p.fiberSpeed),
-            static_cast<double>(p.neonGlow),
-            static_cast<double>(p.speed3d),
-            static_cast<double>(p.depth3d),
-            static_cast<double>(p.gasFlicker),
-            static_cast<double>(p.ledBloom),
-            static_cast<double>(p.coreIntensity),
-            static_cast<double>(p.yawOffset),
-            static_cast<double>(p.pitchOffset),
-            (m & 1U) ? "true" : "false",
-            (m & 2U) ? "true" : "false",
-            (m & 4U) ? "true" : "false",
-            (m & 8U) ? "true" : "false",
-            (m & 16U) ? "true" : "false"
+        formatSignStateJson(
+            BoardProfile::current().isStorageAvailable(),
+            hardwareHAL.capabilities().hasPsram,
+            buf,
+            sizeof(buf)
         );
-        if (pos > 0 && static_cast<size_t>(pos) < sizeof(buf)) {
-            const uint8_t cn = st.cubeCount > 4U ? 4U : st.cubeCount;
-            for (uint8_t i = 0; i < cn && static_cast<size_t>(pos) < sizeof(buf) - 4U; ++i) {
-                pos += snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "%s\"%s\"", i ? "," : "", st.cubeIds[i]);
-            }
-            snprintf(buf + pos, sizeof(buf) - static_cast<size_t>(pos), "]}");
-        }
         request->send(200, "application/json", buf);
     });
 
@@ -206,30 +169,11 @@ inline void registerSignApiRoutes(
             auto* ctx = static_cast<VsgSdUploadStream*>(request->_tempObject);
             request->_tempObject = nullptr;
             if (!ctx) {
-                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Empty or OOM upload\"}");
+                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Empty upload\"}");
                 return;
             }
-            uint32_t expCrc = 0, actCrc = 0;
-            const bool ok = ctx->finish(&expCrc, &actCrc);
             char resp[160];
-            int code = 200;
-            if (ok) {
-                SignPreemptController::instance().reloadActiveIfMatching(ctx->cleanSlug);
-                snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"id\":\"%s\",\"bytes\":%u}", ctx->cleanSlug, static_cast<unsigned>(ctx->received));
-            } else {
-                const char* errMsg = "SD write error";
-                char dynMsg[64] = "";
-                switch (ctx->error) {
-                    case VsgUploadErr::BadSize:       code = 400; errMsg = "Invalid VSG1 size (28..12288 B)"; break;
-                    case VsgUploadErr::BadHeader:     code = 400; errMsg = "Invalid VSG1 header"; break;
-                    case VsgUploadErr::CrcMismatch:   code = 400; snprintf(dynMsg, sizeof(dynMsg), "CRC-32 mismatch (%08X!=%08X)", static_cast<unsigned>(expCrc), static_cast<unsigned>(actCrc)); errMsg = dynMsg; break;
-                    case VsgUploadErr::Incomplete:    code = 400; snprintf(dynMsg, sizeof(dynMsg), "Incomplete (%u/%u B)", static_cast<unsigned>(ctx->received), static_cast<unsigned>(ctx->expectedTotal)); errMsg = dynMsg; break;
-                    case VsgUploadErr::SdBusy:        code = 503; errMsg = "SD busy, retrying"; break;
-                    case VsgUploadErr::SdUnavailable: code = 503; errMsg = "SD unavailable"; break;
-                    default:                          code = 500; break;
-                }
-                snprintf(resp, sizeof(resp), "{\"status\":\"%s\",\"message\":\"%s\"}", (code == 503 ? "busy" : "error"), errMsg);
-            }
+            const int code = ctx->finishAndFormatJson(resp, sizeof(resp));
             delete ctx;
             request->send(code, "application/json", resp);
         },
@@ -273,14 +217,23 @@ inline void registerSignApiRoutes(
         request->send(200, "application/json", "{\"status\":\"deleted\"}");
     });
 
-    // 7. GET /api/signs — Zero-vector chunked catalog stream (~360 B RAM vs ~20 KB buffered)
+    // 7. GET /api/signs — Zero-vector chunked catalog stream (~360 B RAM, zero shared_ptr bloat)
     server.on("/api/signs", HTTP_GET, [](AsyncWebServerRequest* request) {
-        auto streamer = std::make_shared<SignCatalogJsonStreamer>();
+        SignCatalogJsonStreamer* streamer = createSignCatalogStream();
+        if (!streamer) {
+            request->send(503, "application/json", "[]");
+            return;
+        }
+        request->_tempObject = streamer;
+        request->onDisconnect([request]() {
+            destroySignCatalogStream(static_cast<SignCatalogJsonStreamer*>(request->_tempObject));
+            request->_tempObject = nullptr;
+        });
         AsyncWebServerResponse* response = request->beginChunkedResponse(
             "application/json",
             [streamer](uint8_t* buf, size_t maxLen, size_t /*index*/) -> size_t {
                 if (maxLen == 0U) return RESPONSE_TRY_AGAIN;
-                return streamer->fillChunk(buf, maxLen);
+                return fillSignCatalogChunk(streamer, buf, maxLen);
             }
         );
         response->addHeader("Cache-Control", "no-cache");

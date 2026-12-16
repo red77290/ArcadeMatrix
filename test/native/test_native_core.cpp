@@ -7818,14 +7818,16 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
         TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::BadSize), static_cast<uint8_t>(upSmall.error));
 
         // 1c. Zero-vector chunked catalog streamer (`SignCatalogJsonStreamer`) under tiny 37-byte chunks
-        SignCatalogJsonStreamer streamer;
+        SignCatalogJsonStreamer* streamer = createSignCatalogStream();
+        TEST_ASSERT_NOT_NULL(streamer);
         std::string streamedJson;
         uint8_t chunk[37];
         for (int guard = 0; guard < 512; ++guard) {
-            const size_t n = streamer.fillChunk(chunk, sizeof(chunk));
+            const size_t n = fillSignCatalogChunk(streamer, chunk, sizeof(chunk));
             if (n == 0U) break;
             streamedJson.append(reinterpret_cast<const char*>(chunk), n);
         }
+        destroySignCatalogStream(streamer);
         TEST_ASSERT_TRUE(streamedJson.size() > 260U);
         TEST_ASSERT_EQUAL_CHAR('[', streamedJson.front());
         TEST_ASSERT_EQUAL_CHAR(']', streamedJson.back());

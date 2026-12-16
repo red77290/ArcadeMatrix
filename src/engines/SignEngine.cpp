@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -52,6 +53,19 @@ bool equalsIgnoreCase(const char* a, const char* b) {
     return *a == '\0' && *b == '\0';
 }
 
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+__attribute__((noinline))
+#endif
+void copyCstr(char* dst, size_t cap, const char* src) {
+    if (!dst || cap == 0U) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    strncpy(dst, src, cap - 1U);
+    dst[cap - 1U] = '\0';
+}
+
 #if defined(ESP32) && !defined(UNIT_TEST)
 void formatHumanLabelFromSlug(const char* slug, char* out, size_t outCap) {
     if (!out || outCap == 0) return;
@@ -74,8 +88,18 @@ void formatHumanLabelFromSlug(const char* slug, char* out, size_t outCap) {
 }
 #endif
 
-bool readVsgFileFromSd(const char* cleanSlug, std::vector<uint8_t>& outBytes) {
-    outBytes.clear();
+struct RawVsgBuf {
+    uint8_t* ptr = nullptr;
+    size_t len = 0;
+    void release() {
+        if (ptr) { free(ptr); ptr = nullptr; }
+        len = 0;
+    }
+    ~RawVsgBuf() { release(); }
+};
+
+bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
+    outBytes.release();
     if (!cleanSlug || cleanSlug[0] == '\0') return false;
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!BoardProfile::current().isStorageAvailable()) return false;
@@ -94,20 +118,26 @@ bool readVsgFileFromSd(const char* cleanSlug, std::vector<uint8_t>& outBytes) {
         f.close();
         return false;
     }
-    outBytes.resize(sz);
-    const size_t got = f.read(outBytes.data(), sz);
-    f.close();
-    if (got != sz || !engines::signs::validateVsgHeaderAndCrc(outBytes.data(), outBytes.size())) {
-        outBytes.clear();
+    uint8_t* mem = static_cast<uint8_t*>(malloc(sz));
+    if (!mem) {
+        f.close();
         return false;
     }
+    const size_t got = f.read(mem, sz);
+    f.close();
+    if (got != sz || !engines::signs::validateVsgHeaderAndCrc(mem, sz)) {
+        free(mem);
+        return false;
+    }
+    outBytes.ptr = mem;
+    outBytes.len = sz;
     return true;
 #else
     return false;
 #endif
 }
 
-bool loadRawVsgByExactId(const char* slug, std::vector<uint8_t>& outBytes, const engines::signs::BuiltinVsgEntry** outBuiltin) {
+bool loadRawVsgByExactId(const char* slug, RawVsgBuf& outBytes, const engines::signs::BuiltinVsgEntry** outBuiltin) {
     if (outBuiltin) *outBuiltin = nullptr;
     if (!slug || slug[0] == '\0') return false;
 
@@ -472,6 +502,56 @@ void SignEngine::sanitizeSlug(const char* raw, char* out, size_t outCap) {
     out[j] = '\0';
 }
 
+#if defined(ESP32) && !defined(UNIT_TEST)
+// Shared single-entry reader for `/signs/` — eliminates Flash duplication between `listCatalog` and chunked `/api/signs`
+static bool readNextSdSignEntry(FsFile& dir, uint16_t& sdCount, uint64_t& romMask, SignCatalogItem& outItem) {
+    FsFile entry;
+    while (sdCount < 160U && getNextFile(dir, entry)) {
+        ++sdCount;
+        bool valid = false;
+        if (!isDirectory(entry)) {
+            char nameBuf[128];
+            if (getFileNameBuffer(entry, nameBuf, sizeof(nameBuf)) && !isMacJunk(nameBuf)) {
+                const char* base = strrchr(nameBuf, '/');
+                base = base ? (base + 1) : nameBuf;
+                const size_t nLen = strlen(base);
+                const size_t fSize = entry.size();
+                if (nLen > 4U && equalsIgnoreCase(base + nLen - 4U, ".vsg") &&
+                    fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
+                    SignEngine::sanitizeSlug(base, outItem.id, sizeof(outItem.id));
+                    if (outItem.id[0] != '\0') {
+                        const char* cat = "custom";
+                        const char* lbl = nullptr;
+                        for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
+                            if (equalsIgnoreCase(engines::signs::kBuiltinVsgSigns[i].id, outItem.id)) {
+                                if (i < 64U) romMask |= (1ULL << i);
+                                cat = engines::signs::kBuiltinVsgSigns[i].category;
+                                lbl = engines::signs::kBuiltinVsgSigns[i].label;
+                                break;
+                            }
+                        }
+                        strncpy(outItem.category, cat, sizeof(outItem.category) - 1U);
+                        outItem.category[sizeof(outItem.category) - 1U] = '\0';
+                        if (lbl) {
+                            strncpy(outItem.label, lbl, sizeof(outItem.label) - 1U);
+                            outItem.label[sizeof(outItem.label) - 1U] = '\0';
+                        } else {
+                            formatHumanLabelFromSlug(outItem.id, outItem.label, sizeof(outItem.label));
+                        }
+                        outItem.bytes = static_cast<uint16_t>(fSize);
+                        outItem.fromSd = true;
+                        valid = true;
+                    }
+                }
+            }
+        }
+        entry.close();
+        if (valid) return true;
+    }
+    return false;
+}
+#endif
+
 void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     outItems.clear();
 #if defined(ESP32) && !defined(UNIT_TEST)
@@ -497,59 +577,36 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     }
 
 #if defined(ESP32) && !defined(UNIT_TEST)
-    // 2. Overlay / append `.vsg` files stored on microSD `/signs/` (portable SdFat / SD_MMC via SDUtils.h)
+    // 2. Overlay / append `.vsg` files stored on microSD `/signs/` via shared reader
     if (BoardProfile::current().isStorageAvailable()) {
         SdLockGuard guard(pdMS_TO_TICKS(1500));
         if (guard && sd.exists("/signs")) {
             FsFile dir = sd.open("/signs", FILE_OPEN_READ);
             if (dir && isDirectory(dir)) {
-                FsFile entry;
-                for (int guardCount = 0; guardCount < 160 && getNextFile(dir, entry); ++guardCount) {
-                    if (!isDirectory(entry)) {
-                        char nameBuf[128];
-                        if (getFileNameBuffer(entry, nameBuf, sizeof(nameBuf)) && !isMacJunk(nameBuf)) {
-                            const char* base = strrchr(nameBuf, '/');
-                            base = base ? (base + 1) : nameBuf;
-                            const size_t nLen = strlen(base);
-                            const size_t fSize = entry.size();
-                            if (nLen > 4 && equalsIgnoreCase(base + nLen - 4, ".vsg") &&
-                                fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
-                                char cleanId[40];
-                                sanitizeSlug(base, cleanId, sizeof(cleanId));
-                                if (cleanId[0] != '\0') {
-                                    bool updated = false;
-                                    for (auto& existing : outItems) {
-                                        if (equalsIgnoreCase(existing.id, cleanId)) {
-                                            existing.bytes = static_cast<uint16_t>(fSize);
-                                            existing.fromSd = true;
-                                            updated = true;
-                                            break;
-                                        }
-                                    }
-                                    if (!updated) {
-                                        // Grow in small linear steps (+8) instead of 2x doubling (32->64) on esp32dev
-                                        if (outItems.size() >= outItems.capacity()) {
-                                            const size_t nextCap = outItems.capacity() + 8U;
-                                            if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-                                                nextCap * sizeof(SignCatalogItem) + 2048U) {
-                                                entry.close();
-                                                break;
-                                            }
-                                            outItems.reserve(nextCap);
-                                        }
-                                        SignCatalogItem item{};
-                                        strncpy(item.id, cleanId, sizeof(item.id) - 1);
-                                        strncpy(item.category, "custom", sizeof(item.category) - 1);
-                                        formatHumanLabelFromSlug(cleanId, item.label, sizeof(item.label));
-                                        item.bytes = static_cast<uint16_t>(fSize);
-                                        item.fromSd = true;
-                                        outItems.push_back(item);
-                                    }
-                                }
-                            }
+                uint16_t sdCount = 0;
+                uint64_t dummyMask = 0ULL;
+                SignCatalogItem item{};
+                while (readNextSdSignEntry(dir, sdCount, dummyMask, item)) {
+                    bool updated = false;
+                    for (auto& existing : outItems) {
+                        if (equalsIgnoreCase(existing.id, item.id)) {
+                            existing.bytes = item.bytes;
+                            existing.fromSd = true;
+                            updated = true;
+                            break;
                         }
                     }
-                    entry.close();
+                    if (!updated) {
+                        if (outItems.size() >= outItems.capacity()) {
+                            const size_t nextCap = outItems.capacity() + 8U;
+                            if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
+                                nextCap * sizeof(SignCatalogItem) + 2048U) {
+                                break;
+                            }
+                            outItems.reserve(nextCap);
+                        }
+                        outItems.push_back(item);
+                    }
                 }
                 dir.close();
             }
@@ -558,7 +615,7 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
 #endif
 }
 
-struct SignCatalogJsonStreamer::Impl {
+struct SignCatalogJsonStreamer {
     char carry[320] = "";
     uint16_t carryLen = 0;
     uint16_t carryOff = 0;
@@ -571,7 +628,7 @@ struct SignCatalogJsonStreamer::Impl {
     FsFile dir;
 #endif
 
-    ~Impl() {
+    ~SignCatalogJsonStreamer() {
 #if defined(ESP32) && !defined(UNIT_TEST)
         if (dirOpen) {
             SdLockGuard guard(pdMS_TO_TICKS(500));
@@ -606,124 +663,141 @@ struct SignCatalogJsonStreamer::Impl {
     }
 };
 
-SignCatalogJsonStreamer::SignCatalogJsonStreamer() : m_impl(new (std::nothrow) Impl()) {}
-
-SignCatalogJsonStreamer::~SignCatalogJsonStreamer() {
-    delete m_impl;
-    m_impl = nullptr;
+SignCatalogJsonStreamer* createSignCatalogStream() {
+    return new (std::nothrow) SignCatalogJsonStreamer();
 }
 
-size_t SignCatalogJsonStreamer::fillChunk(uint8_t* buf, size_t maxLen) {
-    if (!m_impl || !buf || maxLen == 0U) return 0U;
-    size_t out = m_impl->flushCarry(buf, maxLen, 0U);
+void destroySignCatalogStream(SignCatalogJsonStreamer* s) {
+    delete s;
+}
 
-    while (out < maxLen && m_impl->phase < 4U) {
-        if (m_impl->phase == 0U) {
+size_t fillSignCatalogChunk(SignCatalogJsonStreamer* s, uint8_t* buf, size_t maxLen) {
+    if (!s || !buf || maxLen == 0U) return 0U;
+    size_t out = s->flushCarry(buf, maxLen, 0U);
+
+    while (out < maxLen && s->phase < 4U) {
+        if (s->phase == 0U) {
             static constexpr const char kPresets[] =
                 "[{\"value\":\"random\",\"label\":\"Random (All Signs)\",\"preset\":true},"
                 "{\"value\":\"cat_arcade_jp\",\"label\":\"Tokyo Game Centers\",\"preset\":true},"
                 "{\"value\":\"cat_publishers\",\"label\":\"Arcade & Publishers\",\"preset\":true},"
                 "{\"value\":\"cat_consoles\",\"label\":\"Consoles\",\"preset\":true}";
             const size_t n = sizeof(kPresets) - 1U;
-            std::memcpy(m_impl->carry, kPresets, n);
-            m_impl->carryOff = 0;
-            m_impl->carryLen = static_cast<uint16_t>(n);
-            m_impl->phase = 1U;
-            out = m_impl->flushCarry(buf, maxLen, out);
-        } else if (m_impl->phase == 1U) {
+            std::memcpy(s->carry, kPresets, n);
+            s->carryOff = 0;
+            s->carryLen = static_cast<uint16_t>(n);
+            s->phase = 1U;
+            out = s->flushCarry(buf, maxLen, out);
+        } else if (s->phase == 1U) {
 #if defined(ESP32) && !defined(UNIT_TEST)
             if (!BoardProfile::current().isStorageAvailable()) {
-                m_impl->phase = 2U;
+                s->phase = 2U;
                 continue;
             }
             SdLockGuard guard(pdMS_TO_TICKS(1500));
             if (!guard) {
                 if (out > 0U) return out;
-                m_impl->phase = 2U;
+                s->phase = 2U;
                 continue;
             }
-            if (!m_impl->dirOpen) {
+            if (!s->dirOpen) {
                 if (!sd.exists("/signs")) {
-                    m_impl->phase = 2U;
+                    s->phase = 2U;
                     continue;
                 }
-                m_impl->dir = sd.open("/signs", FILE_OPEN_READ);
-                if (!m_impl->dir || !isDirectory(m_impl->dir)) {
-                    if (m_impl->dir) m_impl->dir.close();
-                    m_impl->phase = 2U;
+                s->dir = sd.open("/signs", FILE_OPEN_READ);
+                if (!s->dir || !isDirectory(s->dir)) {
+                    if (s->dir) s->dir.close();
+                    s->phase = 2U;
                     continue;
                 }
-                m_impl->dirOpen = true;
+                s->dirOpen = true;
             }
-            FsFile entry;
+            SignCatalogItem item{};
             bool eof = false;
-            while (out < maxLen && m_impl->sdCount < 160U) {
-                if (!getNextFile(m_impl->dir, entry)) {
+            while (out < maxLen) {
+                if (!readNextSdSignEntry(s->dir, s->sdCount, s->sdOverrideMask, item)) {
                     eof = true;
                     break;
                 }
-                ++m_impl->sdCount;
-                if (!isDirectory(entry)) {
-                    char nameBuf[128];
-                    if (getFileNameBuffer(entry, nameBuf, sizeof(nameBuf)) && !isMacJunk(nameBuf)) {
-                        const char* base = strrchr(nameBuf, '/');
-                        base = base ? (base + 1) : nameBuf;
-                        const size_t nLen = strlen(base);
-                        const size_t fSize = entry.size();
-                        if (nLen > 4U && equalsIgnoreCase(base + nLen - 4U, ".vsg") &&
-                            fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
-                            char cleanId[40];
-                            SignEngine::sanitizeSlug(base, cleanId, sizeof(cleanId));
-                            if (cleanId[0] != '\0') {
-                                const char* cat = "custom";
-                                char labelBuf[40] = "";
-                                const char* lbl = labelBuf;
-                                for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
-                                    if (equalsIgnoreCase(engines::signs::kBuiltinVsgSigns[i].id, cleanId)) {
-                                        if (i < 64U) m_impl->sdOverrideMask |= (1ULL << i);
-                                        cat = engines::signs::kBuiltinVsgSigns[i].category;
-                                        lbl = engines::signs::kBuiltinVsgSigns[i].label;
-                                        break;
-                                    }
-                                }
-                                if (lbl == labelBuf) {
-                                    formatHumanLabelFromSlug(cleanId, labelBuf, sizeof(labelBuf));
-                                }
-                                m_impl->formatEntry(cleanId, lbl, cat, fSize, true);
-                                out = m_impl->flushCarry(buf, maxLen, out);
-                            }
-                        }
-                    }
-                }
-                entry.close();
-                if (m_impl->carryOff < m_impl->carryLen) break;
+                s->formatEntry(item.id, item.label, item.category, item.bytes, true);
+                out = s->flushCarry(buf, maxLen, out);
+                if (s->carryOff < s->carryLen) break;
             }
-            if (eof || m_impl->sdCount >= 160U) {
-                m_impl->dir.close();
-                m_impl->dirOpen = false;
-                m_impl->phase = 2U;
+            if (eof) {
+                s->dir.close();
+                s->dirOpen = false;
+                s->phase = 2U;
             }
 #else
-            m_impl->phase = 2U;
+            s->phase = 2U;
 #endif
-        } else if (m_impl->phase == 2U) {
-            if (m_impl->romIdx >= engines::signs::kBuiltinVsgSignCount) {
-                m_impl->phase = 3U;
+        } else if (s->phase == 2U) {
+            if (s->romIdx >= engines::signs::kBuiltinVsgSignCount) {
+                s->phase = 3U;
                 continue;
             }
-            const size_t idx = m_impl->romIdx++;
-            if (idx < 64U && (m_impl->sdOverrideMask & (1ULL << idx)) != 0ULL) {
+            const size_t idx = s->romIdx++;
+            if (idx < 64U && (s->sdOverrideMask & (1ULL << idx)) != 0ULL) {
                 continue;
             }
             const auto& b = engines::signs::kBuiltinVsgSigns[idx];
-            m_impl->formatEntry(b.id, b.label, b.category, b.size, false);
-            out = m_impl->flushCarry(buf, maxLen, out);
-        } else if (m_impl->phase == 3U) {
+            s->formatEntry(b.id, b.label, b.category, b.size, false);
+            out = s->flushCarry(buf, maxLen, out);
+        } else if (s->phase == 3U) {
             buf[out++] = static_cast<uint8_t>(']');
-            m_impl->phase = 4U;
+            s->phase = 4U;
         }
     }
     return out;
+}
+
+void formatSignStateJson(bool sdAvailable, bool hasPsram, char* buf, size_t cap) {
+    if (!buf || cap == 0U) return;
+    static constexpr const char* kBool[2] = {"false", "true"};
+    const SignLiveStatePod st = SignPreemptController::instance().readState();
+    const DecodedSignScene& sc = SignPreemptController::instance().activeScene();
+    const auto& p = st.physics;
+    const uint8_t m = p.layerMask;
+    int pos = snprintf(
+        buf, cap,
+        "{\"pinned\":%s,\"carousel\":%s,\"carouselIntervalSec\":%u,\"id\":\"%s\",\"resolvedId\":\"%s\","
+        "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\",\"doubleSided\":%s,"
+        "\"fiberSpeed\":%.2f,\"neonGlow\":%.2f,\"speed3d\":%.2f,\"depth3d\":%.2f,"
+        "\"gasFlicker\":%.2f,\"ledBloom\":%.2f,\"coreIntensity\":%.2f,\"yawOffset\":%.3f,\"pitchOffset\":%.3f,"
+        "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s},\"cubeFaces\":[",
+        kBool[st.pinned ? 1 : 0],
+        kBool[st.carousel ? 1 : 0],
+        static_cast<unsigned>(st.carouselIntervalSec),
+        st.requestedId,
+        sc.resolvedId,
+        kBool[sdAvailable ? 1 : 0],
+        kBool[hasPsram ? 1 : 0],
+        engines::signs::signMode3DToStr(p.mode3d),
+        engines::signs::signWheelModeToStr(p.wheelOverride),
+        kBool[p.doubleSided ? 1 : 0],
+        static_cast<double>(p.fiberSpeed),
+        static_cast<double>(p.neonGlow),
+        static_cast<double>(p.speed3d),
+        static_cast<double>(p.depth3d),
+        static_cast<double>(p.gasFlicker),
+        static_cast<double>(p.ledBloom),
+        static_cast<double>(p.coreIntensity),
+        static_cast<double>(p.yawOffset),
+        static_cast<double>(p.pitchOffset),
+        kBool[(m >> 0) & 1U],
+        kBool[(m >> 1) & 1U],
+        kBool[(m >> 2) & 1U],
+        kBool[(m >> 3) & 1U],
+        kBool[(m >> 4) & 1U]
+    );
+    if (pos > 0 && static_cast<size_t>(pos) < cap) {
+        const uint8_t cn = st.cubeCount > 4U ? 4U : st.cubeCount;
+        for (uint8_t i = 0; i < cn && static_cast<size_t>(pos) < cap - 4U; ++i) {
+            pos += snprintf(buf + pos, cap - static_cast<size_t>(pos), "%s\"%s\"", i ? "," : "", st.cubeIds[i]);
+        }
+        snprintf(buf + pos, cap - static_cast<size_t>(pos), "]}");
+    }
 }
 
 bool SignEngine::loadDecodedScene(
@@ -740,22 +814,16 @@ bool SignEngine::loadDecodedScene(
         char cleanReq[48];
         sanitizeSlug(rawSlug, cleanReq, sizeof(cleanReq));
         if (cleanReq[0] == '\0') return false;
-        std::vector<uint8_t> sdBuf;
+        RawVsgBuf sdBuf;
         const engines::signs::BuiltinVsgEntry* builtin = nullptr;
         if (!loadRawVsgByExactId(cleanReq, sdBuf, &builtin)) return false;
-        const bool decoded = !sdBuf.empty()
-            ? engines::signs::decodeVsgBinary(sdBuf.data(), sdBuf.size(), dst)
+        const bool decoded = (sdBuf.ptr != nullptr)
+            ? engines::signs::decodeVsgBinary(sdBuf.ptr, sdBuf.len, dst)
             : (builtin != nullptr && engines::signs::decodeVsgBinary(builtin->data, builtin->size, dst));
-        sdBuf.clear();
+        sdBuf.release();
         if (!decoded) return false;
-        if (outSlug && outSlugCap > 0U) {
-            strncpy(outSlug, cleanReq, outSlugCap - 1U);
-            outSlug[outSlugCap - 1U] = '\0';
-        }
-        if (outCat && outCatCap > 0U) {
-            strncpy(outCat, builtin ? builtin->category : "custom", outCatCap - 1U);
-            outCat[outCatCap - 1U] = '\0';
-        }
+        copyCstr(outSlug, outSlugCap, cleanReq);
+        copyCstr(outCat, outCatCap, builtin ? builtin->category : "custom");
         return true;
     };
 
@@ -895,11 +963,16 @@ bool SignEngine::loadDecodedScene(
     return true;
 }
 
+static bool failUploadStream(VsgSdUploadStream& s, VsgUploadErr e) {
+    s.error = e;
+    s.abort();
+    return false;
+}
+
 bool VsgSdUploadStream::begin(const char* rawSlug, size_t totalBytes) {
     SignEngine::sanitizeSlug(rawSlug, cleanSlug, sizeof(cleanSlug));
     if (cleanSlug[0] == '\0') {
-        strncpy(cleanSlug, "custom_sign", sizeof(cleanSlug) - 1U);
-        cleanSlug[sizeof(cleanSlug) - 1U] = '\0';
+        copyCstr(cleanSlug, sizeof(cleanSlug), "custom_sign");
     }
     crcState = 0xFFFFFFFFU;
     expectedTotal = totalBytes;
@@ -939,18 +1012,14 @@ bool VsgSdUploadStream::writeChunk(const uint8_t* data, size_t len, size_t offse
     if (error != VsgUploadErr::Ok) return false;
     if (len == 0U) return true;
     if (!data || offset != received || len > (expectedTotal - received)) {
-        error = VsgUploadErr::Incomplete;
-        abort();
-        return false;
+        return failUploadStream(*this, VsgUploadErr::Incomplete);
     }
 
     if (offset < 24U) {
         const size_t n = std::min(len, 24U - offset);
         std::memcpy(hdr + offset, data, n);
         if (offset + len >= 24U && !engines::signs::validateVsgHeader24(hdr)) {
-            error = VsgUploadErr::BadHeader;
-            abort();
-            return false;
+            return failUploadStream(*this, VsgUploadErr::BadHeader);
         }
     }
 
@@ -967,26 +1036,24 @@ bool VsgSdUploadStream::writeChunk(const uint8_t* data, size_t len, size_t offse
     }
 
 #if defined(ESP32) && !defined(UNIT_TEST)
-    SdLockGuard guard(pdMS_TO_TICKS(3000));
-    if (!guard) {
-        error = VsgUploadErr::SdBusy;
-        abort();
-        return false;
+    VsgUploadErr ioErr = VsgUploadErr::Ok;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(3000));
+        if (!guard) {
+            ioErr = VsgUploadErr::SdBusy;
+        } else {
+            FsFile f = sd.open(tmpPath, (offset == 0U) ? FILE_OPEN_WRITE : FILE_OPEN_APPEND);
+            if (!f) {
+                ioErr = VsgUploadErr::SdIoError;
+            } else {
+                tmpCreated = true;
+                const size_t written = f.write(data, len);
+                f.close();
+                if (written != len) ioErr = VsgUploadErr::SdIoError;
+            }
+        }
     }
-    FsFile f = sd.open(tmpPath, (offset == 0U) ? FILE_OPEN_WRITE : FILE_OPEN_APPEND);
-    if (!f) {
-        error = VsgUploadErr::SdIoError;
-        abort();
-        return false;
-    }
-    tmpCreated = true;
-    const size_t written = f.write(data, len);
-    f.close();
-    if (written != len) {
-        error = VsgUploadErr::SdIoError;
-        abort();
-        return false;
-    }
+    if (ioErr != VsgUploadErr::Ok) return failUploadStream(*this, ioErr);
 #else
     tmpCreated = true;
 #endif
@@ -1002,14 +1069,10 @@ bool VsgSdUploadStream::finish(uint32_t* outExpectedCrc, uint32_t* outActualCrc)
         return false;
     }
     if (received != expectedTotal || expectedTotal < 28U) {
-        error = VsgUploadErr::Incomplete;
-        abort();
-        return false;
+        return failUploadStream(*this, VsgUploadErr::Incomplete);
     }
     if (!engines::signs::validateVsgHeader24(hdr)) {
-        error = VsgUploadErr::BadHeader;
-        abort();
-        return false;
+        return failUploadStream(*this, VsgUploadErr::BadHeader);
     }
 
     const uint32_t expectedCrc =
@@ -1021,30 +1084,52 @@ bool VsgSdUploadStream::finish(uint32_t* outExpectedCrc, uint32_t* outActualCrc)
     if (outExpectedCrc) *outExpectedCrc = expectedCrc;
     if (outActualCrc) *outActualCrc = actualCrc;
     if (expectedCrc != actualCrc) {
-        error = VsgUploadErr::CrcMismatch;
-        abort();
-        return false;
+        return failUploadStream(*this, VsgUploadErr::CrcMismatch);
     }
 
 #if defined(ESP32) && !defined(UNIT_TEST)
-    SdLockGuard guard(pdMS_TO_TICKS(3000));
-    if (!guard) {
-        error = VsgUploadErr::SdBusy;
-        abort();
-        return false;
+    VsgUploadErr ioErr = VsgUploadErr::Ok;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(3000));
+        if (!guard) {
+            ioErr = VsgUploadErr::SdBusy;
+        } else {
+            if (sd.exists(finalPath)) {
+                sd.remove(finalPath);
+            }
+            if (!sd.rename(tmpPath, finalPath)) {
+                ioErr = VsgUploadErr::SdIoError;
+            } else {
+                tmpCreated = false;
+            }
+        }
     }
-    if (sd.exists(finalPath)) {
-        sd.remove(finalPath);
-    }
-    if (!sd.rename(tmpPath, finalPath)) {
-        sd.remove(tmpPath);
-        tmpCreated = false;
-        error = VsgUploadErr::SdIoError;
-        return false;
-    }
-    tmpCreated = false;
+    if (ioErr != VsgUploadErr::Ok) return failUploadStream(*this, ioErr);
 #endif
     return true;
+}
+
+int VsgSdUploadStream::finishAndFormatJson(char* out, size_t cap) {
+    uint32_t expCrc = 0U, actCrc = 0U;
+    if (finish(&expCrc, &actCrc)) {
+        SignPreemptController::instance().reloadActiveIfMatching(cleanSlug);
+        snprintf(out, cap, "{\"status\":\"ok\",\"id\":\"%s\",\"bytes\":%u}", cleanSlug, static_cast<unsigned>(received));
+        return 200;
+    }
+    const bool busy = (error == VsgUploadErr::SdBusy || error == VsgUploadErr::SdUnavailable);
+    const int code = busy ? 503 : (error == VsgUploadErr::SdIoError ? 500 : 400);
+    if (error == VsgUploadErr::CrcMismatch) {
+        snprintf(out, cap, "{\"status\":\"error\",\"message\":\"CRC %08X!=%08X\"}", static_cast<unsigned>(expCrc), static_cast<unsigned>(actCrc));
+    } else if (error == VsgUploadErr::Incomplete) {
+        snprintf(out, cap, "{\"status\":\"error\",\"message\":\"Short %u/%u\"}", static_cast<unsigned>(received), static_cast<unsigned>(expectedTotal));
+    } else {
+        static constexpr const char* kMsgs[] = {
+            "OK", "VSG1 size", "VSG1 header", "CRC", "Short", "SD busy", "No SD", "SD write"
+        };
+        const uint8_t idx = static_cast<uint8_t>(error);
+        snprintf(out, cap, "{\"status\":\"%s\",\"message\":\"%s\"}", busy ? "busy" : "error", (idx < 8U) ? kMsgs[idx] : "SD write");
+    }
+    return code;
 }
 
 void VsgSdUploadStream::abort() {
