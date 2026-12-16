@@ -254,8 +254,7 @@ static bool copyCubeIdsIfChanged(
             if (equalsIgnoreCase(clean[j], slug)) { dup = true; break; }
         }
         if (!dup && outN < 4U) {
-            strncpy(clean[outN], slug, sizeof(clean[outN]) - 1);
-            clean[outN][sizeof(clean[outN]) - 1] = '\0';
+            copyCstr(clean[outN], sizeof(clean[outN]), slug);
             ++outN;
         }
     }
@@ -295,8 +294,7 @@ bool SignPreemptController::pinSign(
         }
 
         next.pinned = true;
-        strncpy(next.requestedId, target, sizeof(next.requestedId) - 1);
-        next.requestedId[sizeof(next.requestedId) - 1] = '\0';
+        copyCstr(next.requestedId, sizeof(next.requestedId), target);
         if (optionalPhysics) {
             next.physics = *optionalPhysics;
         }
@@ -412,8 +410,7 @@ void SignPreemptController::updateLivePhysics(
             const char* src = (m_scenes[curSlot].resolvedId[0] != '\0')
                 ? m_scenes[curSlot].resolvedId
                 : next.requestedId;
-            strncpy(targetCopy, src, sizeof(targetCopy) - 1);
-            targetCopy[sizeof(targetCopy) - 1] = '\0';
+            copyCstr(targetCopy, sizeof(targetCopy), src);
             (void)decodeIntoControllerSlotLocked(targetCopy, /*needCubeNeighbors=*/true, next.cubeIds, next.cubeCount);
         }
 
@@ -451,15 +448,13 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
                 break;
             }
         }
-        strncpy(nextId, items[idx].id, sizeof(nextId) - 1);
-        nextId[sizeof(nextId) - 1] = '\0';
+        copyCstr(nextId, sizeof(nextId), items[idx].id);
     }
 
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
     if (decodeIntoControllerSlotLocked(nextId, needCubeNeighbors, nullptr, 0U)) {
         SignLiveStatePod next = m_statePod;
-        strncpy(next.requestedId, nextId, sizeof(next.requestedId) - 1);
-        next.requestedId[sizeof(next.requestedId) - 1] = '\0';
+        copyCstr(next.requestedId, sizeof(next.requestedId), nextId);
         next.igniteSeq += 1U;
         writeStatePod(next);
     }
@@ -1168,8 +1163,7 @@ void SignEngine::applyConfig(const EngineConfig* config) {
     sid.trim();
     if (sid.isEmpty()) sid = "random";
     if (strncmp(m_configuredSignId, sid.c_str(), sizeof(m_configuredSignId) - 1) != 0) {
-        strncpy(m_configuredSignId, sid.c_str(), sizeof(m_configuredSignId) - 1);
-        m_configuredSignId[sizeof(m_configuredSignId) - 1] = '\0';
+        copyCstr(m_configuredSignId, sizeof(m_configuredSignId), sid.c_str());
         m_sceneDirty = true;
     }
 

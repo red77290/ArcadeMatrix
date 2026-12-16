@@ -262,6 +262,7 @@ def _minify_js_tokens_safe(js, use_dom_helpers=False):
                 txt = re.sub(r'(?<![.\w$])document\.querySelector\s*\(', '__q(', txt)
                 txt = re.sub(r'(?<![.\w$])document\.querySelectorAll\s*\(', '__qa(', txt)
                 txt = re.sub(r'(?<![.\w$])encodeURIComponent\s*\(', '__u(', txt)
+                txt = re.sub(r'(?<![.\w$])window\.showToast\s*\(', '__t(', txt)
             txt = re.sub(r'[ \t]+', ' ', txt)
             txt = re.sub(r' *\r?\n *', '\n', txt)
             txt = re.sub(r' *([{}();,:?=\[\]<>!&|*/%^\~]) *', r'\1', txt)
@@ -531,10 +532,11 @@ def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
     except FileNotFoundError:
         pass
 
-    can_alias_dom = all(not re.search(rf"\b{sym}\b", content) for sym in ("__g", "__c", "__q", "__qa", "__u"))
+    can_alias_dom = all(not re.search(rf"\b{sym}\b", content) for sym in ("__g", "__c", "__q", "__qa", "__u", "__t"))
     dom_preamble = (
         "const __g=i=>document.getElementById(i),__c=t=>document.createElement(t),"
-        "__q=s=>document.querySelector(s),__qa=s=>document.querySelectorAll(s),__u=encodeURIComponent;"
+        "__q=s=>document.querySelector(s),__qa=s=>document.querySelectorAll(s),__u=encodeURIComponent,"
+        "__t=(...a)=>window.showToast(...a);"
         if can_alias_dom
         else ""
     )
@@ -626,6 +628,11 @@ def minify_webui(content, catalog, themes, meta_map):
             html_head_body = re.sub(
                 r'style="([^"]+)"',
                 lambda m: 'style="' + re.sub(r'\s*([:;])\s*', r'\1', re.sub(r'\s+', ' ', m.group(1).strip())).rstrip(';') + '"',
+                html_head_body,
+            )
+            html_head_body = re.sub(
+                r'(\s(?:id|class|type|name|for|value|min|max|step|data-i18n|data-tab|data-m3d|data-layer|role|colspan|rowspan|rows|cols))="([A-Za-z0-9_.-]+)"',
+                r'\1=\2',
                 html_head_body,
             )
             content = html_head_body + content[script_pos:]
