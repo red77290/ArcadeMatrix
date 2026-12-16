@@ -4,6 +4,29 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.5.2] - 2026-12-16
+
+### Added
+- **Auto-Persisted Global Vintage Sign Configuration (`/signs/_state.bin`)**:
+  - Automatically persists global Signs Studio settings (3D mode, Single/Double-Face rotation, all light-physics sliders, optical layer masks, color wheel palette, 4-face Cube selection, carousel mode, and pinned sign) to microSD with atomic `.tmp` + rename and IEEE 802.3 CRC-32 validation — zero manual save button needed and zero SD wear while dragging sliders (`persist: false` during `input`, saved once on release `change`).
+  - Automatically restores global settings and resumes any pinned sign or carousel on reboot.
+- **Single-Face vs Double-Sided 3D Sign Rotation (`doubleSided` / `sign_3d_double_sided`)**:
+  - Lets users switch live (and per rotation instance) between realistic single-face 3D signs (naturally mirrored when viewed from behind at 180°) and double-sided readable signs, with full EN/FR/ES i18n and OpenAPI support.
+- **SD Sign Delete Button (`🗑`) & Higher ESP32-S3 VSG1 Capacity**:
+  - Added per-card delete button (`DELETE /api/signs/file`) with automatic Cube 4 dock cleanup.
+  - Raised ESP32-S3 PSRAM-backed `.vsg` limits to **`48 KB` / `128` layers / `8,000` vertices** (while keeping `12 KB` / `64` layers / `2,600` vertices on non-PSRAM `esp32dev`).
+
+### Fixed & Performance
+- **Pixel-Perfect Multi-Resolution Vector & 3D Rendering (ESP32-S3 `256×64` & `esp32dev` `128×32`)**:
+  - Fixed ESP32-S3 AET half-open scanline bounds (`fastCeilInt(yBot - 0.5f) - 1`), clamped near-horizontal edge slopes, and raised the scanline intersection cap from `64` → **`128`** across both S3 and `esp32dev`, eliminating stray horizontal lines and scrambled long typography (`SUPER NINTENDO`, `SUPER FAMICOM`, `WORLD OF Nintendo`) with `0` pixel discrepancy across all 42 built-in signs.
+  - Fixed 3D depth Z-fighting (`nintendo_dual_neon` red/blue mixing) via deterministic layer-ordered side-wall sorting and raised S3 `kMaxSideQuads` to `640` (`0 B` extra RAM via `union`).
+  - Replaced uniform side-wall decimation with corner-preserving curve-only decimation (`kMaxSideQuads = 248` on `esp32dev`), eliminating diagonal tracing lines inside polygonal letters (`100¥`, `PS2`).
+- **`esp32dev` Streaming `.vsg` Upload, Chunked Catalog, Zero-Heap SD Carousel & Wi-Fi Stability**:
+  - Replaced RAM-buffered `.vsg` upload with zero-OOM streaming directly to microSD + incremental CRC-32, and streamed `GET /api/signs` via `beginChunkedResponse` (`~360 B` RAM) to prevent catalog truncation after uploads.
+  - Replaced heap-allocated carousel catalog scan with zero-heap streaming SD iteration, freed the outgoing scene before decoding the next sign on `esp32dev`, and eliminated silent fallback to `playstation_symbols`.
+  - Fixed long-running `esp32dev` Wi-Fi/mDNS stalls in Sign mode: released `VsgFrameWorkspace` (`~27 KB`) in `SignEngine::pause()` for `WEBUI_SYNC`, added guaranteed `1 ms` Core 1 yield in `FrameScheduler` + `30 FPS` pacing on `esp32dev`, restarted `mDNS` cleanly after Wi-Fi reconnects, and escalated wedged STA states after 3 retries.
+  - Enabled deterministic **Zopfli** RFC 1952 gzip compression in `scripts/build_webui.py` (`-6.1 KB` on `WebUI.h`), keeping `firmware-esp32dev.bin` (`1,994,832 B`) comfortably below the `1,998,848 B` Dual-OTA ceiling (`ADR-0006`).
+
 ## [4.5.1] - 2026-12-15
 
 ### Performance
