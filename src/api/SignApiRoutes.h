@@ -50,6 +50,9 @@ inline void parsePhysicsFromJson(JsonObjectConst body, engines::signs::SignPhysi
     if (!body["wheelPalette"].isNull()) {
         p.wheelOverride = engines::signs::parseSignWheelMode(body["wheelPalette"].as<const char*>());
     }
+    if (!body["doubleSided"].isNull()) {
+        p.doubleSided = body["doubleSided"].as<bool>();
+    }
     size_t n = 0;
     const SignFloatFieldSpec* specs = signFloatFields(n);
     for (size_t i = 0; i < n; ++i) {
@@ -92,7 +95,7 @@ inline void registerSignApiRoutes(
         int pos = snprintf(
             buf, sizeof(buf),
             "{\"pinned\":%s,\"carousel\":%s,\"carouselIntervalSec\":%u,\"id\":\"%s\",\"resolvedId\":\"%s\","
-            "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\","
+            "\"sdAvailable\":%s,\"hasPsram\":%s,\"mode3d\":\"%s\",\"wheelPalette\":\"%s\",\"doubleSided\":%s,"
             "\"fiberSpeed\":%.2f,\"neonGlow\":%.2f,\"speed3d\":%.2f,\"depth3d\":%.2f,"
             "\"gasFlicker\":%.2f,\"ledBloom\":%.2f,\"coreIntensity\":%.2f,\"yawOffset\":%.3f,\"pitchOffset\":%.3f,"
             "\"layers\":{\"body\":%s,\"box\":%s,\"neon\":%s,\"fiber\":%s,\"sweep\":%s},\"cubeFaces\":[",
@@ -105,6 +108,7 @@ inline void registerSignApiRoutes(
             hardwareHAL.capabilities().hasPsram ? "true" : "false",
             engines::signs::signMode3DToStr(p.mode3d),
             engines::signs::signWheelModeToStr(p.wheelOverride),
+            p.doubleSided ? "true" : "false",
             static_cast<double>(p.fiberSpeed),
             static_cast<double>(p.neonGlow),
             static_cast<double>(p.speed3d),

@@ -7929,7 +7929,7 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
     SignEngineDescriptorHandler handler;
     EngineDescriptor desc = handler.getDescriptor();
     TEST_ASSERT_EQUAL_STRING("sign", desc.metadata.id);
-    TEST_ASSERT_EQUAL_UINT32(15U, static_cast<uint32_t>(desc.schema.fields.size()));
+    TEST_ASSERT_EQUAL_UINT32(16U, static_cast<uint32_t>(desc.schema.fields.size()));
 
     TEST_ASSERT_TRUE(SignPreemptController::instance().pinSign("taito_station", nullptr));
     TEST_ASSERT_TRUE(SignPreemptController::instance().readState().pinned);

@@ -2182,6 +2182,9 @@ components:
           type: string
           enum: [auto, 2d, spin360, gimbal, cube4]
           description: 3D presentation mode (`cube4` renders a 4-face Akihabara rooftop cube)
+        doubleSided:
+          type: boolean
+          description: 3D back-face mode (`false` = single-face rigid 3D mirrored at 180°, `true` = double-sided legible on both sides)
         wheelPalette:
           type: string
           enum: [auto, rainbow, sega, gold_cyan, danmaku, xbox]
@@ -2250,6 +2253,7 @@ components:
         mode3d:
           type: string
           enum: [auto, 2d, spin360, gimbal, cube4]
+        doubleSided: { type: boolean }
         wheelPalette:
           type: string
           enum: [auto, rainbow, sega, gold_cyan, danmaku, xbox]

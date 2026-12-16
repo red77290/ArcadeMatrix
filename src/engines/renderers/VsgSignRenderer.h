@@ -56,6 +56,7 @@ struct SignPhysicsParams {
     SignMode3D mode3d = SignMode3D::Auto;
     SignWheelMode wheelOverride = SignWheelMode::Auto;
     uint8_t layerMask = kSignLayersAll;
+    bool doubleSided = false; // false = rigid 3D single-face (mirrored at 180°), true = double-sided legible both sides
     float fiberSpeed = 1.10f;
     float neonGlow = 1.05f;
     float speed3d = 1.00f;

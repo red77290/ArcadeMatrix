@@ -1132,6 +1132,7 @@ void SignEngine::applyConfig(const EngineConfig* config) {
         }
     }
     m_params.layerMask = mask;
+    m_params.doubleSided = config->getBool("sign_3d_double_sided", false);
 }
 
 void SignEngine::ensureLocalSceneLoaded() {
@@ -1328,6 +1329,7 @@ EngineDescriptor SignEngineDescriptorHandler::getDescriptor() const {
         ConfigField("sign_neon_glow", ConfigType::FLOAT, "Neon Halo", "Gas halo intensity", "1.05", false, "0.0", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("sign_3d_speed", ConfigType::FLOAT, "3D Speed", "3D rotation speed", "1.0", false, "0.0", "2.5", "0.05", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("sign_3d_depth", ConfigType::FLOAT, "3D Depth", "Extrusion depth", "1.0", false, "0.15", "2.2", "0.05", "", "", false, "", ValidationPolicy::Clamp),
+        ConfigField("sign_3d_double_sided", ConfigType::BOOLEAN, "Double-Sided 3D", "Readable on both sides in 360 spin", "false", false, "", "", "", "", "", false, "", ValidationPolicy::FallbackDefault),
         ConfigField("sign_gas_flicker", ConfigType::FLOAT, "Gas Flicker", "Ballast flicker", "0.20", false, "0.0", "1.0", "0.02", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("sign_led_bloom", ConfigType::FLOAT, "LED Bloom", "Optical LED bloom", "0.25", false, "0.0", "1.0", "0.05", "", "", false, "", ValidationPolicy::Clamp),
         ConfigField("sign_core_intensity", ConfigType::FLOAT, "Tube Core", "Core intensity", "1.0", false, "0.5", "1.6", "0.05", "", "", false, "", ValidationPolicy::Clamp),

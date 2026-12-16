@@ -1661,6 +1661,7 @@ select.input option {
                 <button type="button" class="btn btn-sm btn-secondary signs-m3d-btn" data-m3d="spin360" data-i18n="opt_sign_mode_spin360">360°</button>
                 <button type="button" class="btn btn-sm btn-secondary signs-m3d-btn" data-m3d="gimbal" data-i18n="opt_sign_mode_gimbal">Gimbal</button>
                 <button type="button" class="btn btn-sm btn-secondary signs-m3d-btn" data-m3d="cube4" data-i18n="opt_sign_mode_cube4">Cube 4</button>
+                <button type="button" id="btn-signs-doublesided" class="btn btn-sm btn-secondary" data-i18n="signs_btn_single_face">🔄 Single Face</button>
               </div>
             </div>
             <a href="https://red77290.github.io/arcadematrix_sign_studio/" target="_blank" rel="noopener" class="btn btn-sm btn-secondary" style="text-decoration:none" data-i18n="signs_btn_open_studio">Studio</a>
@@ -4149,6 +4150,10 @@ const translations = {
     field_desc_sign_layer_fiber: "Optic fibers & bulbs",
     field_sign_layer_sweep: "Chrome Sweep",
     field_desc_sign_layer_sweep: "Metallic spotlight sweep",
+    field_sign_3d_double_sided: "Double-Sided 3D",
+    field_desc_sign_3d_double_sided: "Legible on both sides during 360° spin (off = natural mirrored back)",
+    signs_btn_single_face: "🔄 Single Face",
+    signs_btn_double_face: "🔄 Double Face",
     opt_sign_random: "🎲 Random (All)",
     opt_sign_cat_arcade_jp: "🏮 Tokyo Arcades",
     opt_sign_cat_publishers: "🕹️ Publishers",
@@ -5402,6 +5407,10 @@ const translations = {
     field_desc_sign_layer_fiber: "Fibres & ampoules",
     field_sign_layer_sweep: "Chrome",
     field_desc_sign_layer_sweep: "Balayage chrome CPS",
+    field_sign_3d_double_sided: "Rotation 3D Double Face",
+    field_desc_sign_3d_double_sided: "Lisible à l'endroit des 2 côtés en 360° (désactivé = dos en miroir naturel)",
+    signs_btn_single_face: "🔄 Simple face",
+    signs_btn_double_face: "🔄 Double face",
     opt_sign_random: "🎲 Aléatoire",
     opt_sign_cat_arcade_jp: "🏮 Arcades Tokyo",
     opt_sign_cat_publishers: "🕹️ Éditeurs",
@@ -6655,6 +6664,10 @@ const translations = {
     field_desc_sign_layer_fiber: "Fibras y bombillas",
     field_sign_layer_sweep: "Cromo",
     field_desc_sign_layer_sweep: "Barrido cromo CPS",
+    field_sign_3d_double_sided: "Rotación 3D Doble Cara",
+    field_desc_sign_3d_double_sided: "Legible en ambos lados al girar 360° (desactivado = dorso espejo natural)",
+    signs_btn_single_face: "🔄 Una cara",
+    signs_btn_double_face: "🔄 Doble cara",
     opt_sign_random: "🎲 Aleatorio",
     opt_sign_cat_arcade_jp: "🏮 Arcades Tokio",
     opt_sign_cat_publishers: "🕹️ Editores",
@@ -12595,7 +12608,7 @@ const _SIGN_RNGS = [
 const _signsUiState = {
   catalog: [], selectedCat: 'all', searchQuery: '', pinned: false, carousel: false,
   selectedId: 'playstation_symbols', resolvedId: 'playstation_symbols', mode3d: 'auto', wheelPalette: 'auto',
-  cubeFaces: [],
+  doubleSided: false, cubeFaces: [],
   fiberSpeed: 1.1, neonGlow: 1.05, speed3d: 1, depth3d: 1, gasFlicker: 0.2, ledBloom: 0.25,
   coreIntensity: 1, yawOffset: 0, pitchOffset: 0,
   layers: { body: true, box: true, neon: true, fiber: true, sweep: true }
@@ -12617,7 +12630,7 @@ function _buildSignsRangeGrid() {
 }
 
 function _collectSignsLivePayload(extra) {
-  const o = { mode3d: _signsUiState.mode3d, wheelPalette: _signsUiState.wheelPalette, cubeFaces: _signsUiState.cubeFaces.slice(0, 4), layers: Object.assign({}, _signsUiState.layers) };
+  const o = { mode3d: _signsUiState.mode3d, doubleSided: Boolean(_signsUiState.doubleSided), wheelPalette: _signsUiState.wheelPalette, cubeFaces: _signsUiState.cubeFaces.slice(0, 4), layers: Object.assign({}, _signsUiState.layers) };
   _SIGN_RNGS.forEach(s => { o[s[1]] = _signsUiState[s[1]]; });
   return Object.assign(o, extra || {});
 }
@@ -12702,6 +12715,11 @@ function _syncSignsDomFromState() {
   document.querySelectorAll('.signs-m3d-btn').forEach(b => {
     b.className = (b.getAttribute('data-m3d') === S.mode3d ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary') + ' signs-m3d-btn';
   });
+  const dsBtn = $('btn-signs-doublesided');
+  if (dsBtn) {
+    dsBtn.textContent = S.doubleSided ? t('signs_btn_double_face') : t('signs_btn_single_face');
+    dsBtn.className = S.doubleSided ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
+  }
   document.querySelectorAll('.signs-layer-chip').forEach(c => {
     const on = Boolean(S.layers[c.getAttribute('data-layer')]);
     c.className = (on ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary') + ' signs-layer-chip';
@@ -12892,6 +12910,7 @@ async function initSignsStudio() {
     document.querySelectorAll('.signs-m3d-btn').forEach(b => b.addEventListener('click', () => {
       S.mode3d = b.getAttribute('data-m3d') || 'auto'; _syncSignsDomFromState(); _scheduleSignsLivePush();
     }));
+    on('btn-signs-doublesided', 'click', () => { S.doubleSided = !S.doubleSided; _syncSignsDomFromState(); _scheduleSignsLivePush({ _now: true }); });
     document.querySelectorAll('.signs-layer-chip').forEach(c => c.addEventListener('click', () => {
       const k = c.getAttribute('data-layer'); if (k) { S.layers[k] = !S.layers[k]; _syncSignsDomFromState(); _scheduleSignsLivePush(); }
     }));
@@ -12936,7 +12955,7 @@ async function initSignsStudio() {
     const [catalog, st] = await Promise.all([API.get('/api/signs').catch(() => []), API.get('/api/signs/state').catch(() => null)]);
     if (Array.isArray(catalog)) S.catalog = catalog;
     if (st && typeof st === 'object') {
-      S.pinned = Boolean(st.pinned); S.carousel = Boolean(st.carousel);
+      S.pinned = Boolean(st.pinned); S.carousel = Boolean(st.carousel); S.doubleSided = Boolean(st.doubleSided);
       ['selectedId:id', 'resolvedId:resolvedId', 'mode3d:mode3d', 'wheelPalette:wheelPalette'].forEach(m => {
         const [a, b] = m.split(':'); if (st[b]) S[a] = st[b];
       });
