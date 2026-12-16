@@ -129,7 +129,8 @@ bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
     uint8_t* mem = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!mem) mem = static_cast<uint8_t*>(malloc(sz));
 #else
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 2048U) {
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 6144U ||
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 12288U) {
         f.close();
         return false;
     }
@@ -224,7 +225,7 @@ void SignPreemptController::releaseInactiveSlotAfterFrame(uint8_t oldSlot) {
     const uint32_t e0 = m_renderEpoch.load(std::memory_order_acquire);
     if ((e0 & 1U) != 0U) {
         const uint32_t startMs = millis();
-        while ((millis() - startMs) < 80U) {
+        while ((millis() - startMs) < 250U) {
             const uint32_t eNow = m_renderEpoch.load(std::memory_order_acquire);
             if (eNow != e0 && ((eNow & 1U) == 0U || (eNow - e0) >= 2U)) {
                 break;
@@ -378,7 +379,7 @@ void SignPreemptController::savePersistedState() const {
         reinterpret_cast<const uint8_t*>(&bin),
         offsetof(PersistedSignStateBin, crc32)
     );
-    SdLockGuard guard(pdMS_TO_TICKS(1500));
+    SdLockGuard guard(pdMS_TO_TICKS(250));
     if (!guard) return;
     if (!sd.exists("/signs")) (void)sd.mkdir("/signs");
     if (sd.exists(kSignStateTmpPath)) (void)sd.remove(kSignStateTmpPath);
@@ -1360,6 +1361,7 @@ void SignEngine::activate() {
     m_paused = false;
     m_renderedNewFrame = false;
     m_lastTickMs = millis();
+    m_lastRenderMs = 0U;
     m_ignitionStartMs = m_lastTickMs;
     m_autoPhaseSec = 0.0f;
 
@@ -1377,11 +1379,15 @@ void SignEngine::activate() {
 void SignEngine::pause() {
     m_paused = true;
     m_renderedNewFrame = false;
+    // Reclaim ~27 KB of internal 8-bit DRAM while preempted (e.g. WEBUI_SYNC on esp32dev);
+    // `resume()` symmetrically re-acquires `m_workspace.ensure(...)`.
+    m_workspace.release();
 }
 
 void SignEngine::resume() {
     m_paused = false;
     m_lastTickMs = millis();
+    m_lastRenderMs = 0U;
     const uint16_t w = m_geometry.width > 0 ? m_geometry.width : 64U;
     const uint16_t h = m_geometry.height > 0 ? m_geometry.height : 32U;
     m_workspace.ensure(w, h, m_hasPsram);
@@ -1428,6 +1434,7 @@ void SignEngine::update(EngineContext* /*context*/) {
         if (live.igniteSeq != m_lastSeenIgniteSeq) {
             m_lastSeenIgniteSeq = live.igniteSeq;
             m_ignitionStartMs = nowMs;
+            m_lastRenderMs = 0U;
         }
     }
 
@@ -1444,6 +1451,17 @@ void SignEngine::render(EngineContext* context) {
         m_renderedNewFrame = false;
         return;
     }
+
+    const uint32_t nowMs = millis();
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+    // Pace non-PSRAM esp32dev at 30 FPS (33 ms) so Core 1 idles cleanly between frames,
+    // leaving shared SRAM/Flash cache & power headroom for Core 0 Wi-Fi/LwIP/AsyncTCP.
+    if (m_lastRenderMs != 0U && (nowMs - m_lastRenderMs) < 33U) {
+        m_renderedNewFrame = false;
+        return;
+    }
+#endif
+    m_lastRenderMs = nowMs;
 
     struct ScopedCore1RenderEpoch {
         bool active;
@@ -1470,7 +1488,6 @@ void SignEngine::render(EngineContext* context) {
         cubeFaces[i] = (m >= 1U && m <= scene.neighborCount) ? &scene.neighbors[m - 1U] : &scene.primary;
     }
 
-    const uint32_t nowMs = millis();
     const uint32_t elapsedIgnition = nowMs >= m_ignitionStartMs ? (nowMs - m_ignitionStartMs) : 0U;
     const float nowSec = static_cast<float>(nowMs) * 0.001f;
 

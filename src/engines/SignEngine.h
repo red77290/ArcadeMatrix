@@ -194,7 +194,14 @@ public:
     bool hasNewFrame() const override { return m_renderedNewFrame; }
     bool allowsOverlay() const override { return !m_preemptMode; }
     bool allowRotation() const override { return !m_preemptMode; }
-    uint32_t nextFrameDueInMs() const override { return 16U; }
+    uint32_t nextFrameDueInMs() const override {
+#if defined(HARDWARE_PROFILE_ESP32_DEV)
+        const uint32_t elapsed = millis() - m_lastRenderMs;
+        return (elapsed < 33U) ? (33U - elapsed) : 16U;
+#else
+        return 16U;
+#endif
+    }
 
     // Shared catalog & `.vsg` storage helpers (Core 0 / transition boundary ONLY)
     static void listCatalog(std::vector<SignCatalogItem>& outItems);
@@ -226,6 +233,7 @@ private:
 
     DisplayGeometry m_geometry{};
     uint32_t m_lastTickMs = 0;
+    uint32_t m_lastRenderMs = 0;
     uint32_t m_ignitionStartMs = 0;
     uint32_t m_lastSeenIgniteSeq = 0;
     uint32_t m_visitSalt = 0;

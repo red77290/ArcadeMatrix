@@ -310,7 +310,6 @@ void AppRuntime::initialize() {
     } else {
         LOGI("Config", "Configuration loaded from /config.json.");
     }
-    SignPreemptController::instance().loadPersistedState();
     uint32_t postConfigFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     uint32_t postConfigLargest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
     uint32_t postConfigLargestDma = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -444,6 +443,7 @@ void AppRuntime::initialize() {
     static String s_wifiHostname;
     s_wifiHostname = snapshot.wifi.hostname;
     static bool s_mdnsStarted = false;
+    static bool s_wifiHadDisconnect = false;
     auto startMdns = []() {
         if (s_mdnsStarted) return;
         if (MDNS.begin(s_wifiHostname.c_str())) {
@@ -455,6 +455,7 @@ void AppRuntime::initialize() {
 
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+            s_wifiHadDisconnect = true;
             LOGW("WiFi", "Wi-Fi disconnected (reason: %d)", info.wifi_sta_disconnected.reason);
         } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
             BoardProfile::current().configureWifiTxPower();
@@ -473,6 +474,11 @@ void AppRuntime::initialize() {
             dns_setserver(1, &dns1);
             LOGI("WiFi", "DNS configured: 1.1.1.1 (primary), 8.8.8.8 (secondary)");
 
+            if (s_wifiHadDisconnect && s_mdnsStarted) {
+                MDNS.end();
+                s_mdnsStarted = false;
+            }
+            s_wifiHadDisconnect = false;
             if (!s_mdnsStarted && MDNS.begin(s_wifiHostname.c_str())) {
                 s_mdnsStarted = true;
                 LOGI("WiFi", "mDNS responder started: http://%s.local", s_wifiHostname.c_str());
@@ -949,6 +955,7 @@ void AppRuntime::initialize() {
             m_signPreemptEngine,
             EngineHandle("sign", "sign_preempt_main")
         );
+        SignPreemptController::instance().loadPersistedState();
     }
 
     if (wifiConnected) {
@@ -1748,13 +1755,26 @@ void AppRuntime::update() {
     audioSessionManager.update(snapshot);
 #endif
 
-    // Non-blocking Wi-Fi background health check (10 s cadence recovers rapidly from missed 1-shot auto-reconnect)
+    // Non-blocking Wi-Fi background health check: gentle reconnect first, then clean STA reset
+    // if ESP32 Arduino 2.x STA state machine stays wedged after 3 retries (30 s).
     static unsigned long lastWifiCheck = millis();
+    static uint8_t wifiReconnectFails = 0;
     if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 10000) {
         lastWifiCheck = millis();
-        if (WiFi.status() != WL_CONNECTED) {
-            LOGW("WiFi", "Wi-Fi disconnected (status=%d), requesting background reconnect...", WiFi.status());
-            WiFi.reconnect();
+        if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+            wifiReconnectFails = 0;
+        } else {
+            ++wifiReconnectFails;
+            if (wifiReconnectFails >= 3U) {
+                wifiReconnectFails = 0;
+                LOGW("WiFi", "Wi-Fi wedged (status=%d), performing clean STA reconnect...", WiFi.status());
+                WiFi.disconnect(false, false);
+                WiFi.begin(snapshot.wifi.ssid.c_str(), snapshot.wifi.password.c_str());
+                WiFi.setSleep(false);
+            } else {
+                LOGW("WiFi", "Wi-Fi disconnected (status=%d), requesting background reconnect...", WiFi.status());
+                WiFi.reconnect();
+            }
         }
     }
 

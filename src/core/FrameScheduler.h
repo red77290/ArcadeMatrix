@@ -34,6 +34,11 @@ public:
         // sleeping out the whole tick lets 20-60 ms frame delays land on time rather than being
         // rounded up to the next 16 ms boundary.
         if (nextDueInMs < wait) wait = (nextDueInMs < 1) ? 1 : nextDueInMs;
+#if defined(ESP32) && !defined(UNIT_TEST)
+        // Always yield at least 1 tick when a heavy frame exceeded targetInterval so Core 1
+        // releases the shared SRAM/Flash cache bus for Core 0 Wi-Fi/LwIP/AsyncTCP tasks.
+        if (wait == 0) wait = 1;
+#endif
         if (wait > 0) {
             delay(wait);
         }
