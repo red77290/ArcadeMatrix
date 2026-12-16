@@ -530,11 +530,9 @@ static bool readNextSdSignEntry(FsFile& dir, uint16_t& sdCount, uint64_t& romMas
                                 break;
                             }
                         }
-                        strncpy(outItem.category, cat, sizeof(outItem.category) - 1U);
-                        outItem.category[sizeof(outItem.category) - 1U] = '\0';
+                        copyCstr(outItem.category, sizeof(outItem.category), cat);
                         if (lbl) {
-                            strncpy(outItem.label, lbl, sizeof(outItem.label) - 1U);
-                            outItem.label[sizeof(outItem.label) - 1U] = '\0';
+                            copyCstr(outItem.label, sizeof(outItem.label), lbl);
                         } else {
                             formatHumanLabelFromSlug(outItem.id, outItem.label, sizeof(outItem.label));
                         }
@@ -568,9 +566,9 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
         const auto& b = engines::signs::kBuiltinVsgSigns[i];
         SignCatalogItem item{};
-        strncpy(item.id, b.id, sizeof(item.id) - 1);
-        strncpy(item.category, b.category, sizeof(item.category) - 1);
-        strncpy(item.label, b.label, sizeof(item.label) - 1);
+        copyCstr(item.id, sizeof(item.id), b.id);
+        copyCstr(item.category, sizeof(item.category), b.category);
+        copyCstr(item.label, sizeof(item.label), b.label);
         item.bytes = b.size;
         item.fromSd = false;
         outItems.push_back(item);
@@ -923,11 +921,11 @@ bool SignEngine::loadDecodedScene(
                 outScene.primary)) {
             return false;
         }
-        strncpy(outScene.resolvedId, engines::signs::kBuiltinVsgSigns[0].id, sizeof(outScene.resolvedId) - 1);
-        strncpy(outScene.category, engines::signs::kBuiltinVsgSigns[0].category, sizeof(outScene.category) - 1);
+        copyCstr(outScene.resolvedId, sizeof(outScene.resolvedId), engines::signs::kBuiltinVsgSigns[0].id);
+        copyCstr(outScene.category, sizeof(outScene.category), engines::signs::kBuiltinVsgSigns[0].category);
     } else {
-        strncpy(outScene.resolvedId, catalog[chosenIdx].id, sizeof(outScene.resolvedId) - 1);
-        strncpy(outScene.category, catalog[chosenIdx].category, sizeof(outScene.category) - 1);
+        copyCstr(outScene.resolvedId, sizeof(outScene.resolvedId), catalog[chosenIdx].id);
+        copyCstr(outScene.category, sizeof(outScene.category), catalog[chosenIdx].category);
     }
 
     // Only decode 3 category neighbors when 4-face Akihabara Rooftop Cube (`cube4`) is active or default,

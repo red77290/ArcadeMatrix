@@ -1443,44 +1443,51 @@ bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign) {
     return true;
 }
 
+namespace {
+template <typename EnumT>
+struct EnumStrEntry {
+    const char* name;
+    EnumT value;
+};
+
+template <typename EnumT, size_t N>
+EnumT parseEnumTable(const char* str, const EnumStrEntry<EnumT> (&tbl)[N], EnumT fallback) {
+    if (!str || str[0] == '\0') return fallback;
+    for (size_t i = 0; i < N; ++i) {
+        if (strEqIgnoreCase(str, tbl[i].name)) return tbl[i].value;
+    }
+    return fallback;
+}
+
+static constexpr const char* kMode3DStrs[4] = {"2d", "spin360", "gimbal", "cube4"};
+static constexpr const char* kWheelStrs[5]  = {"rainbow", "sega", "gold_cyan", "danmaku", "xbox"};
+} // namespace
+
 SignMode3D parseSignMode3D(const char* str) {
-    if (!str || str[0] == '\0' || strEqIgnoreCase(str, "auto")) return SignMode3D::Auto;
-    if (strEqIgnoreCase(str, "2d") || strEqIgnoreCase(str, "front")) return SignMode3D::Front2D;
-    if (strEqIgnoreCase(str, "spin360") || strEqIgnoreCase(str, "spin")) return SignMode3D::Spin360;
-    if (strEqIgnoreCase(str, "gimbal")) return SignMode3D::Gimbal;
-    if (strEqIgnoreCase(str, "cube4") || strEqIgnoreCase(str, "cube")) return SignMode3D::Cube4;
-    return SignMode3D::Auto;
+    static constexpr EnumStrEntry<SignMode3D> kTbl[] = {
+        {"auto", SignMode3D::Auto}, {"2d", SignMode3D::Front2D}, {"front", SignMode3D::Front2D},
+        {"spin360", SignMode3D::Spin360}, {"spin", SignMode3D::Spin360},
+        {"gimbal", SignMode3D::Gimbal}, {"cube4", SignMode3D::Cube4}, {"cube", SignMode3D::Cube4}
+    };
+    return parseEnumTable(str, kTbl, SignMode3D::Auto);
 }
 
 const char* signMode3DToStr(SignMode3D mode) {
-    switch (mode) {
-        case SignMode3D::Front2D: return "2d";
-        case SignMode3D::Spin360: return "spin360";
-        case SignMode3D::Gimbal:  return "gimbal";
-        case SignMode3D::Cube4:   return "cube4";
-        default:                  return "auto";
-    }
+    const uint8_t idx = static_cast<uint8_t>(mode);
+    return (idx < 4U) ? kMode3DStrs[idx] : "auto";
 }
 
 SignWheelMode parseSignWheelMode(const char* str) {
-    if (!str || str[0] == '\0' || strEqIgnoreCase(str, "auto")) return SignWheelMode::Auto;
-    if (strEqIgnoreCase(str, "rainbow")) return SignWheelMode::Rainbow;
-    if (strEqIgnoreCase(str, "sega")) return SignWheelMode::Sega;
-    if (strEqIgnoreCase(str, "gold_cyan")) return SignWheelMode::GoldCyan;
-    if (strEqIgnoreCase(str, "danmaku")) return SignWheelMode::Danmaku;
-    if (strEqIgnoreCase(str, "xbox")) return SignWheelMode::Xbox;
-    return SignWheelMode::Auto;
+    static constexpr EnumStrEntry<SignWheelMode> kTbl[] = {
+        {"auto", SignWheelMode::Auto}, {"rainbow", SignWheelMode::Rainbow}, {"sega", SignWheelMode::Sega},
+        {"gold_cyan", SignWheelMode::GoldCyan}, {"danmaku", SignWheelMode::Danmaku}, {"xbox", SignWheelMode::Xbox}
+    };
+    return parseEnumTable(str, kTbl, SignWheelMode::Auto);
 }
 
 const char* signWheelModeToStr(SignWheelMode mode) {
-    switch (mode) {
-        case SignWheelMode::Rainbow:  return "rainbow";
-        case SignWheelMode::Sega:     return "sega";
-        case SignWheelMode::GoldCyan: return "gold_cyan";
-        case SignWheelMode::Danmaku:  return "danmaku";
-        case SignWheelMode::Xbox:     return "xbox";
-        default:                      return "auto";
-    }
+    const uint8_t idx = static_cast<uint8_t>(mode);
+    return (idx < 5U) ? kWheelStrs[idx] : "auto";
 }
 
 void renderVsgVectorFrame(

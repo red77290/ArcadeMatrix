@@ -119,15 +119,12 @@ def _decode_js_string_literal(lit):
     out.append('"')
     return json.loads("".join(out))
 
-def _minify_html_template_literal(lit):
-    if not (lit.startswith("`") and lit.endswith("`")) or "<pre" in lit or "<textarea" in lit:
-        return lit
-    if not re.search(
-        r"<(?:div|span|button|input|select|option|label|table|tr|td|th|svg|h[1-6]|p|ul|li|small|strong)\b",
-        lit,
-    ):
-        return lit
-    s = re.sub(r"\r?\n[ \t]+", " ", lit)
+def _minify_html_template_chunk(chunk):
+    if "<pre" in chunk or "<textarea" in chunk:
+        return chunk
+    if "<" not in chunk or ">" not in chunk:
+        return chunk
+    s = re.sub(r"\r?\n[ \t]+", " ", chunk)
     return _collapse_block_tag_ws(s)
 
 def _minify_js_tokens_safe(js, use_dom_helpers=False):
@@ -136,11 +133,32 @@ def _minify_js_tokens_safe(js, use_dom_helpers=False):
     code_start = 0
     prev_non_ws = ''
     regex_preceders = set('=(,[!&|:?;+-*%^~<>/{}\n')
+    tmpl_brace_stack = []
+
+    def flush_code(end):
+        nonlocal code_start
+        if end > code_start:
+            tokens.append(('code', js[code_start:end]))
+        code_start = end
+
+    def scan_tmpl_chunk(pos):
+        j = pos
+        while j < n:
+            ch = js[j]
+            if ch == '\\':
+                j += 2
+                continue
+            if ch == '`':
+                return ('end', j + 1)
+            if ch == '$' and j + 1 < n and js[j + 1] == '{':
+                return ('expr', j + 2)
+            j += 1
+        return ('end', n)
+
     while i < n:
         c = js[i]
         if c in ("'", '"'):
-            if i > code_start:
-                tokens.append(('code', js[code_start:i]))
+            flush_code(i)
             q = c
             j = i + 1
             while j < n:
@@ -156,45 +174,47 @@ def _minify_js_tokens_safe(js, use_dom_helpers=False):
             i = code_start = j
             continue
         if c == '`':
-            if i > code_start:
-                tokens.append(('code', js[code_start:i]))
-            j = i + 1
-            depth = 0
-            while j < n:
-                if js[j] == '\\':
-                    j += 2
-                    continue
-                if js[j] == '`' and depth == 0:
-                    j += 1
-                    break
-                if js[j:j + 2] == '${':
-                    depth += 1
-                    j += 2
-                    continue
-                if js[j] == '}' and depth > 0:
-                    depth -= 1
-                j += 1
+            flush_code(i)
+            tkind, j = scan_tmpl_chunk(i + 1)
             tokens.append(('tmpl', js[i:j]))
-            prev_non_ws = '`'
+            if tkind == 'expr':
+                tmpl_brace_stack.append(1)
+                prev_non_ws = '{'
+            else:
+                prev_non_ws = '`'
             i = code_start = j
             continue
+        if tmpl_brace_stack:
+            if c == '{':
+                tmpl_brace_stack[-1] += 1
+            elif c == '}':
+                tmpl_brace_stack[-1] -= 1
+                if tmpl_brace_stack[-1] == 0:
+                    tmpl_brace_stack.pop()
+                    flush_code(i)
+                    tkind, j = scan_tmpl_chunk(i + 1)
+                    tokens.append(('tmpl', js[i:j]))
+                    if tkind == 'expr':
+                        tmpl_brace_stack.append(1)
+                        prev_non_ws = '{'
+                    else:
+                        prev_non_ws = '`'
+                    i = code_start = j
+                    continue
         if c == '/':
             if i + 1 < n and js[i + 1] == '/':
-                if i > code_start:
-                    tokens.append(('code', js[code_start:i]))
+                flush_code(i)
                 j = js.find('\n', i + 2)
                 i = code_start = (n if j < 0 else j)
                 continue
             if i + 1 < n and js[i + 1] == '*':
-                if i > code_start:
-                    tokens.append(('code', js[code_start:i]))
+                flush_code(i)
                 j = js.find('*/', i + 2)
                 i = code_start = (n if j < 0 else j + 2)
                 tokens.append(('code', ' '))
                 continue
             if prev_non_ws in regex_preceders:
-                if i > code_start:
-                    tokens.append(('code', js[code_start:i]))
+                flush_code(i)
                 j = i + 1
                 in_cc = False
                 while j < n:
@@ -220,15 +240,21 @@ def _minify_js_tokens_safe(js, use_dom_helpers=False):
         if c not in ' \t\r\n':
             prev_non_ws = c
         i += 1
-    if code_start < n:
-        tokens.append(('code', js[code_start:n]))
+    flush_code(n)
+
+    merged = []
+    for kind, txt in tokens:
+        if kind == 'code' and merged and merged[-1][0] == 'code':
+            merged[-1] = ('code', merged[-1][1] + txt)
+        else:
+            merged.append((kind, txt))
 
     out = []
-    for kind, txt in tokens:
+    for kind, txt in merged:
         if kind == 'lit':
             out.append(txt)
         elif kind == 'tmpl':
-            out.append(_minify_html_template_literal(txt))
+            out.append(_minify_html_template_chunk(txt))
         else:
             if use_dom_helpers and "const __g=" not in txt:
                 txt = re.sub(r'(?<![.\w$])document\.getElementById\s*\(', '__g(', txt)
@@ -237,6 +263,7 @@ def _minify_js_tokens_safe(js, use_dom_helpers=False):
                 txt = re.sub(r'(?<![.\w$])document\.querySelectorAll\s*\(', '__qa(', txt)
                 txt = re.sub(r'(?<![.\w$])encodeURIComponent\s*\(', '__u(', txt)
             txt = re.sub(r'[ \t]+', ' ', txt)
+            txt = re.sub(r' *\r?\n *', '\n', txt)
             txt = re.sub(r' *([{}();,:?=\[\]<>!&|*/%^\~]) *', r'\1', txt)
             txt = re.sub(r'(?<![+-]) *\+ *(?![+])', '+', txt)
             txt = re.sub(r'(?<![+-]) *- *(?![-])', '-', txt)

@@ -5,7 +5,6 @@
 #include <ArduinoJson.h>
 #include <cstring>
 #include <new>
-#include <vector>
 
 #include "../core/AppRuntime.h"
 #include "../core/Logger.h"
