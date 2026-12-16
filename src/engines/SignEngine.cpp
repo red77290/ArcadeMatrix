@@ -129,8 +129,8 @@ bool readVsgFileFromSd(const char* cleanSlug, RawVsgBuf& outBytes) {
     uint8_t* mem = static_cast<uint8_t*>(heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!mem) mem = static_cast<uint8_t*>(malloc(sz));
 #else
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 6144U ||
-        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 12288U) {
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 3072U ||
+        heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < sz + 6144U) {
         f.close();
         return false;
     }
@@ -532,6 +532,64 @@ void SignPreemptController::updateLivePhysics(
     }
 }
 
+#if defined(ESP32) && !defined(UNIT_TEST)
+static bool readNextSdSignEntry(FsFile& dir, uint16_t& sdCount, uint64_t& romMask, SignCatalogItem& outItem);
+#endif
+
+static bool pickNextCarouselSlug(const char* currentResolved, char* outNextId, size_t outCap) {
+    if (!outNextId || outCap == 0U) return false;
+    outNextId[0] = '\0';
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    // Zero-heap streaming scan of `/signs/` so esp32dev cycles through all 42+ SD signs
+    // without allocating a ~4.5 KB `std::vector<SignCatalogItem>` on fragmented internal DRAM.
+    if (BoardProfile::current().isStorageAvailable()) {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (guard && sd.exists("/signs")) {
+            FsFile dir = sd.open("/signs", FILE_OPEN_READ);
+            if (dir && isDirectory(dir)) {
+                uint16_t sdCount = 0;
+                uint64_t dummyMask = 0ULL;
+                SignCatalogItem item{};
+                char firstId[48] = "";
+                bool seenCurrent = false;
+                while (readNextSdSignEntry(dir, sdCount, dummyMask, item)) {
+                    if (firstId[0] == '\0') {
+                        copyCstr(firstId, sizeof(firstId), item.id);
+                    }
+                    if (seenCurrent) {
+                        copyCstr(outNextId, outCap, item.id);
+                        break;
+                    }
+                    if (currentResolved && currentResolved[0] != '\0' &&
+                        equalsIgnoreCase(item.id, currentResolved)) {
+                        seenCurrent = true;
+                    }
+                }
+                dir.close();
+                if (outNextId[0] != '\0') return true;
+                if (firstId[0] != '\0') {
+                    copyCstr(outNextId, outCap, firstId);
+                    return true;
+                }
+            }
+        }
+    }
+#endif
+
+    // Fallback to built-in ROM signs (unit tests or no `/signs/*.vsg` on SD)
+    if (engines::signs::kBuiltinVsgSignCount == 0U) return false;
+    size_t idx = 0U;
+    for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
+        if (currentResolved && equalsIgnoreCase(engines::signs::kBuiltinVsgSigns[i].id, currentResolved)) {
+            idx = (i + 1U) % engines::signs::kBuiltinVsgSignCount;
+            break;
+        }
+    }
+    copyCstr(outNextId, outCap, engines::signs::kBuiltinVsgSigns[idx].id);
+    return outNextId[0] != '\0';
+}
+
 void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     if (!m_carouselActive.load(std::memory_order_acquire)) return;
 
@@ -541,32 +599,22 @@ void SignPreemptController::advanceCarouselIfDue(uint32_t nowMs) {
     if ((nowMs - m_lastCarouselStepMs) < intervalMs) return;
     m_lastCarouselStepMs = nowMs;
 
-    // Pick next sign slug in an isolated scope so `items` (~6 KB) and SD_MMC/SdFat stack frames
-    // are completely released BEFORE decoding the next VSG1 sign.
-    char nextId[48] = "";
-    {
-        std::vector<SignCatalogItem> items;
-        SignEngine::listCatalog(items);
-        if (items.empty()) return;
-
-        const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
-        const char* currentResolved = m_scenes[oldSlot].resolvedId;
-        size_t idx = 0;
-        for (size_t i = 0; i < items.size(); ++i) {
-            if (equalsIgnoreCase(items[i].id, currentResolved)) {
-                idx = (i + 1U) % items.size();
-                break;
-            }
-        }
-        copyCstr(nextId, sizeof(nextId), items[idx].id);
-    }
+    const uint8_t oldSlot = m_activeSlot.load(std::memory_order_relaxed) & 1U;
+    char cursorId[48] = "";
+    copyCstr(cursorId, sizeof(cursorId), m_scenes[oldSlot].resolvedId);
 
     const bool needCubeNeighbors = (m_statePod.physics.mode3d == engines::signs::SignMode3D::Cube4);
-    if (decodeIntoControllerSlotLocked(nextId, needCubeNeighbors, nullptr, 0U)) {
-        SignLiveStatePod next = m_statePod;
-        copyCstr(next.requestedId, sizeof(next.requestedId), nextId);
-        next.igniteSeq += 1U;
-        writeStatePod(next);
+    for (uint8_t tries = 0U; tries < 4U; ++tries) {
+        char nextId[48] = "";
+        if (!pickNextCarouselSlug(cursorId, nextId, sizeof(nextId))) return;
+        if (decodeIntoControllerSlotLocked(nextId, needCubeNeighbors, nullptr, 0U)) {
+            SignLiveStatePod next = m_statePod;
+            copyCstr(next.requestedId, sizeof(next.requestedId), nextId);
+            next.igniteSeq += 1U;
+            writeStatePod(next);
+            return;
+        }
+        copyCstr(cursorId, sizeof(cursorId), nextId);
     }
 }
 
@@ -701,9 +749,9 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
                     }
                     if (!updated) {
                         if (outItems.size() >= outItems.capacity()) {
-                            const size_t nextCap = outItems.capacity() + 8U;
+                            const size_t nextCap = outItems.capacity() + 4U;
                             if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-                                nextCap * sizeof(SignCatalogItem) + 2048U) {
+                                nextCap * sizeof(SignCatalogItem) + 1024U) {
                                 break;
                             }
                             outItems.reserve(nextCap);
