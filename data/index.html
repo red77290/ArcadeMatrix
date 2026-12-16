@@ -4199,6 +4199,9 @@ const translations = {
     signs_cube_clear: "↺ Auto",
     signs_cube_launch: "▶ Cube 4",
     signs_cube_max4: "Cube 4: max 4 signs",
+    signs_btn_delete: "Delete from SD",
+    signs_confirm_delete: "Delete this sign from SD card?",
+    signs_toast_deleted: "Sign deleted from SD",
     signs_cube_hint_auto: "Click 🧊 on 1–4 signs (empty = Auto)",
     signs_cube_hint_dup: "Empty faces randomly duplicate selected signs",
   },
@@ -5449,6 +5452,9 @@ const translations = {
     signs_cube_clear: "↺ Auto",
     signs_cube_launch: "▶ Cube 4",
     signs_cube_max4: "Cube 4 : 4 enseignes max",
+    signs_btn_delete: "Supprimer de la SD",
+    signs_confirm_delete: "Supprimer cette enseigne de la carte SD ?",
+    signs_toast_deleted: "Enseigne supprimée de la SD",
     signs_cube_hint_auto: "Cliquez 🧊 sur 1 à 4 enseignes (vide = Auto)",
     signs_cube_hint_dup: "Les faces vides dupliquent au hasard votre sélection",
   },
@@ -6699,6 +6705,9 @@ const translations = {
     signs_cube_clear: "↺ Auto",
     signs_cube_launch: "▶ Cubo 4",
     signs_cube_max4: "Cubo 4: máx. 4 rótulos",
+    signs_btn_delete: "Eliminar de la SD",
+    signs_confirm_delete: "¿Eliminar este rótulo de la tarjeta SD?",
+    signs_toast_deleted: "Rótulo eliminado de la SD",
     signs_cube_hint_auto: "Pulsa 🧊 en 1 a 4 rótulos (vacío = Auto)",
     signs_cube_hint_dup: "Las caras vacías duplican al azar tu selección",
   }
@@ -12725,9 +12734,27 @@ function _renderSignsCatalogGrid() {
       card.tabIndex = 0;
       card.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;padding:.55rem .65rem;border-radius:8px;min-height:64px;cursor:pointer;transition:border-color .15s,background .15s;' +
         (act ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.16);box-shadow:0 0 12px rgba(0,229,255,.22)' : (inCube ? 'border:1px solid rgba(0,229,255,.45);background:rgba(0,229,255,.07)' : 'border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04)'));
-      card.innerHTML = `<div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.35rem"><button type="button" class="sign-cube-btn" title="${_signEsc(t('signs_cube_dock_title'))}" style="flex-shrink:0;padding:2px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;font-family:monospace;${inCube ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.26);color:#00e5ff;font-weight:700' : 'border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#cbd5e1;opacity:.75'}">🧊${inCube ? (cIdx + 1) : ''}</button><strong style="font-size:.8rem;line-height:1.2;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${_signEsc(it.label || it.value)}</strong><span style="flex-shrink:0;font-size:.63rem;padding:1px 5px;border-radius:4px;font-family:monospace;${it.fromSd ? 'background:rgba(46,229,133,.2);color:#2ee585' : 'background:rgba(255,255,255,.1);color:#cbd5e1'}">${it.fromSd ? 'SD' : 'ROM'}</span></div><div style="display:flex;width:100%;justify-content:space-between;margin-top:.3rem;font-size:.7rem;color:var(--text-muted);font-family:monospace"><span>${_signEsc(it.value)}</span>${it.bytes ? `<span>${(Number(it.bytes) / 1024).toFixed(1)}K</span>` : ''}</div>`;
+      card.innerHTML = `<div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.35rem"><button type="button" class="sign-cube-btn" title="${_signEsc(t('signs_cube_dock_title'))}" style="flex-shrink:0;padding:2px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;font-family:monospace;${inCube ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.26);color:#00e5ff;font-weight:700' : 'border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#cbd5e1;opacity:.75'}">🧊${inCube ? (cIdx + 1) : ''}</button><strong style="font-size:.8rem;line-height:1.2;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${_signEsc(it.label || it.value)}</strong><span style="flex-shrink:0;font-size:.63rem;padding:1px 5px;border-radius:4px;font-family:monospace;${it.fromSd ? 'background:rgba(46,229,133,.2);color:#2ee585' : 'background:rgba(255,255,255,.1);color:#cbd5e1'}">${it.fromSd ? 'SD' : 'ROM'}</span>${it.fromSd ? `<button type="button" class="sign-del-btn" title="${_signEsc(t('signs_btn_delete'))}" style="flex-shrink:0;padding:1px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;border:1px solid rgba(255,82,82,.35);background:rgba(255,82,82,.14);color:#ff6b6b">🗑</button>` : ''}</div><div style="display:flex;width:100%;justify-content:space-between;margin-top:.3rem;font-size:.7rem;color:var(--text-muted);font-family:monospace"><span>${_signEsc(it.value)}</span>${it.bytes ? `<span>${(Number(it.bytes) / 1024).toFixed(1)}K</span>` : ''}</div>`;
       const cubeBtn = card.querySelector('.sign-cube-btn');
       if (cubeBtn) cubeBtn.onclick = e => { e.stopPropagation(); _toggleSignCubeFace(it.value); };
+      const delBtn = card.querySelector('.sign-del-btn');
+      if (delBtn) delBtn.onclick = async e => {
+        e.stopPropagation();
+        if (!window.confirm(`${t('signs_confirm_delete')}\n(${it.label || it.value})`)) return;
+        try {
+          await API.delete(`/api/signs/file?id=${encodeURIComponent(it.value)}`);
+          const ci = S.cubeFaces.indexOf(it.value);
+          if (ci >= 0) {
+            S.cubeFaces.splice(ci, 1);
+            if (S.pinned) _scheduleSignsLivePush({ _now: true });
+          }
+          invalidateCachedEndpoint('/api/signs');
+          const list = await API.get('/api/signs', 8000, true);
+          if (Array.isArray(list)) S.catalog = list;
+          _renderSignsCubeDock(); _renderSignsCatalogGrid();
+          window.showToast(`${t('signs_toast_deleted')}: ${it.label || it.value}`, 'success');
+        } catch (err) { window.showToast(err.message || 'Delete failed', 'error'); }
+      };
       card.onclick = async () => {
         S.selectedId = S.resolvedId = it.value;
         if (S.mode3d === 'cube4' && S.cubeFaces.length > 0 && !S.cubeFaces.includes(it.value)) S.mode3d = 'auto';

@@ -898,7 +898,7 @@ bool SignEngine::deleteVsgFromSd(const char* rawSlug) {
     if (clean[0] == '\0') return false;
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!BoardProfile::current().isStorageAvailable()) return false;
-    SdLockGuard guard(pdMS_TO_TICKS(200));
+    SdLockGuard guard(pdMS_TO_TICKS(2000));
     if (!guard) return false;
     char finalPath[80];
     snprintf(finalPath, sizeof(finalPath), "/signs/%s.vsg", clean);
