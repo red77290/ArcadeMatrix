@@ -167,6 +167,7 @@ struct VsgSideQuad {
     int16_t axQ4, ayQ4, bxQ4, byQ4;
     uint16_t color565;
     uint8_t halfStrokePx;
+    uint8_t layerIdx;
 };
 
 struct VsgProjFiber {
@@ -197,15 +198,18 @@ struct VsgWorkScratch {
     static constexpr size_t kMaxSideQuads = 192U;
     static constexpr size_t kMaxEdges = 312U;
     static constexpr size_t kMaxProjFibers = 128U;
+    static constexpr size_t kMaxHits = 128U;
     static constexpr size_t kMaxRowWidth = 128U;
     static constexpr size_t kMaxSpanHeight = 128U;
 #else
-    // ESP32-S3 HD tier (up to 256x64 / 64x256 TATE & host tests): ~24.5 KB in internal SRAM
+    // ESP32-S3 HD tier (up to 256x64 / 64x256 TATE & host tests): ~24.8 KB in internal SRAM
+    // Note: 640 * sizeof(VsgSideQuad) (10 KB) <= 1024 * sizeof(VsgEdge) (12 KB), so raising kMaxSideQuads costs 0 extra RAM.
     static constexpr size_t kMaxProjPts = 1024U;
     static constexpr size_t kMaxRingSpans = 96U;
-    static constexpr size_t kMaxSideQuads = 384U;
+    static constexpr size_t kMaxSideQuads = 640U;
     static constexpr size_t kMaxEdges = 1024U;
     static constexpr size_t kMaxProjFibers = 256U;
+    static constexpr size_t kMaxHits = 128U;
     static constexpr size_t kMaxRowWidth = 256U;
     static constexpr size_t kMaxSpanHeight = 256U;
 #endif
@@ -223,7 +227,7 @@ struct VsgWorkScratch {
     } work;
     VsgProjFiber projFibers[kMaxProjFibers];
     // Packed Q16.16 X intersection with winding direction in bit 0 (1 = +1, 0 = -1)
-    int32_t xHits[64];
+    int32_t xHits[kMaxHits];
 #if !defined(HARDWARE_PROFILE_ESP32_DEV)
     int16_t quadMinX[kMaxSpanHeight];
     int16_t quadMaxX[kMaxSpanHeight];

@@ -2078,6 +2078,10 @@ paths:
                       type: boolean
                       description: Trigger a fresh neon gas tube ignition flicker sequence
                       example: false
+                    persist:
+                      type: boolean
+                      description: Auto-save global sign configuration to SD across reboots (defaults to true; set false during continuous slider drag)
+                      example: true
       responses:
         '200':
           description: Live physics updated

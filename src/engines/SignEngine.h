@@ -75,6 +75,8 @@ public:
     void advanceCarouselIfDue(uint32_t nowMs);
     void reloadActiveIfMatching(const char* slug);
     void releaseAllIfUnpinned();
+    bool loadPersistedState();
+    void savePersistedState() const;
 
     // Lock-free snapshot reader (safe on Core 0 and Core 1 — zero mutex, zero heap)
     SignLiveStatePod readState() const;

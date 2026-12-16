@@ -12897,7 +12897,7 @@ async function initSignsStudio() {
         }
       } catch (e) { window.showToast(e.message || 'Preempt failed', 'error'); }
     });
-    on('btn-signs-ignite', 'click', () => _scheduleSignsLivePush({ ignite: true }));
+    on('btn-signs-ignite', 'click', () => _scheduleSignsLivePush({ ignite: true, persist: false }));
     on('btn-signs-carousel', 'click', async () => {
       S.carousel = !S.carousel; _syncSignsDomFromState();
       if (!S.pinned && S.carousel) {
@@ -12914,9 +12914,12 @@ async function initSignsStudio() {
     document.querySelectorAll('.signs-layer-chip').forEach(c => c.addEventListener('click', () => {
       const k = c.getAttribute('data-layer'); if (k) { S.layers[k] = !S.layers[k]; _syncSignsDomFromState(); _scheduleSignsLivePush(); }
     }));
-    _SIGN_RNGS.forEach(([k, p]) => on('signs-rng-' + k, 'input', e => {
-      S[p] = parseFloat(e.target.value); _syncSignsDomFromState(); _scheduleSignsLivePush();
-    }));
+    _SIGN_RNGS.forEach(([k, p]) => {
+      on('signs-rng-' + k, 'input', e => {
+        S[p] = parseFloat(e.target.value); _syncSignsDomFromState(); _scheduleSignsLivePush({ persist: false });
+      });
+      on('signs-rng-' + k, 'change', () => _scheduleSignsLivePush({ _now: true }));
+    });
     on('signs-sel-wheel', 'change', e => { S.wheelPalette = e.target.value || 'auto'; _scheduleSignsLivePush(); });
     on('btn-signs-reset-angle', 'click', () => { S.yawOffset = 0; S.pitchOffset = 0; _syncSignsDomFromState(); _scheduleSignsLivePush(); });
     document.querySelectorAll('.signs-cat-btn').forEach(b => b.addEventListener('click', () => {

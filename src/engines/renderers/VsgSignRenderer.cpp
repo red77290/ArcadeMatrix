@@ -340,7 +340,7 @@ void fillCompoundPolygon(
                 const bool cond = (a.y <= py && b.y > py) || (b.y <= py && a.y > py);
                 if (!cond) continue;
                 const float xHit = a.x + ((py - a.y) / (b.y - a.y)) * (b.x - a.x);
-                if (hitCount < 64U) {
+                if (hitCount < VsgWorkScratch::kMaxHits) {
                     const int32_t xQ16 = static_cast<int32_t>(xHit * 65536.0f);
                     sc->xHits[hitCount++] = (xQ16 & ~1) | (b.y > a.y ? 1 : 0);
                 }
@@ -425,14 +425,16 @@ void fillCompoundPolygon(
             const bool down = dy > 0.0f;
             const float yTop = down ? a.y : b.y;
             const float yBot = down ? b.y : a.y;
+            // Strict half-open interval [yTop, yBot) matching classic scanline `(a.y <= y+0.5 < b.y)`:
+            // prevents double-counting shared vertices on exact half-integer scanlines (e.g. flat letter tops).
             int ys = fastCeilInt(yTop - 0.5f);
-            int ye = fastFloorInt(yBot - 0.5f);
+            int ye = fastCeilInt(yBot - 0.5f) - 1;
             if (ys < 0) ys = 0;
             if (ye >= H) ye = H - 1;
             if (ys > ye) continue;
 
-            const float slope = (b.x - a.x) / dy;
-            const float xTop = (down ? a.x : b.x) + ((static_cast<float>(ys) + 0.5f) - yTop) * slope;
+            const float slope = std::max(-16384.0f, std::min(16384.0f, (b.x - a.x) / dy));
+            const float xTop = std::max(-16384.0f, std::min(16384.0f, (down ? a.x : b.x) + ((static_cast<float>(ys) + 0.5f) - yTop) * slope));
 
             VsgEdge& e = edges[edgeCount++];
             e.xQ16 = static_cast<int32_t>(xTop * 65536.0f);
@@ -460,13 +462,13 @@ void fillCompoundPolygon(
         }
     }
 
-    uint16_t activeIdx[64];
+    uint16_t activeIdx[VsgWorkScratch::kMaxHits];
     uint8_t activeCount = 0;
     uint16_t nextEdge = 0;
 
     for (int y = globalY0; y <= globalY1; ++y) {
         while (nextEdge < edgeCount && edges[nextEdge].yStart <= static_cast<uint8_t>(y)) {
-            if (activeCount < 64U) {
+            if (activeCount < VsgWorkScratch::kMaxHits) {
                 activeIdx[activeCount++] = nextEdge;
             }
             ++nextEdge;
@@ -477,7 +479,7 @@ void fillCompoundPolygon(
         for (uint8_t a = 0; a < activeCount; ++a) {
             const uint16_t ei = activeIdx[a];
             VsgEdge& e = edges[ei];
-            if (hitCount < 64U) {
+            if (hitCount < VsgWorkScratch::kMaxHits) {
                 sc->xHits[hitCount++] = (e.xQ16 & ~1) | (e.dir > 0 ? 1 : 0);
             }
             if (static_cast<uint8_t>(y) < e.yEnd) {
@@ -1678,6 +1680,10 @@ void renderVsgVectorFrame(
             VsgSideQuad* sideQuads = sc->work.sideQuads;
             size_t quadCount = 0;
             const float sxFit = fitScale * uFlip;
+            const size_t totalVerts = primarySign.vertices.size();
+            const uint16_t globalStep = (totalVerts > VsgWorkScratch::kMaxSideQuads)
+                ? static_cast<uint16_t>((totalVerts + VsgWorkScratch::kMaxSideQuads - 1U) / VsgWorkScratch::kMaxSideQuads)
+                : 1U;
             for (size_t l = 0; l < primarySign.layers.size(); ++l) {
                 const VsgLayerDesc& ly = primarySign.layers[l];
                 const float gEnv = gains[ly.group & 3U];
@@ -1686,10 +1692,13 @@ void renderVsgVectorFrame(
                     const VsgRingDesc& rd = primarySign.rings[ly.startRing + r];
                     if (rd.vertexCount < 2 || static_cast<size_t>(rd.startVertex) + rd.vertexCount > primarySign.vertices.size()) continue;
                     const uint16_t segs = rd.closed ? rd.vertexCount : static_cast<uint16_t>(rd.vertexCount - 1U);
-                    const uint16_t step = (segs > 96U) ? 2U : 1U;
+                    const uint16_t step = globalStep;
                     for (uint16_t i = 0; i < segs && quadCount < VsgWorkScratch::kMaxSideQuads; i = static_cast<uint16_t>(i + step)) {
+                        const uint16_t nextIdx = (i + step < segs)
+                            ? static_cast<uint16_t>(i + step)
+                            : (rd.closed ? 0U : static_cast<uint16_t>(rd.vertexCount - 1U));
                         const VsgVertexIso& va = primarySign.vertices[rd.startVertex + i];
-                        const VsgVertexIso& vb = primarySign.vertices[rd.startVertex + ((i + step) % rd.vertexCount)];
+                        const VsgVertexIso& vb = primarySign.vertices[rd.startVertex + nextIdx];
                         const float ax = va.x * sxFit;
                         const float ay = va.y * fitScale;
                         const float bx = vb.x * sxFit;
@@ -1720,17 +1729,20 @@ void renderVsgVectorFrame(
                         sq.halfStrokePx = ly.strokeOnly
                             ? static_cast<uint8_t>(std::max(1.0f, std::min(8.0f, ly.strokeWidthIso * fitScale * cam.fScale * 0.45f)))
                             : 0U;
+                        sq.layerIdx = static_cast<uint8_t>(l);
                         sideQuads[quadCount++] = sq;
                     }
                 }
             }
 
-            // Compact in-place Shell sort (far-to-near)
+            // Compact in-place Shell sort (far-to-near; break coincident depth ties by ascending layerIdx)
             for (size_t gap = quadCount >> 1; gap > 0; gap >>= 1) {
                 for (size_t i = gap; i < quadCount; ++i) {
                     const VsgSideQuad tmp = sideQuads[i];
                     size_t j = i;
-                    while (j >= gap && sideQuads[j - gap].distSq < tmp.distSq) {
+                    while (j >= gap) {
+                        const float d = tmp.distSq - sideQuads[j - gap].distSq;
+                        if (!(d > 1e-4f || (d >= -1e-4f && tmp.layerIdx < sideQuads[j - gap].layerIdx))) break;
                         sideQuads[j] = sideQuads[j - gap];
                         j -= gap;
                     }

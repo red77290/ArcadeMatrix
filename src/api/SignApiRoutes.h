@@ -100,6 +100,7 @@ inline void registerSignApiRoutes(
     server.on("/api/signs/preempt", HTTP_DELETE, [checkAuth](AsyncWebServerRequest* request) {
         if (!checkAuth(request)) return;
         SignPreemptController::instance().unpin();
+        SignPreemptController::instance().savePersistedState();
         request->send(200, "application/json", "{\"status\":\"resumed\",\"pinned\":false}");
     });
 
@@ -147,10 +148,15 @@ inline void registerSignApiRoutes(
                     if (carouselToggle >= 0) {
                         SignPreemptController::instance().updateLivePhysics(nextPhys, false, carouselToggle);
                     }
+                    SignPreemptController::instance().savePersistedState();
                     request->send(200, "application/json", "{\"status\":\"pinned\",\"pinned\":true}");
                 } else {
                     const bool ignite = body["ignite"] | false;
+                    const bool persist = body["persist"] | true;
                     SignPreemptController::instance().updateLivePhysics(nextPhys, ignite, carouselToggle, cPtr, cCnt);
+                    if (persist) {
+                        SignPreemptController::instance().savePersistedState();
+                    }
                     request->send(200, "application/json", "{\"status\":\"ok\"}");
                 }
             }

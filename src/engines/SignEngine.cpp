@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -349,6 +350,95 @@ void SignPreemptController::releaseAllIfUnpinned() {
         m_scenes[0].clearRelease();
         m_scenes[1].clearRelease();
     }
+}
+
+namespace {
+struct PersistedSignStateBin {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t podSize;
+    SignLiveStatePod pod;
+    uint32_t crc32;
+};
+constexpr uint32_t kSignStateMagic = 0x314E4753U; // "SGN1"
+constexpr uint16_t kSignStateVersion = 1U;
+constexpr const char* kSignStatePath = "/signs/_state.bin";
+constexpr const char* kSignStateTmpPath = "/signs/_state.tmp";
+} // namespace
+
+void SignPreemptController::savePersistedState() const {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (!BoardProfile::current().isStorageAvailable()) return;
+    PersistedSignStateBin bin{};
+    bin.magic = kSignStateMagic;
+    bin.version = kSignStateVersion;
+    bin.podSize = static_cast<uint16_t>(sizeof(SignLiveStatePod));
+    bin.pod = readState();
+    bin.crc32 = engines::signs::computeVsgCrc32(
+        reinterpret_cast<const uint8_t*>(&bin),
+        offsetof(PersistedSignStateBin, crc32)
+    );
+    SdLockGuard guard(pdMS_TO_TICKS(1500));
+    if (!guard) return;
+    if (!sd.exists("/signs")) (void)sd.mkdir("/signs");
+    if (sd.exists(kSignStateTmpPath)) (void)sd.remove(kSignStateTmpPath);
+    FsFile f = sd.open(kSignStateTmpPath, FILE_OPEN_WRITE);
+    if (!f) return;
+    const size_t wr = f.write(reinterpret_cast<const uint8_t*>(&bin), sizeof(bin));
+    f.close();
+    if (wr != sizeof(bin)) {
+        (void)sd.remove(kSignStateTmpPath);
+        return;
+    }
+    if (sd.exists(kSignStatePath)) (void)sd.remove(kSignStatePath);
+    (void)sd.rename(kSignStateTmpPath, kSignStatePath);
+#endif
+}
+
+bool SignPreemptController::loadPersistedState() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (!BoardProfile::current().isStorageAvailable()) return false;
+    PersistedSignStateBin bin{};
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(1500));
+        if (!guard || !sd.exists(kSignStatePath)) return false;
+        FsFile f = sd.open(kSignStatePath, FILE_OPEN_READ);
+        if (!f) return false;
+        const size_t rd = f.read(reinterpret_cast<uint8_t*>(&bin), sizeof(bin));
+        f.close();
+        if (rd != sizeof(bin)) return false;
+    }
+    if (bin.magic != kSignStateMagic || bin.version != kSignStateVersion ||
+        bin.podSize != static_cast<uint16_t>(sizeof(SignLiveStatePod))) {
+        return false;
+    }
+    const uint32_t actualCrc = engines::signs::computeVsgCrc32(
+        reinterpret_cast<const uint8_t*>(&bin),
+        offsetof(PersistedSignStateBin, crc32)
+    );
+    if (actualCrc != bin.crc32) return false;
+
+    SignLiveStatePod& pod = bin.pod;
+    pod.requestedId[sizeof(pod.requestedId) - 1U] = '\0';
+    if (pod.requestedId[0] == '\0') copyCstr(pod.requestedId, sizeof(pod.requestedId), "mikado_neon");
+    if (pod.cubeCount > 4U) pod.cubeCount = 4U;
+    for (uint8_t i = 0; i < 4U; ++i) pod.cubeIds[i][sizeof(pod.cubeIds[i]) - 1U] = '\0';
+    pod.igniteSeq = 1U;
+    pod.requestSeq = 0U;
+
+    const bool wantPinned = pod.pinned;
+    pod.pinned = false;
+    {
+        std::lock_guard<std::mutex> lock(m_core0Mutex);
+        writeStatePod(pod);
+    }
+    if (wantPinned) {
+        (void)pinSign(pod.requestedId, &pod.physics, pod.cubeIds, static_cast<int>(pod.cubeCount));
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 void SignPreemptController::ensureCarouselWorkerRunning() {
