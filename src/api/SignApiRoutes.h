@@ -269,32 +269,18 @@ inline void registerSignApiRoutes(
         request->send(200, "application/json", "{\"status\":\"deleted\"}");
     });
 
-    // 7. GET /api/signs — Dynamic options endpoint + catalog metadata (zero SpiRamJsonDocument)
+    // 7. GET /api/signs — Zero-vector chunked catalog stream (~360 B RAM vs ~20 KB buffered)
     server.on("/api/signs", HTTP_GET, [](AsyncWebServerRequest* request) {
-        std::vector<SignCatalogItem> items;
-        SignEngine::listCatalog(items);
-
-        String out;
-        out.reserve(512U + items.size() * 96U);
-        out = "[{\"value\":\"random\",\"label\":\"Random (All Signs)\",\"preset\":true},"
-              "{\"value\":\"cat_arcade_jp\",\"label\":\"Tokyo Game Centers\",\"preset\":true},"
-              "{\"value\":\"cat_publishers\",\"label\":\"Arcade & Publishers\",\"preset\":true},"
-              "{\"value\":\"cat_consoles\",\"label\":\"Consoles\",\"preset\":true}";
-        char entry[192];
-        for (const auto& it : items) {
-            snprintf(
-                entry, sizeof(entry),
-                ",{\"value\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"bytes\":%u,\"fromSd\":%s}",
-                it.id,
-                it.label,
-                it.category,
-                static_cast<unsigned>(it.bytes),
-                it.fromSd ? "true" : "false"
-            );
-            out += entry;
-        }
-        out += "]";
-        request->send(200, "application/json", out);
+        auto streamer = std::make_shared<SignCatalogJsonStreamer>();
+        AsyncWebServerResponse* response = request->beginChunkedResponse(
+            "application/json",
+            [streamer](uint8_t* buf, size_t maxLen, size_t /*index*/) -> size_t {
+                if (maxLen == 0U) return RESPONSE_TRY_AGAIN;
+                return streamer->fillChunk(buf, maxLen);
+            }
+        );
+        response->addHeader("Cache-Control", "no-cache");
+        request->send(response);
     });
 }
 

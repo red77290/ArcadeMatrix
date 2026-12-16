@@ -7816,6 +7816,21 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
         VsgSdUploadStream upSmall;
         TEST_ASSERT_FALSE(upSmall.begin("tiny", 12U));
         TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::BadSize), static_cast<uint8_t>(upSmall.error));
+
+        // 1c. Zero-vector chunked catalog streamer (`SignCatalogJsonStreamer`) under tiny 37-byte chunks
+        SignCatalogJsonStreamer streamer;
+        std::string streamedJson;
+        uint8_t chunk[37];
+        for (int guard = 0; guard < 512; ++guard) {
+            const size_t n = streamer.fillChunk(chunk, sizeof(chunk));
+            if (n == 0U) break;
+            streamedJson.append(reinterpret_cast<const char*>(chunk), n);
+        }
+        TEST_ASSERT_TRUE(streamedJson.size() > 260U);
+        TEST_ASSERT_EQUAL_CHAR('[', streamedJson.front());
+        TEST_ASSERT_EQUAL_CHAR(']', streamedJson.back());
+        TEST_ASSERT_TRUE(streamedJson.find("\"value\":\"random\"") != std::string::npos);
+        TEST_ASSERT_TRUE(streamedJson.find(engines::signs::kBuiltinVsgSigns[0].id) != std::string::npos);
     }
 
     // 2. Render wide 4:1 (128x32) Akihabara Cube (`cube4`) and verify wide horizontal span (not squashed into narrow square)

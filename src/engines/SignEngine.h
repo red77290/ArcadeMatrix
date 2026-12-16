@@ -5,13 +5,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <vector>
 
 struct SignCatalogItem {
-    char id[48] = "";
-    char category[24] = "";
-    char label[64] = "";
+    char id[40] = "";
+    char category[16] = "";
+    char label[40] = "";
     uint16_t bytes = 0;
     bool fromSd = false;
 };
@@ -159,6 +160,20 @@ struct VsgSdUploadStream {
     bool writeChunk(const uint8_t* data, size_t len, size_t offset);
     bool finish(uint32_t* outExpectedCrc = nullptr, uint32_t* outActualCrc = nullptr);
     void abort();
+};
+
+/**
+ * @brief Zero-vector, zero-String chunked JSON streamer for `GET /api/signs` (~360 B total RAM),
+ *        preventing `esp32dev` catalog truncation/disappearance after `.vsg` uploads.
+ */
+class SignCatalogJsonStreamer {
+public:
+    SignCatalogJsonStreamer();
+    ~SignCatalogJsonStreamer();
+    size_t fillChunk(uint8_t* buf, size_t maxLen);
+private:
+    struct Impl;
+    Impl* m_impl;
 };
 
 class SignEngine : public IEngine {

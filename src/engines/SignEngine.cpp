@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstring>
+#include <new>
 
 #include "SignEngine.h"
 #include "signs/BuiltinVsgCatalog.h"
@@ -498,7 +499,7 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
 #if defined(ESP32) && !defined(UNIT_TEST)
     // 2. Overlay / append `.vsg` files stored on microSD `/signs/` (portable SdFat / SD_MMC via SDUtils.h)
     if (BoardProfile::current().isStorageAvailable()) {
-        SdLockGuard guard(pdMS_TO_TICKS(180));
+        SdLockGuard guard(pdMS_TO_TICKS(1500));
         if (guard && sd.exists("/signs")) {
             FsFile dir = sd.open("/signs", FILE_OPEN_READ);
             if (dir && isDirectory(dir)) {
@@ -513,7 +514,7 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
                             const size_t fSize = entry.size();
                             if (nLen > 4 && equalsIgnoreCase(base + nLen - 4, ".vsg") &&
                                 fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
-                                char cleanId[48];
+                                char cleanId[40];
                                 sanitizeSlug(base, cleanId, sizeof(cleanId));
                                 if (cleanId[0] != '\0') {
                                     bool updated = false;
@@ -526,15 +527,15 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
                                         }
                                     }
                                     if (!updated) {
-                                        // Under `-fno-exceptions` on non-PSRAM esp32dev, never let std::vector grow
-                                        // when contiguous internal DRAM cannot safely absorb a reallocation.
+                                        // Grow in small linear steps (+8) instead of 2x doubling (32->64) on esp32dev
                                         if (outItems.size() >= outItems.capacity()) {
-                                            const size_t nextCap = (outItems.capacity() == 0U) ? 8U : (outItems.capacity() * 2U);
+                                            const size_t nextCap = outItems.capacity() + 8U;
                                             if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) <
-                                                nextCap * sizeof(SignCatalogItem) + 4096U) {
+                                                nextCap * sizeof(SignCatalogItem) + 2048U) {
                                                 entry.close();
                                                 break;
                                             }
+                                            outItems.reserve(nextCap);
                                         }
                                         SignCatalogItem item{};
                                         strncpy(item.id, cleanId, sizeof(item.id) - 1);
@@ -555,6 +556,174 @@ void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
         }
     }
 #endif
+}
+
+struct SignCatalogJsonStreamer::Impl {
+    char carry[320] = "";
+    uint16_t carryLen = 0;
+    uint16_t carryOff = 0;
+    uint8_t phase = 0;
+    uint16_t sdCount = 0;
+    uint16_t romIdx = 0;
+    uint64_t sdOverrideMask = 0ULL;
+    bool dirOpen = false;
+#if defined(ESP32) && !defined(UNIT_TEST)
+    FsFile dir;
+#endif
+
+    ~Impl() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+        if (dirOpen) {
+            SdLockGuard guard(pdMS_TO_TICKS(500));
+            if (guard) dir.close();
+            dirOpen = false;
+        }
+#endif
+    }
+
+    size_t flushCarry(uint8_t* buf, size_t maxLen, size_t out) {
+        if (carryOff >= carryLen || out >= maxLen) return out;
+        const size_t rem = carryLen - carryOff;
+        const size_t space = maxLen - out;
+        const size_t n = (rem < space) ? rem : space;
+        std::memcpy(buf + out, carry + carryOff, n);
+        carryOff = static_cast<uint16_t>(carryOff + n);
+        if (carryOff >= carryLen) {
+            carryOff = 0;
+            carryLen = 0;
+        }
+        return out + n;
+    }
+
+    void formatEntry(const char* id, const char* label, const char* category, size_t bytes, bool fromSd) {
+        const int n = snprintf(
+            carry, sizeof(carry),
+            ",{\"value\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"bytes\":%u,\"fromSd\":%s}",
+            id, label, category, static_cast<unsigned>(bytes), fromSd ? "true" : "false"
+        );
+        carryOff = 0;
+        carryLen = (n > 0) ? static_cast<uint16_t>(std::min<size_t>(static_cast<size_t>(n), sizeof(carry) - 1U)) : 0U;
+    }
+};
+
+SignCatalogJsonStreamer::SignCatalogJsonStreamer() : m_impl(new (std::nothrow) Impl()) {}
+
+SignCatalogJsonStreamer::~SignCatalogJsonStreamer() {
+    delete m_impl;
+    m_impl = nullptr;
+}
+
+size_t SignCatalogJsonStreamer::fillChunk(uint8_t* buf, size_t maxLen) {
+    if (!m_impl || !buf || maxLen == 0U) return 0U;
+    size_t out = m_impl->flushCarry(buf, maxLen, 0U);
+
+    while (out < maxLen && m_impl->phase < 4U) {
+        if (m_impl->phase == 0U) {
+            static constexpr const char kPresets[] =
+                "[{\"value\":\"random\",\"label\":\"Random (All Signs)\",\"preset\":true},"
+                "{\"value\":\"cat_arcade_jp\",\"label\":\"Tokyo Game Centers\",\"preset\":true},"
+                "{\"value\":\"cat_publishers\",\"label\":\"Arcade & Publishers\",\"preset\":true},"
+                "{\"value\":\"cat_consoles\",\"label\":\"Consoles\",\"preset\":true}";
+            const size_t n = sizeof(kPresets) - 1U;
+            std::memcpy(m_impl->carry, kPresets, n);
+            m_impl->carryOff = 0;
+            m_impl->carryLen = static_cast<uint16_t>(n);
+            m_impl->phase = 1U;
+            out = m_impl->flushCarry(buf, maxLen, out);
+        } else if (m_impl->phase == 1U) {
+#if defined(ESP32) && !defined(UNIT_TEST)
+            if (!BoardProfile::current().isStorageAvailable()) {
+                m_impl->phase = 2U;
+                continue;
+            }
+            SdLockGuard guard(pdMS_TO_TICKS(1500));
+            if (!guard) {
+                if (out > 0U) return out;
+                m_impl->phase = 2U;
+                continue;
+            }
+            if (!m_impl->dirOpen) {
+                if (!sd.exists("/signs")) {
+                    m_impl->phase = 2U;
+                    continue;
+                }
+                m_impl->dir = sd.open("/signs", FILE_OPEN_READ);
+                if (!m_impl->dir || !isDirectory(m_impl->dir)) {
+                    if (m_impl->dir) m_impl->dir.close();
+                    m_impl->phase = 2U;
+                    continue;
+                }
+                m_impl->dirOpen = true;
+            }
+            FsFile entry;
+            bool eof = false;
+            while (out < maxLen && m_impl->sdCount < 160U) {
+                if (!getNextFile(m_impl->dir, entry)) {
+                    eof = true;
+                    break;
+                }
+                ++m_impl->sdCount;
+                if (!isDirectory(entry)) {
+                    char nameBuf[128];
+                    if (getFileNameBuffer(entry, nameBuf, sizeof(nameBuf)) && !isMacJunk(nameBuf)) {
+                        const char* base = strrchr(nameBuf, '/');
+                        base = base ? (base + 1) : nameBuf;
+                        const size_t nLen = strlen(base);
+                        const size_t fSize = entry.size();
+                        if (nLen > 4U && equalsIgnoreCase(base + nLen - 4U, ".vsg") &&
+                            fSize >= 28U && fSize <= engines::signs::kVsgMaxFileBytes) {
+                            char cleanId[40];
+                            SignEngine::sanitizeSlug(base, cleanId, sizeof(cleanId));
+                            if (cleanId[0] != '\0') {
+                                const char* cat = "custom";
+                                char labelBuf[40] = "";
+                                const char* lbl = labelBuf;
+                                for (size_t i = 0; i < engines::signs::kBuiltinVsgSignCount; ++i) {
+                                    if (equalsIgnoreCase(engines::signs::kBuiltinVsgSigns[i].id, cleanId)) {
+                                        if (i < 64U) m_impl->sdOverrideMask |= (1ULL << i);
+                                        cat = engines::signs::kBuiltinVsgSigns[i].category;
+                                        lbl = engines::signs::kBuiltinVsgSigns[i].label;
+                                        break;
+                                    }
+                                }
+                                if (lbl == labelBuf) {
+                                    formatHumanLabelFromSlug(cleanId, labelBuf, sizeof(labelBuf));
+                                }
+                                m_impl->formatEntry(cleanId, lbl, cat, fSize, true);
+                                out = m_impl->flushCarry(buf, maxLen, out);
+                            }
+                        }
+                    }
+                }
+                entry.close();
+                if (m_impl->carryOff < m_impl->carryLen) break;
+            }
+            if (eof || m_impl->sdCount >= 160U) {
+                m_impl->dir.close();
+                m_impl->dirOpen = false;
+                m_impl->phase = 2U;
+            }
+#else
+            m_impl->phase = 2U;
+#endif
+        } else if (m_impl->phase == 2U) {
+            if (m_impl->romIdx >= engines::signs::kBuiltinVsgSignCount) {
+                m_impl->phase = 3U;
+                continue;
+            }
+            const size_t idx = m_impl->romIdx++;
+            if (idx < 64U && (m_impl->sdOverrideMask & (1ULL << idx)) != 0ULL) {
+                continue;
+            }
+            const auto& b = engines::signs::kBuiltinVsgSigns[idx];
+            m_impl->formatEntry(b.id, b.label, b.category, b.size, false);
+            out = m_impl->flushCarry(buf, maxLen, out);
+        } else if (m_impl->phase == 3U) {
+            buf[out++] = static_cast<uint8_t>(']');
+            m_impl->phase = 4U;
+        }
+    }
+    return out;
 }
 
 bool SignEngine::loadDecodedScene(
