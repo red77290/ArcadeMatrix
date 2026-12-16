@@ -1613,7 +1613,9 @@ void renderVsgVectorFrame(
         const float depthScale = std::max(0.15f, std::min(2.4f, params.depth3d));
         const float halfThick = (hasBox ? 0.125f : 0.062f) * depthScale;
         const bool frontVisible = cam.Oz <= 0.0f;
-        const float uFlip = frontVisible ? 1.0f : -1.0f;
+        // Double-sided acrylic lightboxes print legible art on both faces; monolithic neon/extruded
+        // signs (`!hasBox`) are single rigid 3D objects, so viewing them from behind (180°) naturally mirrors them.
+        const float uFlip = (hasBox && !frontVisible) ? -1.0f : 1.0f;
         const float nearZ = frontVisible ? -halfThick : halfThick;
         const float farZ = -nearZ;
 
