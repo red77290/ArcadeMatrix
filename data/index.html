@@ -12885,11 +12885,13 @@ async function initSignsStudio() {
       const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
       const slug = file.name.replace(/\.vsg$/i, '').toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'custom_sign';
       try {
-        const res = await fetch(`/api/signs/upload?id=${encodeURIComponent(slug)}`, {
+        const bodyBuf = await file.arrayBuffer();
+        const res = await fetchWith503Retry(() => fetch(`/api/signs/upload?id=${encodeURIComponent(slug)}`, {
           method: 'POST',
           headers: typeof authHeaders === 'function' ? authHeaders({ 'Content-Type': 'application/octet-stream' }) : { 'Content-Type': 'application/octet-stream' },
-          body: await file.arrayBuffer()
-        });
+          body: bodyBuf,
+          signal: withTimeout(15000)
+        }), true);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
         invalidateCachedEndpoint('/api/signs');

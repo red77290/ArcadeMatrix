@@ -4,11 +4,11 @@
 #include <AsyncJson.h>
 #include <ArduinoJson.h>
 #include <cstring>
+#include <new>
 #include <vector>
 
 #include "../core/AppRuntime.h"
 #include "../core/Logger.h"
-#include "../core/NetworkBudget.h"
 #include "../engines/SignEngine.h"
 #include "../hal/BoardProfile.h"
 #include "../hal/HardwareHAL.h"
@@ -193,68 +193,63 @@ inline void registerSignApiRoutes(
     server.addHandler(makePhysicsHandler("/api/signs/preempt", true));
     server.addHandler(makePhysicsHandler("/api/signs/live", false));
 
-    // 5. POST /api/signs/upload?id=<slug> — Raw binary `.vsg` upload (manual or browser-relayed GitHub sync)
+    // 5. POST /api/signs/upload?id=<slug> — Zero-RAM-buffer streaming `.vsg` upload directly to microSD
     server.on(
         "/api/signs/upload",
         HTTP_POST,
-        [](AsyncWebServerRequest* /*request*/) {},
-        nullptr,
-        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
-            if (!WebServerAPI::isRequestAuthorized(request)) {
-                if (index == 0) request->send(401, "application/json", "{\"status\":\"error\",\"message\":\"Unauthorized\"}");
+        [checkAuth](AsyncWebServerRequest* request) {
+            if (!checkAuth(request)) return;
+            auto* ctx = static_cast<VsgSdUploadStream*>(request->_tempObject);
+            request->_tempObject = nullptr;
+            if (!ctx) {
+                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Empty or OOM upload\"}");
                 return;
             }
-            if (index == 0) {
-                request->_tempObject = nullptr;
-                if (total >= 28U && total <= engines::signs::kVsgMaxFileBytes) {
-                    if (!hardwareHAL.capabilities().hasPsram &&
-                        (NetworkBudget::freeInternal() < total + 10240U || NetworkBudget::largestInternalBlock() < total + 4096U)) {
-                        app.requestWebUiSyncWindow(4000U);
-                        request->send(503, "application/json", "{\"status\":\"busy\",\"message\":\"Low DRAM, retrying\"}");
-                        return;
-                    }
-                    request->_tempObject = malloc(total);
-                    if (!request->_tempObject) {
-                        if (!hardwareHAL.capabilities().hasPsram) app.requestWebUiSyncWindow(4000U);
-                        request->send(503, "application/json", "{\"status\":\"busy\",\"message\":\"OOM upload buffer\"}");
-                        return;
-                    }
-                    request->onDisconnect([request]() {
-                        if (request->_tempObject) {
-                            free(request->_tempObject);
-                            request->_tempObject = nullptr;
-                        }
-                    });
-                } else {
-                    request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid VSG1 file size (28..12288 B)\"}");
-                    return;
+            uint32_t expCrc = 0, actCrc = 0;
+            const bool ok = ctx->finish(&expCrc, &actCrc);
+            char resp[160];
+            int code = 200;
+            if (ok) {
+                SignPreemptController::instance().reloadActiveIfMatching(ctx->cleanSlug);
+                snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"id\":\"%s\",\"bytes\":%u}", ctx->cleanSlug, static_cast<unsigned>(ctx->received));
+            } else {
+                const char* errMsg = "SD write error";
+                char dynMsg[64] = "";
+                switch (ctx->error) {
+                    case VsgUploadErr::BadSize:       code = 400; errMsg = "Invalid VSG1 size (28..12288 B)"; break;
+                    case VsgUploadErr::BadHeader:     code = 400; errMsg = "Invalid VSG1 header"; break;
+                    case VsgUploadErr::CrcMismatch:   code = 400; snprintf(dynMsg, sizeof(dynMsg), "CRC-32 mismatch (%08X!=%08X)", static_cast<unsigned>(expCrc), static_cast<unsigned>(actCrc)); errMsg = dynMsg; break;
+                    case VsgUploadErr::Incomplete:    code = 400; snprintf(dynMsg, sizeof(dynMsg), "Incomplete (%u/%u B)", static_cast<unsigned>(ctx->received), static_cast<unsigned>(ctx->expectedTotal)); errMsg = dynMsg; break;
+                    case VsgUploadErr::SdBusy:        code = 503; errMsg = "SD busy, retrying"; break;
+                    case VsgUploadErr::SdUnavailable: code = 503; errMsg = "SD unavailable"; break;
+                    default:                          code = 500; break;
                 }
+                snprintf(resp, sizeof(resp), "{\"status\":\"%s\",\"message\":\"%s\"}", (code == 503 ? "busy" : "error"), errMsg);
             }
-            if (!request->_tempObject) return;
-            if (index + len <= total) {
-                memcpy(static_cast<uint8_t*>(request->_tempObject) + index, data, len);
-            }
-            if (index + len == total) {
+            delete ctx;
+            request->send(code, "application/json", resp);
+        },
+        nullptr,
+        [](AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total) {
+            if (!WebServerAPI::isRequestAuthorized(request)) return;
+            auto* ctx = static_cast<VsgSdUploadStream*>(request->_tempObject);
+            if (!ctx) {
+                ctx = new (std::nothrow) VsgSdUploadStream();
+                if (!ctx) return;
+                request->_tempObject = ctx;
+                request->onDisconnect([request]() {
+                    auto* c = static_cast<VsgSdUploadStream*>(request->_tempObject);
+                    if (c) {
+                        c->abort();
+                        delete c;
+                        request->_tempObject = nullptr;
+                    }
+                });
                 String rawId = request->hasParam("id") ? request->getParam("id")->value() : "custom_sign";
-                char cleanSlug[48] = "";
-                const bool saved = SignEngine::saveVsgToSd(
-                    rawId.c_str(),
-                    static_cast<const uint8_t*>(request->_tempObject),
-                    total,
-                    cleanSlug,
-                    sizeof(cleanSlug)
-                );
-                free(request->_tempObject);
-                request->_tempObject = nullptr;
-
-                if (!saved) {
-                    request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"VSG1 CRC-32 mismatch or SD unavailable\"}");
-                    return;
-                }
-                SignPreemptController::instance().reloadActiveIfMatching(cleanSlug);
-                char okJson[128];
-                snprintf(okJson, sizeof(okJson), "{\"status\":\"ok\",\"id\":\"%s\",\"bytes\":%u}", cleanSlug, static_cast<unsigned>(total));
-                request->send(200, "application/json", okJson);
+                ctx->begin(rawId.c_str(), total);
+            }
+            if (len > 0U && ctx->error == VsgUploadErr::Ok) {
+                ctx->writeChunk(data, len, index);
             }
         }
     );

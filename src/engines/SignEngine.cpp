@@ -726,43 +726,169 @@ bool SignEngine::loadDecodedScene(
     return true;
 }
 
-bool SignEngine::saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t len, char* outCleanSlug, size_t slugCap) {
-    char clean[48];
-    sanitizeSlug(rawSlug, clean, sizeof(clean));
-    if (clean[0] == '\0' || !engines::signs::validateVsgHeaderAndCrc(data, len)) {
+bool VsgSdUploadStream::begin(const char* rawSlug, size_t totalBytes) {
+    SignEngine::sanitizeSlug(rawSlug, cleanSlug, sizeof(cleanSlug));
+    if (cleanSlug[0] == '\0') {
+        strncpy(cleanSlug, "custom_sign", sizeof(cleanSlug) - 1U);
+        cleanSlug[sizeof(cleanSlug) - 1U] = '\0';
+    }
+    crcState = 0xFFFFFFFFU;
+    expectedTotal = totalBytes;
+    received = 0;
+    tmpCreated = false;
+    finalized = false;
+    error = VsgUploadErr::Ok;
+
+    if (totalBytes < 28U || totalBytes > engines::signs::kVsgMaxFileBytes) {
+        error = VsgUploadErr::BadSize;
         return false;
     }
-    if (outCleanSlug && slugCap > 0) {
-        strncpy(outCleanSlug, clean, slugCap - 1);
-        outCleanSlug[slugCap - 1] = '\0';
-    }
+    snprintf(tmpPath, sizeof(tmpPath), "/signs/%s.tmp", cleanSlug);
+    snprintf(finalPath, sizeof(finalPath), "/signs/%s.vsg", cleanSlug);
+
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!BoardProfile::current().isStorageAvailable()) return false;
-    SdLockGuard guard(pdMS_TO_TICKS(300));
-    if (!guard) return false;
+    if (!BoardProfile::current().isStorageAvailable()) {
+        error = VsgUploadErr::SdUnavailable;
+        return false;
+    }
+    SdLockGuard guard(pdMS_TO_TICKS(3000));
+    if (!guard) {
+        error = VsgUploadErr::SdBusy;
+        return false;
+    }
     if (!sd.exists("/signs")) {
         sd.mkdir("/signs");
     }
-    char tmpPath[84], finalPath[80];
-    snprintf(tmpPath, sizeof(tmpPath), "/signs/%s.tmp", clean);
-    snprintf(finalPath, sizeof(finalPath), "/signs/%s.vsg", clean);
-    if (sd.exists(tmpPath)) sd.remove(tmpPath);
-    FsFile f = sd.open(tmpPath, FILE_OPEN_WRITE);
-    if (!f) return false;
+    if (sd.exists(tmpPath)) {
+        sd.remove(tmpPath);
+    }
+#endif
+    return true;
+}
+
+bool VsgSdUploadStream::writeChunk(const uint8_t* data, size_t len, size_t offset) {
+    if (error != VsgUploadErr::Ok) return false;
+    if (len == 0U) return true;
+    if (!data || offset != received || len > (expectedTotal - received)) {
+        error = VsgUploadErr::Incomplete;
+        abort();
+        return false;
+    }
+
+    if (offset < 24U) {
+        const size_t n = std::min(len, 24U - offset);
+        std::memcpy(hdr + offset, data, n);
+        if (offset + len >= 24U && !engines::signs::validateVsgHeader24(hdr)) {
+            error = VsgUploadErr::BadHeader;
+            abort();
+            return false;
+        }
+    }
+
+    const size_t payloadLen = expectedTotal - 4U;
+    if (offset < payloadLen) {
+        const size_t n = std::min(len, payloadLen - offset);
+        crcState = engines::signs::updateVsgCrc32(crcState, data, n);
+    }
+    if (offset + len > payloadLen) {
+        const size_t tStart = (offset > payloadLen) ? (offset - payloadLen) : 0U;
+        const size_t dOff = (offset > payloadLen) ? 0U : (payloadLen - offset);
+        const size_t n = std::min(4U - tStart, len - dOff);
+        std::memcpy(tail + tStart, data + dOff, n);
+    }
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    SdLockGuard guard(pdMS_TO_TICKS(3000));
+    if (!guard) {
+        error = VsgUploadErr::SdBusy;
+        abort();
+        return false;
+    }
+    FsFile f = sd.open(tmpPath, (offset == 0U) ? FILE_OPEN_WRITE : FILE_OPEN_APPEND);
+    if (!f) {
+        error = VsgUploadErr::SdIoError;
+        abort();
+        return false;
+    }
+    tmpCreated = true;
     const size_t written = f.write(data, len);
     f.close();
     if (written != len) {
-        sd.remove(tmpPath);
+        error = VsgUploadErr::SdIoError;
+        abort();
         return false;
     }
-    if (sd.exists(finalPath)) sd.remove(finalPath);
+#else
+    tmpCreated = true;
+#endif
+    received += len;
+    return true;
+}
+
+bool VsgSdUploadStream::finish(uint32_t* outExpectedCrc, uint32_t* outActualCrc) {
+    if (finalized) return error == VsgUploadErr::Ok;
+    finalized = true;
+    if (error != VsgUploadErr::Ok) {
+        abort();
+        return false;
+    }
+    if (received != expectedTotal || expectedTotal < 28U) {
+        error = VsgUploadErr::Incomplete;
+        abort();
+        return false;
+    }
+    if (!engines::signs::validateVsgHeader24(hdr)) {
+        error = VsgUploadErr::BadHeader;
+        abort();
+        return false;
+    }
+
+    const uint32_t expectedCrc =
+        static_cast<uint32_t>(tail[0]) |
+        (static_cast<uint32_t>(tail[1]) << 8) |
+        (static_cast<uint32_t>(tail[2]) << 16) |
+        (static_cast<uint32_t>(tail[3]) << 24);
+    const uint32_t actualCrc = ~crcState;
+    if (outExpectedCrc) *outExpectedCrc = expectedCrc;
+    if (outActualCrc) *outActualCrc = actualCrc;
+    if (expectedCrc != actualCrc) {
+        error = VsgUploadErr::CrcMismatch;
+        abort();
+        return false;
+    }
+
+#if defined(ESP32) && !defined(UNIT_TEST)
+    SdLockGuard guard(pdMS_TO_TICKS(3000));
+    if (!guard) {
+        error = VsgUploadErr::SdBusy;
+        abort();
+        return false;
+    }
+    if (sd.exists(finalPath)) {
+        sd.remove(finalPath);
+    }
     if (!sd.rename(tmpPath, finalPath)) {
         sd.remove(tmpPath);
+        tmpCreated = false;
+        error = VsgUploadErr::SdIoError;
         return false;
     }
+    tmpCreated = false;
+#endif
     return true;
+}
+
+void VsgSdUploadStream::abort() {
+#if defined(ESP32) && !defined(UNIT_TEST)
+    if (tmpCreated && tmpPath[0] != '\0') {
+        SdLockGuard guard(pdMS_TO_TICKS(500));
+        if (guard && sd.exists(tmpPath)) {
+            sd.remove(tmpPath);
+        }
+        tmpCreated = false;
+    }
 #else
-    return true;
+    tmpCreated = false;
 #endif
 }
 

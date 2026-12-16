@@ -14,7 +14,7 @@ static constexpr uint32_t kVsgMagic = 0x31475356U; // "VSG1" LE
 static constexpr uint8_t kVsgVersion = 1U;
 static constexpr size_t kVsgMaxFileBytes = 12288U;
 static constexpr size_t kVsgMaxLayers = 64U;
-static constexpr size_t kVsgMaxTotalVertices = 1800U;
+static constexpr size_t kVsgMaxTotalVertices = 2600U;
 static constexpr size_t kVsgMaxCustomFibers = 255U;
 
 enum class SignMode3D : uint8_t {
@@ -271,7 +271,9 @@ private:
     VsgWorkScratch* m_scratch = nullptr;
 };
 
+uint32_t updateVsgCrc32(uint32_t crcState, const uint8_t* data, size_t len);
 uint32_t computeVsgCrc32(const uint8_t* data, size_t len);
+bool validateVsgHeader24(const uint8_t hdr[24]);
 bool validateVsgHeaderAndCrc(const uint8_t* data, size_t len, uint32_t* outCrc = nullptr);
 bool decodeVsgBinary(const uint8_t* data, size_t len, DecodedVsgSign& outSign);
 

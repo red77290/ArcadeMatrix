@@ -1270,8 +1270,7 @@ void VsgFrameWorkspace::release() {
     m_haloShift = 0;
 }
 
-uint32_t computeVsgCrc32(const uint8_t* data, size_t len) {
-    uint32_t crc = 0xFFFFFFFFU;
+uint32_t updateVsgCrc32(uint32_t crc, const uint8_t* data, size_t len) {
     for (size_t i = 0; i < len; ++i) {
         crc ^= static_cast<uint32_t>(data[i]);
         for (int b = 0; b < 8; ++b) {
@@ -1279,15 +1278,24 @@ uint32_t computeVsgCrc32(const uint8_t* data, size_t len) {
             crc = (crc >> 1) ^ (0xEDB88320U & mask);
         }
     }
-    return ~crc;
+    return crc;
+}
+
+uint32_t computeVsgCrc32(const uint8_t* data, size_t len) {
+    return ~updateVsgCrc32(0xFFFFFFFFU, data, len);
+}
+
+bool validateVsgHeader24(const uint8_t hdr[24]) {
+    if (!hdr) return false;
+    if (readU32LE(hdr) != kVsgMagic) return false;
+    if (hdr[4] != kVsgVersion) return false;
+    const uint8_t layerCount = hdr[7];
+    return layerCount > 0U && layerCount <= kVsgMaxLayers;
 }
 
 bool validateVsgHeaderAndCrc(const uint8_t* data, size_t len, uint32_t* outCrc) {
     if (!data || len < 28U || len > kVsgMaxFileBytes) return false;
-    if (readU32LE(data) != kVsgMagic) return false;
-    if (data[4] != kVsgVersion) return false;
-    const uint8_t layerCount = data[7];
-    if (layerCount == 0 || layerCount > kVsgMaxLayers) return false;
+    if (!validateVsgHeader24(data)) return false;
 
     const uint32_t expected = readU32LE(data + len - 4U);
     const uint32_t actual = computeVsgCrc32(data, len - 4U);

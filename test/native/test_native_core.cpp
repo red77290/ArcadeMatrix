@@ -7771,6 +7771,53 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
     bad[bad.size() - 1] ^= 0x5AU;
     TEST_ASSERT_FALSE(engines::signs::validateVsgHeaderAndCrc(bad.data(), bad.size()));
 
+    // 1b. Zero-RAM streaming uploader (`VsgSdUploadStream`): len=0 first packet + awkward chunk splits across header & 4-byte CRC trailer
+    {
+        const auto& src = engines::signs::kBuiltinVsgSigns[0];
+        VsgSdUploadStream up;
+        TEST_ASSERT_TRUE(up.begin("my-custom-sign!", src.size));
+        TEST_ASSERT_EQUAL_STRING("my-custom-sign", up.cleanSlug);
+        // Simulate header-only TCP packet (index=0, len=0) followed by uneven splits across header (24B) & trailer (4B)
+        TEST_ASSERT_TRUE(up.writeChunk(src.data, 0U, 0U));
+        const size_t splits[] = {10U, 17U, 128U, src.size - 10U - 17U - 128U - 2U, 2U};
+        size_t off = 0U;
+        for (size_t sz : splits) {
+            TEST_ASSERT_TRUE(up.writeChunk(src.data + off, sz, off));
+            off += sz;
+        }
+        uint32_t expCrc = 0U, actCrc = 0U;
+        TEST_ASSERT_TRUE(up.finish(&expCrc, &actCrc));
+        TEST_ASSERT_EQUAL_UINT32(expCrc, actCrc);
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::Ok), static_cast<uint8_t>(up.error));
+
+        // Corrupted payload must fail with exact CrcMismatch
+        VsgSdUploadStream upBadCrc;
+        TEST_ASSERT_TRUE(upBadCrc.begin("bad_crc", bad.size()));
+        TEST_ASSERT_TRUE(upBadCrc.writeChunk(bad.data(), bad.size(), 0U));
+        TEST_ASSERT_FALSE(upBadCrc.finish(&expCrc, &actCrc));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::CrcMismatch), static_cast<uint8_t>(upBadCrc.error));
+        TEST_ASSERT_NOT_EQUAL(expCrc, actCrc);
+
+        // Non-contiguous offset gap must fail with Incomplete
+        VsgSdUploadStream upGap;
+        TEST_ASSERT_TRUE(upGap.begin("gap_test", src.size));
+        TEST_ASSERT_TRUE(upGap.writeChunk(src.data, 24U, 0U));
+        TEST_ASSERT_FALSE(upGap.writeChunk(src.data + 32U, 16U, 32U));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::Incomplete), static_cast<uint8_t>(upGap.error));
+
+        // Non-VSG file (e.g. raw SVG text) must fail fast with BadHeader
+        const uint8_t fakeSvg[32] = "<svg xmlns='http://www.w3.org'>";
+        VsgSdUploadStream upSvg;
+        TEST_ASSERT_TRUE(upSvg.begin("raw_svg", sizeof(fakeSvg)));
+        TEST_ASSERT_FALSE(upSvg.writeChunk(fakeSvg, sizeof(fakeSvg), 0U));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::BadHeader), static_cast<uint8_t>(upSvg.error));
+
+        // Size out of bounds must fail with BadSize
+        VsgSdUploadStream upSmall;
+        TEST_ASSERT_FALSE(upSmall.begin("tiny", 12U));
+        TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(VsgUploadErr::BadSize), static_cast<uint8_t>(upSmall.error));
+    }
+
     // 2. Render wide 4:1 (128x32) Akihabara Cube (`cube4`) and verify wide horizontal span (not squashed into narrow square)
     MockPresentationBackend mockBackend128(128, 32);
     CanvasBufferedSurface surf128x32(128, 32, CanvasStorage::SRAM, &mockBackend128);

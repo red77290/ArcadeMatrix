@@ -127,6 +127,40 @@ private:
  *
  * Strictly enforces zero heap allocation, zero String, zero mutex, and zero SD I/O in `update()` / `render()`.
  */
+enum class VsgUploadErr : uint8_t {
+    Ok = 0,
+    BadSize,
+    BadHeader,
+    CrcMismatch,
+    Incomplete,
+    SdUnavailable,
+    SdBusy,
+    SdIoError
+};
+
+/**
+ * @brief Zero-RAM-buffering (~220 B) streaming `.vsg` uploader to microSD (`/signs/<slug>.tmp` -> `.vsg`)
+ *        with incremental IEEE 802.3 CRC-32 validation across arbitrary TCP chunk boundaries.
+ */
+struct VsgSdUploadStream {
+    char cleanSlug[48] = "";
+    char tmpPath[64] = "";
+    char finalPath[64] = "";
+    uint8_t hdr[24] = {};
+    uint8_t tail[4] = {};
+    uint32_t crcState = 0xFFFFFFFFU;
+    size_t expectedTotal = 0;
+    size_t received = 0;
+    VsgUploadErr error = VsgUploadErr::Ok;
+    bool tmpCreated = false;
+    bool finalized = false;
+
+    bool begin(const char* rawSlug, size_t totalBytes);
+    bool writeChunk(const uint8_t* data, size_t len, size_t offset);
+    bool finish(uint32_t* outExpectedCrc = nullptr, uint32_t* outActualCrc = nullptr);
+    void abort();
+};
+
 class SignEngine : public IEngine {
 public:
     explicit SignEngine(bool preemptMode = false);
@@ -160,7 +194,6 @@ public:
         const char (*customCubeIds)[48] = nullptr,
         uint8_t customCubeCount = 0
     );
-    static bool saveVsgToSd(const char* rawSlug, const uint8_t* data, size_t len, char* outCleanSlug = nullptr, size_t slugCap = 0);
     static bool deleteVsgFromSd(const char* rawSlug);
     static void sanitizeSlug(const char* raw, char* out, size_t outCap);
 
