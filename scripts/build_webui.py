@@ -720,9 +720,16 @@ except FileNotFoundError:
     pass
 raw_data = minified_html.encode('utf-8')
 
-# Deterministic GZIP compression (wbits=31 => mtime=0 header, max level=9 & memLevel=9)
-_compressor = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=31, memLevel=9, strategy=zlib.Z_DEFAULT_STRATEGY)
-data = _compressor.compress(raw_data) + _compressor.flush()
+# Deterministic RFC 1952 GZIP compression: prefer Google Zopfli (~6 KB smaller than zlib-9
+# on WebUI.h, crucial for esp32dev 4 MB Dual-OTA ceiling), with automatic zlib-9 fallback.
+try:
+    import zopfli.gzip as _zgzip
+    data = _zgzip.compress(raw_data, numiterations=15)
+    if zlib.decompress(data, 31) != raw_data:
+        raise RuntimeError("Zopfli gzip round-trip verification failed")
+except ImportError:
+    _compressor = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=31, memLevel=9, strategy=zlib.Z_DEFAULT_STRATEGY)
+    data = _compressor.compress(raw_data) + _compressor.flush()
 
 # Content-based ETag: derived from the *payload*, not from the git commit. A commit-derived tag
 # never changes when data/index.html is edited without committing, so browsers kept serving a
