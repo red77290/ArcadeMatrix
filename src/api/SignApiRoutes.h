@@ -104,17 +104,35 @@ inline void registerSignApiRoutes(
         request->send(200, "application/json", "{\"status\":\"resumed\",\"pinned\":false}");
     });
 
-    // 3 & 4. POST /api/signs/preempt & POST /api/signs/live — shared JSON handler to save Flash
-    auto makePhysicsHandler = [checkAuth](const char* uri, bool isPreempt) {
+    // 3, 4 & 6. POST /api/signs/preempt (1), /api/signs/live (0), /api/signs/meta (2) — single shared JSON closure to save Flash
+    auto makeSignJsonHandler = [checkAuth](const char* uri, uint8_t kind) {
         return new AsyncCallbackJsonWebHandler(
             uri,
-            [checkAuth, isPreempt](AsyncWebServerRequest* request, JsonVariant& json) {
+            [checkAuth, kind](AsyncWebServerRequest* request, JsonVariant& json) {
                 if (!checkAuth(request)) return;
                 if (!json.is<JsonObject>()) {
                     request->send(400, "application/json", "{\"status\":\"error\"}");
                     return;
                 }
                 JsonObjectConst body = json.as<JsonObjectConst>();
+                if (kind == 2U) {
+                    char slug[48], lbl[40], tgs[48], cat[16], resp[256];
+                    SignEngine::sanitizeSlug(body["id"] | "", slug, sizeof(slug));
+                    if (slug[0] == '\0') {
+                        request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing id\"}");
+                        return;
+                    }
+                    SignEngine::sanitizeLabel(body["label"] | (body["name"] | ""), lbl, sizeof(lbl));
+                    SignEngine::sanitizeTags(body["tags"] | "", tgs, sizeof(tgs));
+                    if (!SignEngine::saveSignMetaToSd(slug, lbl, tgs)) {
+                        request->send(503, "application/json", "{\"status\":\"error\",\"message\":\"SD unavailable\"}");
+                        return;
+                    }
+                    SignEngine::firstTag(tgs, cat, sizeof(cat));
+                    snprintf(resp, sizeof(resp), "{\"status\":\"ok\",\"id\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"tags\":\"%s\"}", slug, lbl, cat, tgs);
+                    request->send(200, "application/json", resp);
+                    return;
+                }
                 SignLiveStatePod cur = SignPreemptController::instance().readState();
                 engines::signs::SignPhysicsParams nextPhys = cur.physics;
                 parsePhysicsFromJson(body, nextPhys);
@@ -139,7 +157,7 @@ inline void registerSignApiRoutes(
                 if (!body["carousel"].isNull()) {
                     carouselToggle = body["carousel"].as<bool>() ? 1 : 0;
                 }
-                if (isPreempt) {
+                if (kind == 1U) {
                     const char* reqId = body["id"] | cur.requestedId;
                     if (!SignPreemptController::instance().pinSign(reqId, &nextPhys, cPtr, cCnt)) {
                         request->send(404, "application/json", "{\"status\":\"error\"}");
@@ -162,8 +180,9 @@ inline void registerSignApiRoutes(
             }
         );
     };
-    server.addHandler(makePhysicsHandler("/api/signs/preempt", true));
-    server.addHandler(makePhysicsHandler("/api/signs/live", false));
+    server.addHandler(makeSignJsonHandler("/api/signs/preempt", 1U));
+    server.addHandler(makeSignJsonHandler("/api/signs/live", 0U));
+    server.addHandler(makeSignJsonHandler("/api/signs/meta", 2U));
 
     // 5. POST /api/signs/upload?id=<slug>&name=<label>&tags=<t1,t2> — Zero-RAM-buffer streaming `.vsg` upload to microSD
     server.on(
@@ -210,41 +229,6 @@ inline void registerSignApiRoutes(
             }
         }
     );
-
-    // 6. POST /api/signs/meta — Save display label & comma-separated tags in `/signs/_tags.tsv`
-    server.addHandler(new AsyncCallbackJsonWebHandler(
-        "/api/signs/meta",
-        [checkAuth](AsyncWebServerRequest* request, JsonVariant& json) {
-            if (!checkAuth(request)) return;
-            if (!json.is<JsonObject>()) {
-                request->send(400, "application/json", "{\"status\":\"error\"}");
-                return;
-            }
-            JsonObjectConst body = json.as<JsonObjectConst>();
-            char slug[48], lbl[40], tgs[48], cat[16];
-            SignEngine::sanitizeSlug(body["id"] | "", slug, sizeof(slug));
-            if (slug[0] == '\0') {
-                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing id\"}");
-                return;
-            }
-            const char* rawLbl = body["label"] | (body["name"] | "");
-            const char* rawTgs = body["tags"] | "";
-            SignEngine::sanitizeLabel(rawLbl, lbl, sizeof(lbl));
-            SignEngine::sanitizeTags(rawTgs, tgs, sizeof(tgs));
-            if (!SignEngine::saveSignMetaToSd(slug, lbl, tgs)) {
-                request->send(503, "application/json", "{\"status\":\"error\",\"message\":\"SD unavailable\"}");
-                return;
-            }
-            SignEngine::firstTag(tgs, cat, sizeof(cat));
-            char resp[256];
-            snprintf(
-                resp, sizeof(resp),
-                "{\"status\":\"ok\",\"id\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"tags\":\"%s\"}",
-                slug, lbl, cat, tgs
-            );
-            request->send(200, "application/json", resp);
-        }
-    ));
 
     // 7. DELETE /api/signs/file?id=<slug> — Remove custom/synced `.vsg` from `/signs/`
     server.on("/api/signs/file", HTTP_DELETE, [checkAuth](AsyncWebServerRequest* request) {

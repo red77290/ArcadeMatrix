@@ -555,22 +555,41 @@ static constexpr const char* kSignTagsPath = "/signs/_tags.tsv";
 static constexpr const char* kSignTagsTmpPath = "/signs/_tags.tmp";
 static constexpr size_t kSignTagsMaxBytes = 3072U;
 
-static void readTagsTsvFromSd(std::string& out) {
-    out.clear();
+struct TagsTsvBuf {
+    char* ptr = nullptr;
+    size_t len = 0;
+    ~TagsTsvBuf() { if (ptr) std::free(ptr); }
+    const char* c_str() const { return ptr ? ptr : ""; }
+    void loadFromSd() {
+        if (ptr) { std::free(ptr); ptr = nullptr; len = 0; }
 #if defined(ESP32) && !defined(UNIT_TEST)
-    if (!BoardProfile::current().isStorageAvailable()) return;
-    SdLockGuard guard(pdMS_TO_TICKS(1000));
-    if (!guard || !sd.exists(kSignTagsPath)) return;
-    FsFile f = sd.open(kSignTagsPath, FILE_OPEN_READ);
-    if (!f) return;
-    const size_t sz = f.size();
-    if (sz > 0U && sz <= kSignTagsMaxBytes) {
-        out.resize(sz);
-        const size_t rd = f.read(reinterpret_cast<uint8_t*>(&out[0]), sz);
-        out.resize(rd);
-    }
-    f.close();
+        if (!BoardProfile::current().isStorageAvailable()) return;
+        SdLockGuard guard(pdMS_TO_TICKS(1000));
+        if (!guard || !sd.exists(kSignTagsPath)) return;
+        FsFile f = sd.open(kSignTagsPath, FILE_OPEN_READ);
+        if (!f) return;
+        const size_t sz = f.size();
+        if (sz > 0U && sz <= kSignTagsMaxBytes) {
+            ptr = static_cast<char*>(std::malloc(sz + 1U));
+            if (ptr) {
+                len = f.read(reinterpret_cast<uint8_t*>(ptr), sz);
+                ptr[len] = '\0';
+            }
+        }
+        f.close();
 #endif
+    }
+};
+
+static bool eqSpanIgnoreCase(const char* a, size_t aLen, const char* b, size_t bLen) {
+    if (aLen != bLen) return false;
+    for (size_t i = 0U; i < aLen; ++i) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = static_cast<char>(cb + 32);
+        if (ca != cb) return false;
+    }
+    return true;
 }
 
 static void applySignMetaOverride(
@@ -607,8 +626,8 @@ static bool pickNextCarouselSlug(const char* currentResolved, const char* filter
     // Zero-vector streaming scan of `/signs/` so esp32dev cycles through all SD signs
     // (honoring an optional tag filter) without allocating a `std::vector<SignCatalogItem>`.
     if (BoardProfile::current().isStorageAvailable()) {
-        std::string tagsTsv;
-        if (hasFilter) readTagsTsvFromSd(tagsTsv);
+        TagsTsvBuf tagsTsv;
+        if (hasFilter) tagsTsv.loadFromSd();
         SdLockGuard guard(pdMS_TO_TICKS(500));
         if (guard && sd.exists("/signs")) {
             FsFile dir = sd.open("/signs", FILE_OPEN_READ);
@@ -798,17 +817,7 @@ bool SignEngine::tagsContain(const char* tagsCsv, const char* targetTag) {
         while (*p == ',' || *p == ' ') ++p;
         const char* start = p;
         while (*p != '\0' && *p != ',') ++p;
-        const size_t len = static_cast<size_t>(p - start);
-        if (len == tLen) {
-            bool eq = true;
-            for (size_t i = 0U; i < len; ++i) {
-                char a = start[i], b = targetTag[i];
-                if (a >= 'A' && a <= 'Z') a = static_cast<char>(a + 32);
-                if (b >= 'A' && b <= 'Z') b = static_cast<char>(b + 32);
-                if (a != b) { eq = false; break; }
-            }
-            if (eq) return true;
-        }
+        if (eqSpanIgnoreCase(start, static_cast<size_t>(p - start), targetTag, tLen)) return true;
     }
     return false;
 }
@@ -846,67 +855,48 @@ bool SignEngine::lookupSignMetaInTsv(
         while (trimEnd > p && (trimEnd[-1] == '\r' || trimEnd[-1] == '\n')) --trimEnd;
         const char* tab1 = p;
         while (tab1 < trimEnd && *tab1 != '\t') ++tab1;
-        if (static_cast<size_t>(tab1 - p) == sLen && tab1 < trimEnd) {
-            bool eq = true;
-            for (size_t i = 0U; i < sLen; ++i) {
-                char a = p[i], b = slug[i];
-                if (a >= 'A' && a <= 'Z') a = static_cast<char>(a + 32);
-                if (b >= 'A' && b <= 'Z') b = static_cast<char>(b + 32);
-                if (a != b) { eq = false; break; }
+        if (tab1 < trimEnd && eqSpanIgnoreCase(p, static_cast<size_t>(tab1 - p), slug, sLen)) {
+            const char* col2 = tab1 + 1;
+            const char* tab2 = col2;
+            while (tab2 < trimEnd && *tab2 != '\t') ++tab2;
+            const char* tagStart = (tab2 < trimEnd) ? (tab2 + 1) : col2;
+            if (tab2 < trimEnd && outLabel && labelCap > 0U) {
+                const size_t n = std::min<size_t>(static_cast<size_t>(tab2 - col2), labelCap - 1U);
+                std::memcpy(outLabel, col2, n);
+                outLabel[n] = '\0';
+                sanitizeLabel(outLabel, outLabel, labelCap);
             }
-            if (eq) {
-                const char* col2 = tab1 + 1;
-                const char* tab2 = col2;
-                while (tab2 < trimEnd && *tab2 != '\t') ++tab2;
-                if (tab2 < trimEnd) {
-                    // 3-column format: slug \t label \t tags
-                    if (outLabel && labelCap > 0U) {
-                        const size_t n = std::min<size_t>(static_cast<size_t>(tab2 - col2), labelCap - 1U);
-                        std::memcpy(outLabel, col2, n);
-                        outLabel[n] = '\0';
-                        sanitizeLabel(outLabel, outLabel, labelCap);
-                    }
-                    if (outTags && tagsCap > 0U) {
-                        const char* col3 = tab2 + 1;
-                        const size_t n = std::min<size_t>(static_cast<size_t>(trimEnd - col3), tagsCap - 1U);
-                        char rawT[64];
-                        const size_t cn = std::min<size_t>(n, sizeof(rawT) - 1U);
-                        std::memcpy(rawT, col3, cn);
-                        rawT[cn] = '\0';
-                        sanitizeTags(rawT, outTags, tagsCap);
-                    }
-                } else if (outTags && tagsCap > 0U) {
-                    // 2-column fallback: slug \t tags
-                    char rawT[64];
-                    const size_t cn = std::min<size_t>(static_cast<size_t>(trimEnd - col2), sizeof(rawT) - 1U);
-                    std::memcpy(rawT, col2, cn);
-                    rawT[cn] = '\0';
-                    sanitizeTags(rawT, outTags, tagsCap);
-                }
-                return true;
+            if (outTags && tagsCap > 0U) {
+                char rawT[64];
+                const size_t cn = std::min<size_t>(static_cast<size_t>(trimEnd - tagStart), sizeof(rawT) - 1U);
+                std::memcpy(rawT, tagStart, cn);
+                rawT[cn] = '\0';
+                sanitizeTags(rawT, outTags, tagsCap);
             }
+            return true;
         }
         p = (*lineEnd == '\n') ? (lineEnd + 1) : lineEnd;
     }
     return false;
 }
 
-std::string SignEngine::upsertSignMetaInTsv(
+size_t SignEngine::upsertSignMetaInTsv(
     const char* tsv,
     const char* slug,
     const char* label,
-    const char* tags
+    const char* tags,
+    char* outBuf,
+    size_t outCap
 ) {
-    char cleanSlug[48];
-    char cleanLbl[40];
-    char cleanTgs[48];
+    if (!outBuf || outCap == 0U) return 0U;
+    outBuf[0] = '\0';
+    char cleanSlug[48], cleanLbl[40], cleanTgs[48];
     sanitizeSlug(slug, cleanSlug, sizeof(cleanSlug));
     sanitizeLabel(label, cleanLbl, sizeof(cleanLbl));
     sanitizeTags(tags, cleanTgs, sizeof(cleanTgs));
-    std::string out;
+    const size_t sLen = strlen(cleanSlug);
+    size_t pos = 0U;
     if (tsv && tsv[0] != '\0') {
-        out.reserve(strlen(tsv) + 96U);
-        const size_t sLen = strlen(cleanSlug);
         const char* p = tsv;
         while (*p != '\0') {
             const char* lineEnd = p;
@@ -916,35 +906,25 @@ std::string SignEngine::upsertSignMetaInTsv(
             if (trimEnd > p) {
                 const char* tab1 = p;
                 while (tab1 < trimEnd && *tab1 != '\t') ++tab1;
-                bool match = (sLen > 0U && static_cast<size_t>(tab1 - p) == sLen);
-                if (match) {
-                    for (size_t i = 0U; i < sLen; ++i) {
-                        char a = p[i], b = cleanSlug[i];
-                        if (a >= 'A' && a <= 'Z') a = static_cast<char>(a + 32);
-                        if (b >= 'A' && b <= 'Z') b = static_cast<char>(b + 32);
-                        if (a != b) { match = false; break; }
-                    }
-                }
-                if (!match) {
-                    out.append(p, static_cast<size_t>(trimEnd - p));
-                    out.push_back('\n');
+                const bool match = (sLen > 0U && eqSpanIgnoreCase(p, static_cast<size_t>(tab1 - p), cleanSlug, sLen));
+                const size_t lineLen = static_cast<size_t>(trimEnd - p);
+                if (!match && pos + lineLen + 2U <= outCap) {
+                    std::memcpy(outBuf + pos, p, lineLen);
+                    pos += lineLen;
+                    outBuf[pos++] = '\n';
                 }
             }
             p = (*lineEnd == '\n') ? (lineEnd + 1) : lineEnd;
         }
     }
-    if (cleanSlug[0] != '\0' && (cleanLbl[0] != '\0' || cleanTgs[0] != '\0')) {
-        const size_t addLen = strlen(cleanSlug) + strlen(cleanLbl) + strlen(cleanTgs) + 4U;
-        if (out.size() + addLen <= kSignTagsMaxBytes) {
-            out.append(cleanSlug);
-            out.push_back('\t');
-            out.append(cleanLbl);
-            out.push_back('\t');
-            out.append(cleanTgs);
-            out.push_back('\n');
+    if (cleanSlug[0] != '\0' && (cleanLbl[0] != '\0' || cleanTgs[0] != '\0') && pos + 4U < outCap) {
+        const int n = snprintf(outBuf + pos, outCap - pos, "%s\t%s\t%s\n", cleanSlug, cleanLbl, cleanTgs);
+        if (n > 0 && pos + static_cast<size_t>(n) < outCap) {
+            pos += static_cast<size_t>(n);
         }
     }
-    return out;
+    outBuf[pos] = '\0';
+    return pos;
 }
 
 bool SignEngine::saveSignMetaToSd(const char* rawSlug, const char* rawLabel, const char* rawTags) {
@@ -953,27 +933,38 @@ bool SignEngine::saveSignMetaToSd(const char* rawSlug, const char* rawLabel, con
     if (cleanSlug[0] == '\0') return false;
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (!BoardProfile::current().isStorageAvailable()) return false;
-    std::string cur;
-    readTagsTsvFromSd(cur);
-    std::string next = upsertSignMetaInTsv(cur.c_str(), cleanSlug, rawLabel, rawTags);
-    SdLockGuard guard(pdMS_TO_TICKS(1500));
-    if (!guard) return false;
-    if (!sd.exists("/signs")) (void)sd.mkdir("/signs");
-    if (sd.exists(kSignTagsTmpPath)) (void)sd.remove(kSignTagsTmpPath);
-    if (next.empty()) {
-        if (sd.exists(kSignTagsPath)) (void)sd.remove(kSignTagsPath);
-        return true;
+    TagsTsvBuf cur;
+    cur.loadFromSd();
+    const size_t outCap = std::min<size_t>(cur.len + 160U, kSignTagsMaxBytes + 1U);
+    char* nextBuf = static_cast<char*>(std::malloc(outCap));
+    if (!nextBuf) return false;
+    const size_t nextLen = upsertSignMetaInTsv(cur.c_str(), cleanSlug, rawLabel, rawTags, nextBuf, outCap);
+    bool ok = false;
+    {
+        SdLockGuard guard(pdMS_TO_TICKS(1500));
+        if (guard) {
+            if (!sd.exists("/signs")) (void)sd.mkdir("/signs");
+            if (sd.exists(kSignTagsTmpPath)) (void)sd.remove(kSignTagsTmpPath);
+            if (nextLen == 0U) {
+                if (sd.exists(kSignTagsPath)) (void)sd.remove(kSignTagsPath);
+                ok = true;
+            } else {
+                FsFile f = sd.open(kSignTagsTmpPath, FILE_OPEN_WRITE);
+                if (f) {
+                    const size_t wr = f.write(reinterpret_cast<const uint8_t*>(nextBuf), nextLen);
+                    f.close();
+                    if (wr == nextLen) {
+                        if (sd.exists(kSignTagsPath)) (void)sd.remove(kSignTagsPath);
+                        ok = sd.rename(kSignTagsTmpPath, kSignTagsPath);
+                    } else {
+                        (void)sd.remove(kSignTagsTmpPath);
+                    }
+                }
+            }
+        }
     }
-    FsFile f = sd.open(kSignTagsTmpPath, FILE_OPEN_WRITE);
-    if (!f) return false;
-    const size_t wr = f.write(reinterpret_cast<const uint8_t*>(next.data()), next.size());
-    f.close();
-    if (wr != next.size()) {
-        (void)sd.remove(kSignTagsTmpPath);
-        return false;
-    }
-    if (sd.exists(kSignTagsPath)) (void)sd.remove(kSignTagsPath);
-    return sd.rename(kSignTagsTmpPath, kSignTagsPath);
+    std::free(nextBuf);
+    return ok;
 #else
     (void)rawLabel;
     (void)rawTags;
@@ -1037,8 +1028,8 @@ static bool readNextSdSignEntry(FsFile& dir, uint16_t& sdCount, uint64_t& romMas
 
 void SignEngine::listCatalog(std::vector<SignCatalogItem>& outItems) {
     outItems.clear();
-    std::string tagsTsv;
-    readTagsTsvFromSd(tagsTsv);
+    TagsTsvBuf tagsTsv;
+    tagsTsv.loadFromSd();
 #if defined(ESP32) && !defined(UNIT_TEST)
     if (engines::signs::kBuiltinVsgSignCount > 0U &&
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >=
@@ -1118,7 +1109,7 @@ struct SignCatalogJsonStreamer {
     char uniqueTags[24][16] = {};
     uint64_t sdOverrideMask = 0ULL;
     bool dirOpen = false;
-    std::string tagsTsv;
+    TagsTsvBuf tagsTsv;
 #if defined(ESP32) && !defined(UNIT_TEST)
     FsFile dir;
 #endif
@@ -1142,15 +1133,14 @@ struct SignCatalogJsonStreamer {
             while (*p != '\0' && *p != ',') ++p;
             const size_t len = static_cast<size_t>(p - start);
             if (len == 0U || len >= 16U) continue;
-            char tok[16];
-            std::memcpy(tok, start, len);
-            tok[len] = '\0';
             bool seen = false;
             for (uint8_t i = 0U; i < uniqueTagCount; ++i) {
-                if (equalsIgnoreCase(uniqueTags[i], tok)) { seen = true; break; }
+                if (eqSpanIgnoreCase(uniqueTags[i], strlen(uniqueTags[i]), start, len)) { seen = true; break; }
             }
             if (!seen) {
-                copyCstr(uniqueTags[uniqueTagCount++], 16U, tok);
+                std::memcpy(uniqueTags[uniqueTagCount], start, len);
+                uniqueTags[uniqueTagCount][len] = '\0';
+                ++uniqueTagCount;
             }
         }
     }
@@ -1195,7 +1185,7 @@ size_t fillSignCatalogChunk(SignCatalogJsonStreamer* s, uint8_t* buf, size_t max
 
     while (out < maxLen && s->phase < 5U) {
         if (s->phase == 0U) {
-            readTagsTsvFromSd(s->tagsTsv);
+            s->tagsTsv.loadFromSd();
             static constexpr const char kPresetRandom[] =
                 "[{\"value\":\"random\",\"label\":\"Random (All Signs)\",\"preset\":true}";
             const size_t n = sizeof(kPresetRandom) - 1U;

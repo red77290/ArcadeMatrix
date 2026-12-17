@@ -7850,17 +7850,18 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
         SignEngine::firstTag(tagsBuf, catBuf, sizeof(catBuf));
         TEST_ASSERT_EQUAL_STRING("brands", catBuf);
 
-        std::string tsv = SignEngine::upsertSignMetaInTsv("", "coca_cola", "Coca-Cola", "Brands, Drinks");
-        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "pepsi", "Pepsi", "drinks,vintage");
-        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "coca_cola", "Coca-Cola Classic", "brands,drinks,soda");
-        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "coca_cola", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+        char tsv1[512], tsv2[512];
+        SignEngine::upsertSignMetaInTsv("", "coca_cola", "Coca-Cola", "Brands, Drinks", tsv1, sizeof(tsv1));
+        SignEngine::upsertSignMetaInTsv(tsv1, "pepsi", "Pepsi", "drinks,vintage", tsv2, sizeof(tsv2));
+        SignEngine::upsertSignMetaInTsv(tsv2, "coca_cola", "Coca-Cola Classic", "brands,drinks,soda", tsv1, sizeof(tsv1));
+        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv1, "coca_cola", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
         TEST_ASSERT_EQUAL_STRING("Coca-Cola Classic", lblBuf);
         TEST_ASSERT_EQUAL_STRING("brands,drinks,soda", tagsBuf);
-        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv1, "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
         TEST_ASSERT_EQUAL_STRING("Pepsi", lblBuf);
         TEST_ASSERT_EQUAL_STRING("drinks,vintage", tagsBuf);
-        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "pepsi", "", "");
-        TEST_ASSERT_FALSE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+        SignEngine::upsertSignMetaInTsv(tsv1, "pepsi", "", "", tsv2, sizeof(tsv2));
+        TEST_ASSERT_FALSE(SignEngine::lookupSignMetaInTsv(tsv2, "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
 
         // Auto-derive slug from label when `id` query param is omitted
         VsgSdUploadStream upMeta;

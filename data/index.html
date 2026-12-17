@@ -12807,7 +12807,7 @@ function _renderSignsCatPills() {
 }
 
 function _openSignMetaModal(mode, item) {
-  const isUp = mode === 'upload', S = _signsUiState;
+  const isUp = mode === 'upload', S = _signsUiState, $q = (p, s) => p.querySelector(s);
   const prev = document.getElementById('sign-meta-modal-overlay');
   if (prev) prev.remove();
   const ov = document.createElement('div');
@@ -12816,61 +12816,46 @@ function _openSignMetaModal(mode, item) {
   const allTags = Array.from(_signAllTagCounts().keys()).sort((a, b) => a.localeCompare(b));
   const initName = isUp ? '' : (item.label || item.value || '');
   const initTags = isUp ? (S.selectedCat !== 'all' ? S.selectedCat : '') : _signTagsArr(item).join(', ');
-  ov.innerHTML = `<div class="modal-box" style="max-width:460px;width:92vw">
-    <div class="modal-header"><h3 class="modal-title">${isUp ? '⬆ ' : '🏷️ '}${_signEsc(t(isUp ? 'signs_modal_upload_title' : 'signs_modal_edit_title'))}</h3><button type="button" class="modal-close" aria-label="Close">×</button></div>
-    <div style="display:flex;flex-direction:column;gap:.85rem;padding:1rem 1.25rem">
-      ${isUp ? `<div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_file'))}</label><input type="file" id="sm-file" class="input" accept=".vsg,application/octet-stream" style="padding:.45rem"><div id="sm-file-info" style="font-size:.74rem;color:var(--text-muted);margin-top:.25rem;font-family:monospace"></div></div>` : ''}
-      <div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_name'))}</label><input type="text" id="sm-name" class="input" maxlength="39" placeholder="${_signEsc(t('signs_field_name_ph'))}" value="${_signEsc(initName)}"><div style="font-size:.72rem;color:var(--text-muted);margin-top:.25rem;font-family:monospace">${_signEsc(t('signs_field_file_out'))} <strong id="sm-slug" style="color:#00e5ff">${_signEsc(isUp ? 'custom_sign.vsg' : `${item.value}.vsg`)}</strong></div></div>
-      <div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_tags'))}</label><input type="text" id="sm-tags" class="input" maxlength="47" placeholder="${_signEsc(t('signs_field_tags_ph'))}" value="${_signEsc(initTags)}">${allTags.length ? `<div id="sm-tag-chips" style="display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.45rem">${allTags.map(tg => `<button type="button" class="btn btn-sm btn-secondary sm-chip" data-tg="${_signEsc(tg)}" style="padding:2px 8px;font-size:.73rem">+ ${_signEsc(tg)}</button>`).join('')}</div>` : ''}</div>
-    </div>
-    <div class="modal-footer"><button type="button" class="btn btn-secondary sm-cancel">${_signEsc(t('gifs_cancel'))}</button><button type="button" id="sm-submit" class="btn btn-primary">${_signEsc(isUp ? t('signs_btn_upload_vsg') : t('signs_btn_save'))}</button></div>
-  </div>`;
+  const fg = (lbl, h) => `<div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.3rem">${_signEsc(lbl)}</label>${h}</div>`;
+  const mono = 'font-size:.73rem;color:var(--text-muted);margin-top:.25rem;font-family:monospace';
+  ov.innerHTML = `<div class="modal-box" style="max-width:460px;width:92vw"><div class="modal-header"><h3 class="modal-title">${isUp ? '⬆ ' : '🏷️ '}${_signEsc(t(isUp ? 'signs_modal_upload_title' : 'signs_modal_edit_title'))}</h3><button type="button" class="modal-close">×</button></div><div style="display:flex;flex-direction:column;gap:.8rem;padding:1rem 1.2rem">${isUp ? fg(t('signs_field_file'), `<input type="file" id="sm-file" class="input" accept=".vsg,application/octet-stream" style="padding:.4rem"><div id="sm-file-info" style="${mono}"></div>`) : ''}${fg(t('signs_field_name'), `<input type="text" id="sm-name" class="input" maxlength="39" placeholder="${_signEsc(t('signs_field_name_ph'))}" value="${_signEsc(initName)}"><div style="${mono}">${_signEsc(t('signs_field_file_out'))} <strong id="sm-slug" style="color:#00e5ff">${_signEsc(isUp ? 'custom_sign.vsg' : `${item.value}.vsg`)}</strong></div>`)}${fg(t('signs_field_tags'), `<input type="text" id="sm-tags" class="input" maxlength="47" placeholder="${_signEsc(t('signs_field_tags_ph'))}" value="${_signEsc(initTags)}">${allTags.length ? `<div class="sg-row" style="margin-top:.4rem">${allTags.map(tg => `<button type="button" class="btn btn-sm btn-secondary sm-chip" data-tg="${_signEsc(tg)}" style="padding:2px 8px;font-size:.73rem">+ ${_signEsc(tg)}</button>`).join('')}</div>` : ''}`)}</div><div class="modal-footer"><button type="button" class="btn btn-secondary sm-cancel">${_signEsc(t('gifs_cancel'))}</button><button type="button" id="sm-submit" class="btn btn-primary">${_signEsc(isUp ? t('signs_btn_upload_vsg') : t('signs_btn_save'))}</button></div></div>`;
   document.body.appendChild(ov);
   const close = () => ov.remove();
-  ov.querySelector('.modal-close').onclick = close;
-  ov.querySelector('.sm-cancel').onclick = close;
-  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+  $q(ov, '.modal-close').onclick = $q(ov, '.sm-cancel').onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
 
-  const fEl = ov.querySelector('#sm-file'), fInfo = ov.querySelector('#sm-file-info');
-  const nEl = ov.querySelector('#sm-name'), slugEl = ov.querySelector('#sm-slug'), tEl = ov.querySelector('#sm-tags'), subBtn = ov.querySelector('#sm-submit');
-  const parseTagsVal = () => tEl.value.split(/[,;]/).map(s => s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')).filter(Boolean);
+  const fEl = $q(ov, '#sm-file'), fInfo = $q(ov, '#sm-file-info'), nEl = $q(ov, '#sm-name'), slugEl = $q(ov, '#sm-slug'), tEl = $q(ov, '#sm-tags'), subBtn = $q(ov, '#sm-submit');
+  const parseTags = () => tEl.value.split(/[,;]/).map(s => s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')).filter(Boolean);
   const syncChips = () => {
-    const cur = new Set(parseTagsVal());
+    const cur = new Set(parseTags());
     ov.querySelectorAll('.sm-chip').forEach(c => {
       const tg = c.getAttribute('data-tg'), on = cur.has(tg);
       c.className = `btn btn-sm ${on ? 'btn-primary' : 'btn-secondary'} sm-chip`;
       c.textContent = (on ? '✓ ' : '+ ') + tg;
     });
   };
-  const syncSlug = () => {
-    if (!isUp) return;
-    const base = nEl.value.trim() || (fEl && fEl.files[0] ? fEl.files[0].name : '');
-    slugEl.textContent = _signSlugify(base) + '.vsg';
-  };
+  const syncSlug = () => { if (isUp) slugEl.textContent = _signSlugify(nEl.value.trim() || (fEl && fEl.files[0] ? fEl.files[0].name : '')) + '.vsg'; };
   if (fEl) {
-    fEl.addEventListener('change', () => {
+    fEl.onchange = () => {
       const f = fEl.files && fEl.files[0];
       if (!f) { if (fInfo) fInfo.textContent = ''; return; }
       if (fInfo) fInfo.textContent = `${f.name} (${(f.size / 1024).toFixed(1)} KB)`;
-      if (!nEl.value.trim()) {
-        nEl.value = f.name.replace(/\.vsg$/i, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim().slice(0, 39);
-      }
+      if (!nEl.value.trim()) nEl.value = f.name.replace(/\.vsg$/i, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim().slice(0, 39);
       syncSlug();
-    });
+    };
   }
-  nEl.addEventListener('input', syncSlug);
-  tEl.addEventListener('input', syncChips);
-  ov.querySelectorAll('.sm-chip').forEach(c => c.addEventListener('click', () => {
-    const tg = c.getAttribute('data-tg'), arr = parseTagsVal(), idx = arr.indexOf(tg);
+  nEl.oninput = syncSlug;
+  tEl.oninput = syncChips;
+  ov.querySelectorAll('.sm-chip').forEach(c => c.onclick = () => {
+    const tg = c.getAttribute('data-tg'), arr = parseTags(), idx = arr.indexOf(tg);
     if (idx >= 0) arr.splice(idx, 1); else arr.push(tg);
     tEl.value = arr.join(', ');
     syncChips();
-  }));
+  });
   syncChips(); syncSlug();
 
   subBtn.onclick = async () => {
-    const label = nEl.value.trim().slice(0, 39);
-    const tags = Array.from(new Set(parseTagsVal())).join(',');
+    const label = nEl.value.trim().slice(0, 39), tags = Array.from(new Set(parseTags())).join(',');
     subBtn.disabled = true;
     try {
       if (isUp) {

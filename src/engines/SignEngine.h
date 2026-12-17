@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
-#include <string>
 #include <vector>
 
 struct SignCatalogItem {
@@ -239,11 +238,13 @@ public:
         char* outTags,
         size_t tagsCap
     );
-    static std::string upsertSignMetaInTsv(
+    static size_t upsertSignMetaInTsv(
         const char* tsv,
         const char* slug,
         const char* label,
-        const char* tags
+        const char* tags,
+        char* outBuf,
+        size_t outCap
     );
 
 private:
