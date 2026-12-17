@@ -19,6 +19,15 @@ repo_dir = os.path.dirname(script_dir)
 input_file = os.path.join(repo_dir, "data", "index.html")
 output_file = os.path.join(repo_dir, "src", "api", "WebUI.h")
 
+_scons_env = None
+try:
+    Import("env")  # type: ignore[name-defined]
+    _scons_env = env  # type: ignore[name-defined]
+    pio_env = str(_scons_env.get("PIOENV", "") or "")
+except Exception:
+    pio_env = os.environ.get("PIOENV", "")
+is_esp32dev_profile = pio_env in ("esp32dev", "esp32dev_memtrace")
+
 if not os.path.exists(input_file):
     print(f"Error: {input_file} not found.")
     sys.exit(1)
@@ -365,7 +374,39 @@ def _build_packed_catalog_iife(catalog, themes, meta_map, en_dict):
     )
     return packed_js
 
-def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
+def _strip_div_by_id(html, div_id):
+    """Remove a balanced <div id="...">...</div> block from HTML."""
+    m = re.search(rf'<div\b[^>]*\bid=["\']{re.escape(div_id)}["\'][^>]*>', html)
+    if not m:
+        return html
+    start = m.start()
+    pos = m.end()
+    depth = 1
+    tag_re = re.compile(r'<(/?)div\b[^>]*>', re.I)
+    while depth > 0:
+        tm = tag_re.search(html, pos)
+        if not tm:
+            return html
+        depth += -1 if tm.group(1) else 1
+        pos = tm.end()
+    return html[:start] + html[pos:]
+
+def _prune_esp32dev_audio_webui(content):
+    """Strip WebRadio HTML card & audio polling JS on esp32dev (AM_CAP_AUDIO_SUBSYSTEM=0)."""
+    content = _strip_div_by_id(content, "card-audio-streaming")
+    # Replace fetchAudioStatus / refreshAudioStatus / initAudioStreaming bodies with safe no-op stubs
+    audio_js_re = re.compile(
+        r'async\s+function\s+fetchAudioStatus\s*\(\s*\)\s*\{[\s\S]*?function\s+initAudioStreaming\s*\(\s*\)\s*\{[\s\S]*?\n\}\n(?=\nfunction\s+initNetworkSettings\b)'
+    )
+    if audio_js_re.search(content):
+        content = audio_js_re.sub(
+            "function fetchAudioStatus(){}function refreshAudioStatus(){}function initAudioStreaming(){}\n",
+            content,
+            count=1,
+        )
+    return content
+
+def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map, prune_i18n_keys=None):
     """
     Pack `const translations = { en: {...}, fr: {...}, es: {...} };` into a deterministic
     similarity-ordered key stream + tab-delimited value stream (`K` + `V`), place the interned
@@ -458,6 +499,12 @@ def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
     if set(en_map.keys()) != set(fr_map.keys()) or set(en_map.keys()) != set(es_map.keys()):
         return content, False, set()
 
+    pruned_keys = sorted(k for k in (prune_i18n_keys or ()) if k in en_map)
+    for k in pruned_keys:
+        en_map.pop(k, None)
+        fr_map.pop(k, None)
+        es_map.pop(k, None)
+
     skeys = sorted(en_map.keys())
     has_tab_or_soh = any(
         ('\t' in m_lang[k] or '\x01' in m_lang[k])
@@ -516,9 +563,14 @@ def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
     packed_cat = _build_packed_catalog_iife(catalog, themes, meta_map, en_map)
 
     try:
+        prune_js = (
+            f"for(const k of {json.dumps(pruned_keys)}){{delete a.en[k];delete a.fr[k];delete a.es[k];}}"
+            if pruned_keys else ""
+        )
         verify_js = (
             "const assert=require('assert');const window={};"
             f"const a=(()=>{{{orig_stmt};return translations}})();"
+            f"{prune_js}"
             f"{packed_tr}{packed_cat}"
             "assert.deepStrictEqual(a,translations);"
             f"assert.deepStrictEqual(window.COMPILED_ENGINE_CATALOG,{json.dumps(catalog)});"
@@ -591,8 +643,10 @@ def _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map):
 
     return updated, can_alias_dom, set(en_map.keys())
 
-def minify_webui(content, catalog, themes, meta_map):
-    content, use_dom_helpers, verified_i18n_keys = _pack_i18n_and_catalog_lossless(content, catalog, themes, meta_map)
+def minify_webui(content, catalog, themes, meta_map, prune_i18n_keys=None):
+    content, use_dom_helpers, verified_i18n_keys = _pack_i18n_and_catalog_lossless(
+        content, catalog, themes, meta_map, prune_i18n_keys=prune_i18n_keys
+    )
     if "/* [[COMPILED_ENGINE_CATALOG]] */" in content:
         injections = (
             f"window.COMPILED_ENGINE_CATALOG={json.dumps(catalog, separators=(',', ':'))};"
@@ -703,12 +757,66 @@ from extract_engine_catalog import extract_engine_catalog, extract_themes, extra
 
 engine_catalog = extract_engine_catalog(os.path.join(repo_dir, "src", "engines"))
 themes = extract_themes(os.path.join(repo_dir, "src", "api", "WebServerAPI.cpp"))
+prune_i18n_keys = set()
+
+if is_esp32dev_profile:
+    # esp32dev compiles with AM_CAP_AUDIO_SUBSYSTEM=0, AM_CAP_ENV_SENSORS=0, AM_CAP_PSRAM_FEATURES=0.
+    # Strip dead engine schemas, WebRadio markup/JS, and their exclusive i18n entries to protect
+    # the 4 MB Dual-OTA flash ceiling (ADR-0006) with zero runtime impact.
+    kept_catalog = []
+    dropped_engines = []
+    for entry in engine_catalog:
+        req = entry.get("requirements", {}) or {}
+        if req.get("needs_audio") or req.get("needs_temp_sensor") or req.get("needs_psram"):
+            dropped_engines.append(entry)
+        else:
+            kept_catalog.append(entry)
+    kept_field_ids = {
+        f.get("id")
+        for entry in kept_catalog
+        for f in (entry.get("schema") or [])
+        if f.get("id")
+    }
+    dropped_field_ids = {
+        f.get("id")
+        for entry in dropped_engines
+        for f in (entry.get("schema") or [])
+        if f.get("id")
+    } - kept_field_ids
+    for entry in dropped_engines:
+        eid = (entry.get("metadata") or {}).get("id", "")
+        if eid:
+            prune_i18n_keys.update({f"engine_{eid}", f"engine_desc_{eid}", f"engine_{eid.lower()}", f"engine_desc_{eid.lower()}"})
+    prune_i18n_keys.update({
+        "engine_visualizer", "engine_desc_visualizer",
+        "engine_decibel", "engine_desc_decibel",
+    })
+    for fid in dropped_field_ids:
+        prune_i18n_keys.update({f"field_{fid}", f"field_desc_{fid}"})
+
+    html_text = _prune_esp32dev_audio_webui(html_text)
+    # Also prune all radio_* i18n keys (only referenced by the stripped #card-audio-streaming card/JS)
+    prune_i18n_keys.update(re.findall(r'(?m)^\s*(radio_[A-Za-z0-9_]+)\s*:', html_text))
+
+    # Safety check: never prune any key still referenced outside `const translations = { ... };`
+    m_tr_decl = re.search(r'\bconst\s+translations\s*=\s*\{', html_text)
+    if m_tr_decl:
+        tr_end = html_text.find("function t(", m_tr_decl.start())
+        outside_tr = html_text[:m_tr_decl.start()] + (html_text[tr_end:] if tr_end > 0 else "")
+        prune_i18n_keys = {k for k in prune_i18n_keys if not re.search(rf'\b{re.escape(k)}\b', outside_tr)}
+
+    engine_catalog = kept_catalog
+    print(
+        f"✂️  [esp32dev profile] Pruned {len(dropped_engines)} uncompiled engines, WebRadio UI, "
+        f"and {len(prune_i18n_keys)} unused i18n keys."
+    )
+
 engine_meta_map = extract_engine_meta_map(engine_catalog)
 
 if "/* [[COMPILED_ENGINE_CATALOG]] */" in html_text:
     print(f"✅ Injected compile-time engine catalog ({len(engine_catalog)} engines), {len(themes)} themes, and metadata into WebUI.")
 
-minified_html = minify_webui(html_text, engine_catalog, themes, engine_meta_map)
+minified_html = minify_webui(html_text, engine_catalog, themes, engine_meta_map, prune_i18n_keys=prune_i18n_keys)
 try:
     for idx, part in enumerate(minified_html.split("<script>")[1:], 1):
         script_code = part.split("</script>")[0]
@@ -724,7 +832,7 @@ raw_data = minified_html.encode('utf-8')
 # on WebUI.h, crucial for esp32dev 4 MB Dual-OTA ceiling), with automatic zlib-9 fallback.
 try:
     import zopfli.gzip as _zgzip
-    data = _zgzip.compress(raw_data, numiterations=15)
+    data = _zgzip.compress(raw_data, numiterations=25 if is_esp32dev_profile else 15)
     if zlib.decompress(data, 31) != raw_data:
         raise RuntimeError("Zopfli gzip round-trip verification failed")
 except ImportError:
@@ -824,10 +932,10 @@ if not os.path.exists(build_info_file) or open(build_info_file, "r", encoding="u
 else:
     print(f"{build_info_file} is up-to-date (v{firmware_version}, commit {git_commit}).")
 
-try:
-    Import("env")
+if _scons_env is not None:
+    env = _scons_env
     env.Append(CPPDEFINES=[("BUILD_GIT_COMMIT", f'\\"{git_commit}\\"')])
-    if env.get("PIOENV") in ("esp32dev", "esp32dev_memtrace"):
+    if is_esp32dev_profile:
         env.Append(CXXFLAGS=["-fno-exceptions"])
 
     def verify_app0_partition_fit(source, target, env):
@@ -862,6 +970,4 @@ try:
                 sys.exit(1)
 
     env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", verify_app0_partition_fit)
-except Exception:
-    pass
 
