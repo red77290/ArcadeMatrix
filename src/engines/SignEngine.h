@@ -6,11 +6,13 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <vector>
 
 struct SignCatalogItem {
     char id[40] = "";
     char category[16] = "";
+    char tags[48] = "";
     char label[40] = "";
     uint16_t bytes = 0;
     bool fromSd = false;
@@ -116,6 +118,7 @@ private:
     uint32_t m_lastCarouselStepMs = 0;
     uint32_t m_carouselSalt = 0;
     char m_carouselCursor[48] = "";
+    char m_carouselFilter[20] = "";
     std::atomic<bool> m_carouselTaskRunning{false};
     std::atomic<bool> m_carouselActive{false};
 };
@@ -142,11 +145,13 @@ enum class VsgUploadErr : uint8_t {
 };
 
 /**
- * @brief Zero-RAM-buffering (~220 B) streaming `.vsg` uploader to microSD (`/signs/<slug>.tmp` -> `.vsg`)
+ * @brief Zero-RAM-buffering (~310 B) streaming `.vsg` uploader to microSD (`/signs/<slug>.tmp` -> `.vsg`)
  *        with incremental IEEE 802.3 CRC-32 validation across arbitrary TCP chunk boundaries.
  */
 struct VsgSdUploadStream {
     char cleanSlug[48] = "";
+    char cleanLabel[40] = "";
+    char cleanTags[48] = "";
     char tmpPath[64] = "";
     char finalPath[64] = "";
     uint8_t hdr[24] = {};
@@ -158,7 +163,12 @@ struct VsgSdUploadStream {
     bool tmpCreated = false;
     bool finalized = false;
 
-    bool begin(const char* rawSlug, size_t totalBytes);
+    bool begin(
+        const char* rawSlug,
+        size_t totalBytes,
+        const char* rawLabel = nullptr,
+        const char* rawTags = nullptr
+    );
     bool writeChunk(const uint8_t* data, size_t len, size_t offset);
     bool finish(uint32_t* outExpectedCrc = nullptr, uint32_t* outActualCrc = nullptr);
     int finishAndFormatJson(char* out, size_t cap);
@@ -166,7 +176,7 @@ struct VsgSdUploadStream {
 };
 
 /**
- * @brief Opaque zero-vector, zero-String chunked JSON streamer for `GET /api/signs` (~360 B RAM, zero shared_ptr bloat).
+ * @brief Opaque zero-vector, zero-String chunked JSON streamer for `GET /api/signs` (~760 B RAM, zero shared_ptr bloat).
  */
 struct SignCatalogJsonStreamer;
 SignCatalogJsonStreamer* createSignCatalogStream();
@@ -215,7 +225,26 @@ public:
         uint8_t customCubeCount = 0
     );
     static bool deleteVsgFromSd(const char* rawSlug);
+    static bool saveSignMetaToSd(const char* rawSlug, const char* rawLabel, const char* rawTags);
     static void sanitizeSlug(const char* raw, char* out, size_t outCap);
+    static void sanitizeLabel(const char* raw, char* out, size_t outCap);
+    static void sanitizeTags(const char* raw, char* out, size_t outCap);
+    static bool tagsContain(const char* tagsCsv, const char* targetTag);
+    static void firstTag(const char* tagsCsv, char* out, size_t outCap);
+    static bool lookupSignMetaInTsv(
+        const char* tsv,
+        const char* slug,
+        char* outLabel,
+        size_t labelCap,
+        char* outTags,
+        size_t tagsCap
+    );
+    static std::string upsertSignMetaInTsv(
+        const char* tsv,
+        const char* slug,
+        const char* label,
+        const char* tags
+    );
 
 private:
     void applyConfig(const EngineConfig* config);

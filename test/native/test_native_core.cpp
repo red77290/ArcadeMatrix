@@ -7832,7 +7832,42 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
         TEST_ASSERT_EQUAL_CHAR('[', streamedJson.front());
         TEST_ASSERT_EQUAL_CHAR(']', streamedJson.back());
         TEST_ASSERT_TRUE(streamedJson.find("\"value\":\"random\"") != std::string::npos);
+        TEST_ASSERT_TRUE(streamedJson.find("\"tags\":\"") != std::string::npos);
+        TEST_ASSERT_TRUE(streamedJson.find("\"value\":\"cat_") != std::string::npos);
         TEST_ASSERT_TRUE(streamedJson.find(engines::signs::kBuiltinVsgSigns[0].id) != std::string::npos);
+
+        // 1d. Dynamic sign tags, slug/label sanitization, and `_tags.tsv` upsert/lookup
+        char slugBuf[48], lblBuf[40], tagsBuf[48], catBuf[16];
+        SignEngine::sanitizeSlug("  Dr. Pepper 1985.vsg", slugBuf, sizeof(slugBuf));
+        TEST_ASSERT_EQUAL_STRING("dr_pepper_1985", slugBuf);
+        SignEngine::sanitizeLabel("  Coca-Cola \"Classic\"\t\n ", lblBuf, sizeof(lblBuf));
+        TEST_ASSERT_EQUAL_STRING("Coca-Cola Classic", lblBuf);
+        SignEngine::sanitizeTags(" Brands, drinks ; BRANDS, Diner Food! ", tagsBuf, sizeof(tagsBuf));
+        TEST_ASSERT_EQUAL_STRING("brands,drinks,diner_food", tagsBuf);
+        TEST_ASSERT_TRUE(SignEngine::tagsContain(tagsBuf, "drinks"));
+        TEST_ASSERT_TRUE(SignEngine::tagsContain(tagsBuf, "BRANDS"));
+        TEST_ASSERT_FALSE(SignEngine::tagsContain(tagsBuf, "drink"));
+        SignEngine::firstTag(tagsBuf, catBuf, sizeof(catBuf));
+        TEST_ASSERT_EQUAL_STRING("brands", catBuf);
+
+        std::string tsv = SignEngine::upsertSignMetaInTsv("", "coca_cola", "Coca-Cola", "Brands, Drinks");
+        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "pepsi", "Pepsi", "drinks,vintage");
+        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "coca_cola", "Coca-Cola Classic", "brands,drinks,soda");
+        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "coca_cola", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+        TEST_ASSERT_EQUAL_STRING("Coca-Cola Classic", lblBuf);
+        TEST_ASSERT_EQUAL_STRING("brands,drinks,soda", tagsBuf);
+        TEST_ASSERT_TRUE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+        TEST_ASSERT_EQUAL_STRING("Pepsi", lblBuf);
+        TEST_ASSERT_EQUAL_STRING("drinks,vintage", tagsBuf);
+        tsv = SignEngine::upsertSignMetaInTsv(tsv.c_str(), "pepsi", "", "");
+        TEST_ASSERT_FALSE(SignEngine::lookupSignMetaInTsv(tsv.c_str(), "pepsi", lblBuf, sizeof(lblBuf), tagsBuf, sizeof(tagsBuf)));
+
+        // Auto-derive slug from label when `id` query param is omitted
+        VsgSdUploadStream upMeta;
+        TEST_ASSERT_TRUE(upMeta.begin("", src.size, "Coca-Cola 1985", "Brands, Drinks"));
+        TEST_ASSERT_EQUAL_STRING("coca-cola_1985", upMeta.cleanSlug);
+        TEST_ASSERT_EQUAL_STRING("Coca-Cola 1985", upMeta.cleanLabel);
+        TEST_ASSERT_EQUAL_STRING("brands,drinks", upMeta.cleanTags);
     }
 
     // 2. Render wide 4:1 (128x32) Akihabara Cube (`cube4`) and verify wide horizontal span (not squashed into narrow square)

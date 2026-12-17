@@ -1687,10 +1687,7 @@ select.input option {
             <h3 style="margin:0">🗂️ <span data-i18n="signs_catalog_title">Sign Catalog</span></h3>
             <div class="sg-row">
               <button type="button" id="btn-signs-sync-gh" class="btn btn-primary btn-sm" data-i18n="signs_btn_sync_gh">Sync GitHub</button>
-              <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
-                <span data-i18n="signs_btn_upload_vsg">Upload .vsg</span>
-                <input type="file" id="signs-file-upload" accept=".vsg,application/octet-stream" style="display:none">
-              </label>
+              <button type="button" id="btn-signs-open-upload" class="btn btn-secondary btn-sm" data-i18n="signs_btn_upload_vsg">Upload .vsg</button>
             </div>
           </div>
           <div id="signs-sync-progress-wrap" style="display:none;margin-bottom:.8rem;padding:.65rem;border-radius:8px;background:rgba(0,229,255,.08);border:1px solid rgba(0,229,255,.3)">
@@ -1701,12 +1698,7 @@ select.input option {
           </div>
           <div id="signs-cube-dock" style="display:none;margin-bottom:.8rem;padding:.65rem .75rem;border-radius:10px;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.3)"></div>
           <div class="sg-between" style="margin-bottom:.8rem">
-            <div id="signs-cat-pills" class="sg-row">
-              <button type="button" class="btn btn-sm btn-primary signs-cat-btn" data-cat="all" data-i18n="signs_cat_all">All</button>
-              <button type="button" class="btn btn-sm btn-secondary signs-cat-btn" data-cat="arcade_jp" data-i18n="opt_sign_cat_arcade_jp">Tokyo</button>
-              <button type="button" class="btn btn-sm btn-secondary signs-cat-btn" data-cat="publishers" data-i18n="opt_sign_cat_publishers">Publishers</button>
-              <button type="button" class="btn btn-sm btn-secondary signs-cat-btn" data-cat="consoles" data-i18n="opt_sign_cat_consoles">Consoles</button>
-            </div>
+            <div id="signs-cat-pills" class="sg-row"></div>
             <input type="search" id="signs-search-input" class="input" style="max-width:260px" data-i18n-placeholder="signs_search_ph" placeholder="Filter…">
           </div>
           <div id="signs-catalog-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:.55rem;max-height:360px;overflow-y:auto;padding-right:4px"></div>
@@ -4209,6 +4201,17 @@ const translations = {
     signs_toast_deleted: "Sign deleted from SD",
     signs_cube_hint_auto: "Click 🧊 on 1–4 signs (empty = Auto)",
     signs_cube_hint_dup: "Empty faces randomly duplicate selected signs",
+    signs_modal_upload_title: "Upload Sign (.vsg)",
+    signs_modal_edit_title: "Edit Sign Name & Tags",
+    signs_field_file: "VSG File (.vsg)",
+    signs_field_name: "Sign Name",
+    signs_field_name_ph: "e.g. Coca-Cola, SEGA, Diner…",
+    signs_field_tags: "Tags (comma-separated)",
+    signs_field_tags_ph: "e.g. brands, drinks, vintage",
+    signs_field_file_out: "File:",
+    signs_btn_edit_meta: "Edit name & tags",
+    signs_btn_save: "💾 Save",
+    signs_toast_meta_saved: "Sign updated",
   },
   fr: {
     gifs_queued: "{n} fichier(s) en file pour {k} playlist(s) : {list}. Cliquez sur Envoyer.",
@@ -5466,6 +5469,17 @@ const translations = {
     signs_toast_deleted: "Enseigne supprimée de la SD",
     signs_cube_hint_auto: "Cliquez 🧊 sur 1 à 4 enseignes (vide = Auto)",
     signs_cube_hint_dup: "Les faces vides dupliquent au hasard votre sélection",
+    signs_modal_upload_title: "Importer une enseigne (.vsg)",
+    signs_modal_edit_title: "Modifier nom & tags",
+    signs_field_file: "Fichier VSG (.vsg)",
+    signs_field_name: "Nom de l'enseigne",
+    signs_field_name_ph: "ex. Coca-Cola, SEGA, Diner…",
+    signs_field_tags: "Tags (séparés par virgules)",
+    signs_field_tags_ph: "ex. brands, drinks, vintage",
+    signs_field_file_out: "Fichier :",
+    signs_btn_edit_meta: "Modifier nom & tags",
+    signs_btn_save: "💾 Enregistrer",
+    signs_toast_meta_saved: "Enseigne mise à jour",
   },
   es: {
     gifs_queued: "{n} archivo(s) en cola para {k} playlist(s): {list}. Pulsa Subir para enviar.",
@@ -6723,6 +6737,17 @@ const translations = {
     signs_toast_deleted: "Rótulo eliminado de la SD",
     signs_cube_hint_auto: "Pulsa 🧊 en 1 a 4 rótulos (vacío = Auto)",
     signs_cube_hint_dup: "Las caras vacías duplican al azar tu selección",
+    signs_modal_upload_title: "Subir rótulo (.vsg)",
+    signs_modal_edit_title: "Editar nombre y etiquetas",
+    signs_field_file: "Archivo VSG (.vsg)",
+    signs_field_name: "Nombre del rótulo",
+    signs_field_name_ph: "ej. Coca-Cola, SEGA, Diner…",
+    signs_field_tags: "Etiquetas (separadas por comas)",
+    signs_field_tags_ph: "ej. marcas, bebidas, vintage",
+    signs_field_file_out: "Archivo:",
+    signs_btn_edit_meta: "Editar nombre y etiquetas",
+    signs_btn_save: "💾 Guardar",
+    signs_toast_meta_saved: "Rótulo actualizado",
   }
 };
 
@@ -7254,7 +7279,10 @@ function parseOptionItem(item) {
 function parseOptions(rawOptions) {
   if (!rawOptions) return [];
   if (Array.isArray(rawOptions)) {
-    return rawOptions.map(opt => parseOptionItem(opt)).filter(Boolean);
+    const ordered = rawOptions.some(o => o && o.preset)
+      ? [...rawOptions.filter(o => o && o.preset), ...rawOptions.filter(o => !o || !o.preset)]
+      : rawOptions;
+    return ordered.map(opt => parseOptionItem(opt)).filter(Boolean);
   }
   // Check if rawOptions is an Object Dictionary (e.g. ESP32 /api/playlists or general key-value maps)
   if (typeof rawOptions === 'object' && rawOptions !== null) {
@@ -7507,9 +7535,10 @@ function formatOptLabel(fieldId, val, raw) {
   }
   if (fieldId === 'sign_id') {
     if (lower === 'random') return dict.opt_sign_random || "🎲 Random (All Signs)";
-    if (lower === 'cat_arcade_jp') return dict.opt_sign_cat_arcade_jp || "🏮 Tokyo Game Centers";
-    if (lower === 'cat_publishers') return dict.opt_sign_cat_publishers || "🕹️ Arcade & Publishers";
-    if (lower === 'cat_consoles') return dict.opt_sign_cat_consoles || "🎮 Consoles";
+    if (lower.startsWith('cat_')) {
+      const k = `opt_sign_${lower}`;
+      return dict[k] || `🏷️ ${raw || val.slice(4)}`;
+    }
   }
   if (fieldId === 'sign_mode_3d') {
     const smKey = `opt_sign_mode_${lower}`;
@@ -12735,26 +12764,175 @@ function _syncSignsDomFromState() {
   _renderSignsCubeDock();
 }
 
+function _signSlugify(s) {
+  return String(s || '').replace(/\.vsg$/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 39) || 'custom_sign';
+}
+
+function _signTagsArr(it) {
+  const raw = String((it && (it.tags || it.category)) || 'custom');
+  const out = [];
+  raw.split(',').forEach(s => { const k = s.trim().toLowerCase(); if (k && !out.includes(k)) out.push(k); });
+  return out.length ? out : ['custom'];
+}
+
+function _signTagLabel(tg) {
+  const k = `opt_sign_cat_${tg}`;
+  const loc = t(k);
+  if (loc && loc !== k) return loc;
+  return String(tg || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function _signAllTagCounts() {
+  const map = new Map();
+  _signsUiState.catalog.filter(it => !it.preset).forEach(it => {
+    _signTagsArr(it).forEach(tg => map.set(tg, (map.get(tg) || 0) + 1));
+  });
+  return map;
+}
+
+function _renderSignsCatPills() {
+  const wrap = document.getElementById('signs-cat-pills'), S = _signsUiState;
+  if (!wrap) return;
+  const counts = _signAllTagCounts();
+  const total = S.catalog.filter(it => !it.preset).length;
+  if (S.selectedCat !== 'all' && !counts.has(S.selectedCat)) S.selectedCat = 'all';
+  const tags = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+  const pills = [['all', `${t('signs_cat_all')} (${total})`], ...tags.map(tg => [tg, `${_signTagLabel(tg)} (${counts.get(tg)})`])];
+  wrap.innerHTML = pills.map(([k, lbl]) => `<button type="button" class="btn btn-sm ${S.selectedCat === k ? 'btn-primary' : 'btn-secondary'} signs-cat-btn" data-cat="${_signEsc(k)}">${_signEsc(lbl)}</button>`).join('');
+  wrap.querySelectorAll('.signs-cat-btn').forEach(b => b.addEventListener('click', () => {
+    S.selectedCat = b.getAttribute('data-cat') || 'all';
+    _renderSignsCatalogGrid();
+  }));
+}
+
+function _openSignMetaModal(mode, item) {
+  const isUp = mode === 'upload', S = _signsUiState;
+  const prev = document.getElementById('sign-meta-modal-overlay');
+  if (prev) prev.remove();
+  const ov = document.createElement('div');
+  ov.id = 'sign-meta-modal-overlay';
+  ov.className = 'modal-overlay';
+  const allTags = Array.from(_signAllTagCounts().keys()).sort((a, b) => a.localeCompare(b));
+  const initName = isUp ? '' : (item.label || item.value || '');
+  const initTags = isUp ? (S.selectedCat !== 'all' ? S.selectedCat : '') : _signTagsArr(item).join(', ');
+  ov.innerHTML = `<div class="modal-box" style="max-width:460px;width:92vw">
+    <div class="modal-header"><h3 class="modal-title">${isUp ? '⬆ ' : '🏷️ '}${_signEsc(t(isUp ? 'signs_modal_upload_title' : 'signs_modal_edit_title'))}</h3><button type="button" class="modal-close" aria-label="Close">×</button></div>
+    <div style="display:flex;flex-direction:column;gap:.85rem;padding:1rem 1.25rem">
+      ${isUp ? `<div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_file'))}</label><input type="file" id="sm-file" class="input" accept=".vsg,application/octet-stream" style="padding:.45rem"><div id="sm-file-info" style="font-size:.74rem;color:var(--text-muted);margin-top:.25rem;font-family:monospace"></div></div>` : ''}
+      <div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_name'))}</label><input type="text" id="sm-name" class="input" maxlength="39" placeholder="${_signEsc(t('signs_field_name_ph'))}" value="${_signEsc(initName)}"><div style="font-size:.72rem;color:var(--text-muted);margin-top:.25rem;font-family:monospace">${_signEsc(t('signs_field_file_out'))} <strong id="sm-slug" style="color:#00e5ff">${_signEsc(isUp ? 'custom_sign.vsg' : `${item.value}.vsg`)}</strong></div></div>
+      <div class="form-group" style="margin:0"><label style="display:block;margin-bottom:.35rem">${_signEsc(t('signs_field_tags'))}</label><input type="text" id="sm-tags" class="input" maxlength="47" placeholder="${_signEsc(t('signs_field_tags_ph'))}" value="${_signEsc(initTags)}">${allTags.length ? `<div id="sm-tag-chips" style="display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.45rem">${allTags.map(tg => `<button type="button" class="btn btn-sm btn-secondary sm-chip" data-tg="${_signEsc(tg)}" style="padding:2px 8px;font-size:.73rem">+ ${_signEsc(tg)}</button>`).join('')}</div>` : ''}</div>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-secondary sm-cancel">${_signEsc(t('gifs_cancel'))}</button><button type="button" id="sm-submit" class="btn btn-primary">${_signEsc(isUp ? t('signs_btn_upload_vsg') : t('signs_btn_save'))}</button></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector('.modal-close').onclick = close;
+  ov.querySelector('.sm-cancel').onclick = close;
+  ov.addEventListener('click', e => { if (e.target === ov) close(); });
+
+  const fEl = ov.querySelector('#sm-file'), fInfo = ov.querySelector('#sm-file-info');
+  const nEl = ov.querySelector('#sm-name'), slugEl = ov.querySelector('#sm-slug'), tEl = ov.querySelector('#sm-tags'), subBtn = ov.querySelector('#sm-submit');
+  const parseTagsVal = () => tEl.value.split(/[,;]/).map(s => s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '')).filter(Boolean);
+  const syncChips = () => {
+    const cur = new Set(parseTagsVal());
+    ov.querySelectorAll('.sm-chip').forEach(c => {
+      const tg = c.getAttribute('data-tg'), on = cur.has(tg);
+      c.className = `btn btn-sm ${on ? 'btn-primary' : 'btn-secondary'} sm-chip`;
+      c.textContent = (on ? '✓ ' : '+ ') + tg;
+    });
+  };
+  const syncSlug = () => {
+    if (!isUp) return;
+    const base = nEl.value.trim() || (fEl && fEl.files[0] ? fEl.files[0].name : '');
+    slugEl.textContent = _signSlugify(base) + '.vsg';
+  };
+  if (fEl) {
+    fEl.addEventListener('change', () => {
+      const f = fEl.files && fEl.files[0];
+      if (!f) { if (fInfo) fInfo.textContent = ''; return; }
+      if (fInfo) fInfo.textContent = `${f.name} (${(f.size / 1024).toFixed(1)} KB)`;
+      if (!nEl.value.trim()) {
+        nEl.value = f.name.replace(/\.vsg$/i, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim().slice(0, 39);
+      }
+      syncSlug();
+    });
+  }
+  nEl.addEventListener('input', syncSlug);
+  tEl.addEventListener('input', syncChips);
+  ov.querySelectorAll('.sm-chip').forEach(c => c.addEventListener('click', () => {
+    const tg = c.getAttribute('data-tg'), arr = parseTagsVal(), idx = arr.indexOf(tg);
+    if (idx >= 0) arr.splice(idx, 1); else arr.push(tg);
+    tEl.value = arr.join(', ');
+    syncChips();
+  }));
+  syncChips(); syncSlug();
+
+  subBtn.onclick = async () => {
+    const label = nEl.value.trim().slice(0, 39);
+    const tags = Array.from(new Set(parseTagsVal())).join(',');
+    subBtn.disabled = true;
+    try {
+      if (isUp) {
+        const file = fEl && fEl.files && fEl.files[0];
+        if (!file) { window.showToast(t('signs_field_file'), 'warning'); subBtn.disabled = false; return; }
+        const slug = _signSlugify(label || file.name);
+        const bodyBuf = await file.arrayBuffer();
+        const qs = `id=${encodeURIComponent(slug)}${label ? `&name=${encodeURIComponent(label)}` : ''}${tags ? `&tags=${encodeURIComponent(tags)}` : ''}`;
+        const res = await fetchWith503Retry(() => fetch(`/api/signs/upload?${qs}`, {
+          method: 'POST',
+          headers: typeof authHeaders === 'function' ? authHeaders({ 'Content-Type': 'application/octet-stream' }) : { 'Content-Type': 'application/octet-stream' },
+          body: bodyBuf,
+          signal: withTimeout(15000)
+        }), true);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+        invalidateCachedEndpoint('/api/signs');
+        const list = await API.get('/api/signs', 8000, true);
+        if (Array.isArray(list)) S.catalog = list;
+        S.selectedId = S.resolvedId = data.id || slug;
+        await API.post('/api/signs/preempt', _collectSignsLivePayload({ id: S.selectedId }));
+        S.pinned = true; close(); _syncSignsDomFromState(); _renderSignsCatalogGrid();
+        window.showToast(`${t('signs_toast_uploaded')}: ${label || S.selectedId}`, 'success');
+      } else {
+        await API.post('/api/signs/meta', { id: item.value, label, tags });
+        invalidateCachedEndpoint('/api/signs');
+        const list = await API.get('/api/signs', 8000, true);
+        if (Array.isArray(list)) S.catalog = list;
+        close(); _renderSignsCubeDock(); _renderSignsCatalogGrid();
+        window.showToast(`${t('signs_toast_meta_saved')}: ${label || item.value}`, 'success');
+      }
+    } catch (err) {
+      window.showToast(err.message || 'Save failed', 'error');
+      subBtn.disabled = false;
+    }
+  };
+}
+
 function _renderSignsCatalogGrid() {
   const grid = document.getElementById('signs-catalog-grid'), cb = document.getElementById('signs-count-badge'), S = _signsUiState;
   if (!grid) return;
+  _renderSignsCatPills();
   const items = S.catalog.filter(it => !it.preset);
   if (cb) cb.textContent = `VSG1 · ${items.length}`;
   const q = (S.searchQuery || '').trim().toLowerCase(), cat = S.selectedCat || 'all';
   grid.innerHTML = '';
-  items.filter(it => (cat === 'all' || !it.category || it.category === cat) && (!q || `${it.value || ''} ${it.label || ''} ${it.category || ''}`.toLowerCase().includes(q)))
+  items.filter(it => (cat === 'all' || _signTagsArr(it).includes(cat)) && (!q || `${it.value || ''} ${it.label || ''} ${it.tags || it.category || ''}`.toLowerCase().includes(q)))
     .forEach(it => {
       const act = it.value === S.selectedId || it.value === S.resolvedId;
       const cIdx = S.cubeFaces.indexOf(it.value);
       const inCube = cIdx >= 0;
+      const tgs = _signTagsArr(it);
       const card = document.createElement('div');
       card.setAttribute('role', 'button');
       card.tabIndex = 0;
-      card.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;padding:.55rem .65rem;border-radius:8px;min-height:64px;cursor:pointer;transition:border-color .15s,background .15s;' +
+      card.style.cssText = 'display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;padding:.55rem .65rem;border-radius:8px;min-height:66px;cursor:pointer;transition:border-color .15s,background .15s;' +
         (act ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.16);box-shadow:0 0 12px rgba(0,229,255,.22)' : (inCube ? 'border:1px solid rgba(0,229,255,.45);background:rgba(0,229,255,.07)' : 'border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04)'));
-      card.innerHTML = `<div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.35rem"><button type="button" class="sign-cube-btn" title="${_signEsc(t('signs_cube_dock_title'))}" style="flex-shrink:0;padding:2px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;font-family:monospace;${inCube ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.26);color:#00e5ff;font-weight:700' : 'border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#cbd5e1;opacity:.75'}">🧊${inCube ? (cIdx + 1) : ''}</button><strong style="font-size:.8rem;line-height:1.2;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${_signEsc(it.label || it.value)}</strong><span style="flex-shrink:0;font-size:.63rem;padding:1px 5px;border-radius:4px;font-family:monospace;${it.fromSd ? 'background:rgba(46,229,133,.2);color:#2ee585' : 'background:rgba(255,255,255,.1);color:#cbd5e1'}">${it.fromSd ? 'SD' : 'ROM'}</span>${it.fromSd ? `<button type="button" class="sign-del-btn" title="${_signEsc(t('signs_btn_delete'))}" style="flex-shrink:0;padding:1px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;border:1px solid rgba(255,82,82,.35);background:rgba(255,82,82,.14);color:#ff6b6b">🗑</button>` : ''}</div><div style="display:flex;width:100%;justify-content:space-between;margin-top:.3rem;font-size:.7rem;color:var(--text-muted);font-family:monospace"><span>${_signEsc(it.value)}</span>${it.bytes ? `<span>${(Number(it.bytes) / 1024).toFixed(1)}K</span>` : ''}</div>`;
+      card.innerHTML = `<div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.3rem"><button type="button" class="sign-cube-btn" title="${_signEsc(t('signs_cube_dock_title'))}" style="flex-shrink:0;padding:2px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;font-family:monospace;${inCube ? 'border:1px solid #00e5ff;background:rgba(0,229,255,.26);color:#00e5ff;font-weight:700' : 'border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#cbd5e1;opacity:.75'}">🧊${inCube ? (cIdx + 1) : ''}</button><strong style="font-size:.8rem;line-height:1.2;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${_signEsc(it.label || it.value)}</strong><button type="button" class="sign-meta-btn" title="${_signEsc(t('signs_btn_edit_meta'))}" style="flex-shrink:0;padding:1px 5px;border-radius:5px;font-size:.68rem;line-height:1.1;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#cbd5e1">🏷</button>${it.fromSd ? `<button type="button" class="sign-del-btn" title="${_signEsc(t('signs_btn_delete'))}" style="flex-shrink:0;padding:1px 5px;border-radius:5px;font-size:.7rem;line-height:1.1;cursor:pointer;border:1px solid rgba(255,82,82,.35);background:rgba(255,82,82,.14);color:#ff6b6b">🗑</button>` : ''}</div><div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:.3rem;margin-top:.32rem;font-size:.68rem;color:var(--text-muted);font-family:monospace"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_signEsc(tgs.map(x => '#' + x).join(' '))}</span><span style="flex-shrink:0">${it.fromSd ? 'SD' : 'ROM'}${it.bytes ? ` · ${(Number(it.bytes) / 1024).toFixed(1)}K` : ''}</span></div>`;
       const cubeBtn = card.querySelector('.sign-cube-btn');
       if (cubeBtn) cubeBtn.onclick = e => { e.stopPropagation(); _toggleSignCubeFace(it.value); };
+      const metaBtn = card.querySelector('.sign-meta-btn');
+      if (metaBtn) metaBtn.onclick = e => { e.stopPropagation(); _openSignMetaModal('edit', it); };
       const delBtn = card.querySelector('.sign-del-btn');
       if (delBtn) delBtn.onclick = async e => {
         e.stopPropagation();
@@ -12813,7 +12991,8 @@ async function _syncSignsViaBrowser() {
       const cols = line.split('\t');
       const slug = (cols[0] || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
       const bytes = parseInt(cols[2] || '0', 10);
-      if (slug && bytes >= 28 && bytes <= 12288) rows.push({ slug, bytes });
+      const cat = (cols[3] || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      if (slug && bytes >= 28 && bytes <= 12288) rows.push({ slug, bytes, cat });
     }
     if (!rows.length) throw new Error('Empty signs.tsv');
     const sdMap = new Map();
@@ -12845,7 +13024,8 @@ async function _syncSignsViaBrowser() {
       let uploaded = false;
       for (let a = 0; a < 3 && !uploaded; a++) {
         try {
-          const uRes = await fetchWith503Retry(() => fetch(`/api/signs/upload?id=${encodeURIComponent(r.slug)}`, {
+          const qs = `id=${encodeURIComponent(r.slug)}${r.cat ? `&tags=${encodeURIComponent(r.cat)}` : ''}`;
+          const uRes = await fetchWith503Retry(() => fetch(`/api/signs/upload?${qs}`, {
             method: 'POST',
             headers: typeof authHeaders === 'function' ? authHeaders({ 'Content-Type': 'application/octet-stream' }) : { 'Content-Type': 'application/octet-stream' },
             body: buf,
@@ -12900,12 +13080,12 @@ async function initSignsStudio() {
     on('btn-signs-ignite', 'click', () => _scheduleSignsLivePush({ ignite: true, persist: false }));
     on('btn-signs-carousel', 'click', async () => {
       S.carousel = !S.carousel; _syncSignsDomFromState();
-      if (!S.pinned && S.carousel) {
+      if (S.carousel) {
         try {
           await API.post('/api/signs/preempt', _collectSignsLivePayload({ id: S.selectedCat !== 'all' ? 'cat_' + S.selectedCat : 'random', carousel: true }));
           S.pinned = true; _syncSignsDomFromState();
         } catch (_) {}
-      } else { _scheduleSignsLivePush({ carousel: S.carousel }); }
+      } else { _scheduleSignsLivePush({ carousel: false }); }
     });
     document.querySelectorAll('.signs-m3d-btn').forEach(b => b.addEventListener('click', () => {
       S.mode3d = b.getAttribute('data-m3d') || 'auto'; _syncSignsDomFromState(); _scheduleSignsLivePush();
@@ -12922,36 +13102,8 @@ async function initSignsStudio() {
     });
     on('signs-sel-wheel', 'change', e => { S.wheelPalette = e.target.value || 'auto'; _scheduleSignsLivePush(); });
     on('btn-signs-reset-angle', 'click', () => { S.yawOffset = 0; S.pitchOffset = 0; _syncSignsDomFromState(); _scheduleSignsLivePush(); });
-    document.querySelectorAll('.signs-cat-btn').forEach(b => b.addEventListener('click', () => {
-      S.selectedCat = b.getAttribute('data-cat') || 'all';
-      document.querySelectorAll('.signs-cat-btn').forEach(x => {
-        x.className = (x.getAttribute('data-cat') === S.selectedCat ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary') + ' signs-cat-btn';
-      });
-      _renderSignsCatalogGrid();
-    }));
     on('signs-search-input', 'input', e => { S.searchQuery = e.target.value || ''; _renderSignsCatalogGrid(); });
-    on('signs-file-upload', 'change', async e => {
-      const file = e.target.files && e.target.files[0]; e.target.value = ''; if (!file) return;
-      const slug = file.name.replace(/\.vsg$/i, '').toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'custom_sign';
-      try {
-        const bodyBuf = await file.arrayBuffer();
-        const res = await fetchWith503Retry(() => fetch(`/api/signs/upload?id=${encodeURIComponent(slug)}`, {
-          method: 'POST',
-          headers: typeof authHeaders === 'function' ? authHeaders({ 'Content-Type': 'application/octet-stream' }) : { 'Content-Type': 'application/octet-stream' },
-          body: bodyBuf,
-          signal: withTimeout(15000)
-        }), true);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
-        invalidateCachedEndpoint('/api/signs');
-        const list = await API.get('/api/signs');
-        if (Array.isArray(list)) S.catalog = list;
-        S.selectedId = S.resolvedId = data.id || slug;
-        await API.post('/api/signs/preempt', _collectSignsLivePayload({ id: S.selectedId }));
-        S.pinned = true; _syncSignsDomFromState(); _renderSignsCatalogGrid();
-        window.showToast(`${t('signs_toast_uploaded')}: ${S.selectedId}`, 'success');
-      } catch (err) { window.showToast(err.message || 'Upload failed', 'error'); }
-    });
+    on('btn-signs-open-upload', 'click', () => _openSignMetaModal('upload'));
     on('btn-signs-sync-gh', 'click', _syncSignsViaBrowser);
   }
   try {

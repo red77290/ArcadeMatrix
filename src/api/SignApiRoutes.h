@@ -165,7 +165,7 @@ inline void registerSignApiRoutes(
     server.addHandler(makePhysicsHandler("/api/signs/preempt", true));
     server.addHandler(makePhysicsHandler("/api/signs/live", false));
 
-    // 5. POST /api/signs/upload?id=<slug> — Zero-RAM-buffer streaming `.vsg` upload directly to microSD
+    // 5. POST /api/signs/upload?id=<slug>&name=<label>&tags=<t1,t2> — Zero-RAM-buffer streaming `.vsg` upload to microSD
     server.on(
         "/api/signs/upload",
         HTTP_POST,
@@ -177,7 +177,7 @@ inline void registerSignApiRoutes(
                 request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Empty upload\"}");
                 return;
             }
-            char resp[160];
+            char resp[288];
             const int code = ctx->finishAndFormatJson(resp, sizeof(resp));
             delete ctx;
             request->send(code, "application/json", resp);
@@ -198,8 +198,12 @@ inline void registerSignApiRoutes(
                         request->_tempObject = nullptr;
                     }
                 });
-                String rawId = request->hasParam("id") ? request->getParam("id")->value() : "custom_sign";
-                ctx->begin(rawId.c_str(), total);
+                String rawId = request->hasParam("id") ? request->getParam("id")->value() : "";
+                String rawName = request->hasParam("name")
+                    ? request->getParam("name")->value()
+                    : (request->hasParam("label") ? request->getParam("label")->value() : "");
+                String rawTags = request->hasParam("tags") ? request->getParam("tags")->value() : "";
+                ctx->begin(rawId.c_str(), total, rawName.c_str(), rawTags.c_str());
             }
             if (len > 0U && ctx->error == VsgUploadErr::Ok) {
                 ctx->writeChunk(data, len, index);
@@ -207,7 +211,42 @@ inline void registerSignApiRoutes(
         }
     );
 
-    // 6. DELETE /api/signs/file?id=<slug> — Remove custom/synced `.vsg` from `/signs/`
+    // 6. POST /api/signs/meta — Save display label & comma-separated tags in `/signs/_tags.tsv`
+    server.addHandler(new AsyncCallbackJsonWebHandler(
+        "/api/signs/meta",
+        [checkAuth](AsyncWebServerRequest* request, JsonVariant& json) {
+            if (!checkAuth(request)) return;
+            if (!json.is<JsonObject>()) {
+                request->send(400, "application/json", "{\"status\":\"error\"}");
+                return;
+            }
+            JsonObjectConst body = json.as<JsonObjectConst>();
+            char slug[48], lbl[40], tgs[48], cat[16];
+            SignEngine::sanitizeSlug(body["id"] | "", slug, sizeof(slug));
+            if (slug[0] == '\0') {
+                request->send(400, "application/json", "{\"status\":\"error\",\"message\":\"Missing id\"}");
+                return;
+            }
+            const char* rawLbl = body["label"] | (body["name"] | "");
+            const char* rawTgs = body["tags"] | "";
+            SignEngine::sanitizeLabel(rawLbl, lbl, sizeof(lbl));
+            SignEngine::sanitizeTags(rawTgs, tgs, sizeof(tgs));
+            if (!SignEngine::saveSignMetaToSd(slug, lbl, tgs)) {
+                request->send(503, "application/json", "{\"status\":\"error\",\"message\":\"SD unavailable\"}");
+                return;
+            }
+            SignEngine::firstTag(tgs, cat, sizeof(cat));
+            char resp[256];
+            snprintf(
+                resp, sizeof(resp),
+                "{\"status\":\"ok\",\"id\":\"%s\",\"label\":\"%s\",\"category\":\"%s\",\"tags\":\"%s\"}",
+                slug, lbl, cat, tgs
+            );
+            request->send(200, "application/json", resp);
+        }
+    ));
+
+    // 7. DELETE /api/signs/file?id=<slug> — Remove custom/synced `.vsg` from `/signs/`
     server.on("/api/signs/file", HTTP_DELETE, [checkAuth](AsyncWebServerRequest* request) {
         if (!checkAuth(request)) return;
         if (!request->hasParam("id")) {

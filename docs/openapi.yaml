@@ -2108,12 +2108,28 @@ paths:
       parameters:
         - in: query
           name: id
-          required: true
+          required: false
           schema:
             type: string
             pattern: '^[a-z0-9_-]{1,47}$'
-          description: Sanitized destination sign slug (stored as `/signs/<id>.vsg`)
-          example: "sega_sonic"
+          description: Sanitized destination sign slug (stored as `/signs/<id>.vsg`; auto-derived from `name` if omitted)
+          example: "coca_cola"
+        - in: query
+          name: name
+          required: false
+          schema:
+            type: string
+            maxLength: 39
+          description: Optional human-readable display label persisted in `/signs/_tags.tsv`
+          example: "Coca-Cola"
+        - in: query
+          name: tags
+          required: false
+          schema:
+            type: string
+            maxLength: 47
+          description: Optional comma-separated lowercase tags persisted in `/signs/_tags.tsv` (e.g. `brands,drinks`)
+          example: "brands,drinks"
       requestBody:
         required: true
         content:
@@ -2131,7 +2147,10 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: "ok" }
-                  id: { type: string, example: "sega_sonic" }
+                  id: { type: string, example: "coca_cola" }
+                  label: { type: string, example: "Coca-Cola" }
+                  category: { type: string, example: "brands" }
+                  tags: { type: string, example: "brands,drinks" }
                   bytes: { type: integer, example: 2140 }
         '400':
           description: Invalid file size, VSG1 CRC-32 mismatch, or microSD unavailable
@@ -2140,11 +2159,47 @@ paths:
         '503':
           description: Temporarily low internal DRAM on non-PSRAM boards (retry after brief sync window)
 
+  /api/signs/meta:
+    post:
+      tags:
+        - Signs
+      summary: Update a sign's display name and comma-separated tags in `/signs/_tags.tsv`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, example: "coca_cola" }
+                label: { type: string, maxLength: 39, example: "Coca-Cola" }
+                tags: { type: string, maxLength: 47, example: "brands,drinks,vintage" }
+      responses:
+        '200':
+          description: Metadata saved to `/signs/_tags.tsv`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: "ok" }
+                  id: { type: string, example: "coca_cola" }
+                  label: { type: string, example: "Coca-Cola" }
+                  category: { type: string, example: "brands" }
+                  tags: { type: string, example: "brands,drinks,vintage" }
+        '400':
+          description: Missing `id` or invalid JSON payload
+        '401':
+          description: Unauthorized (when API token is enabled)
+        '503':
+          description: microSD unavailable
+
   /api/signs/file:
     delete:
       tags:
         - Signs
-      summary: Delete a custom or synced `.vsg` file from `/signs/` on microSD
+      summary: Delete a custom or synced `.vsg` file from `/signs/` (and its `/signs/_tags.tsv` entry) on microSD
       parameters:
         - in: query
           name: id
@@ -2281,10 +2336,11 @@ components:
     SignCatalogEntry:
       type: object
       properties:
-        value: { type: string, example: "sega_sonic" }
-        label: { type: string, example: "SEGA Sonic" }
-        preset: { type: boolean, description: Present and true on category/random filter entries }
-        category: { type: string, example: "publishers" }
+        value: { type: string, example: "coca_cola" }
+        label: { type: string, example: "Coca-Cola" }
+        preset: { type: boolean, description: Present and true on dynamic `random` / `cat_<tag>` filter entries }
+        category: { type: string, example: "brands" }
+        tags: { type: string, example: "brands,drinks" }
         bytes: { type: integer, example: 2140 }
         fromSd: { type: boolean, description: True when loaded from `/signs/<value>.vsg` on microSD }
   securitySchemes:
