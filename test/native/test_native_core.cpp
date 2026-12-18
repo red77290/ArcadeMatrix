@@ -7998,6 +7998,121 @@ void test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption(void) {
     TEST_ASSERT_FALSE(ws.ready());
 }
 
+void test_vsg1_high_vertex_single_layer_no_truncation(void) {
+    using namespace engines::signs;
+
+    MockPresentationBackend mockBackend(128, 32);
+    CanvasBufferedSurface surf(128, 32, CanvasStorage::SRAM, &mockBackend);
+    VsgFrameWorkspace ws;
+    TEST_ASSERT_TRUE(ws.ensure(128, 32, false));
+
+    SignPhysicsParams p;
+    p.mode3d = SignMode3D::Front2D;
+    p.speed3d = 0.0f;
+    p.neonGlow = 0.0f;
+    p.ledBloom = 0.0f;
+    p.gasFlicker = 0.0f;
+
+    auto assertBothHalvesLit = [&](const DecodedVsgSign& sign) {
+        renderVsgVectorFrame(&surf, ws, sign, nullptr, 0U, p, 0.0f, 0.0f, 2000U);
+        const uint16_t* fb = surf.getRawCanvasBuffer();
+        TEST_ASSERT_NOT_NULL(fb);
+        int leftLit = 0, rightLit = 0;
+        for (int y = 0; y < 32; ++y) {
+            for (int x = 0; x < 128; ++x) {
+                if (fb[y * 128 + x] != 0U) {
+                    if (x < 56) ++leftLit;
+                    else if (x >= 72) ++rightLit;
+                }
+            }
+        }
+        TEST_ASSERT_GREATER_THAN_INT(40, leftLit);
+        TEST_ASSERT_GREATER_THAN_INT(40, rightLit);
+    };
+
+    // 1. Single-layer cursive-style sign with 1,600 vertices (10 rings x 160 verts > kMaxProjPts on both esp32dev & S3)
+    {
+        DecodedVsgSign denseSign;
+        denseSign.valid = true;
+        denseSign.aspect = 3.2f;
+        denseSign.signHalfW = 1.60f;
+        denseSign.signHalfH = 0.50f;
+        denseSign.default3d = SignMode3D::Front2D;
+
+        VsgLayerDesc ly{};
+        ly.group = 0;
+        ly.evenOdd = true;
+        ly.strokeOnly = false;
+        ly.r = 255; ly.g = 24; ly.b = 24;
+        ly.startRing = 0;
+        ly.ringCount = 10U;
+        TEST_ASSERT_TRUE(denseSign.layers.push_back(ly));
+
+        const uint16_t vertsPerRing = 160U;
+        for (uint16_t r = 0; r < 10U; ++r) {
+            VsgRingDesc rd{};
+            rd.startVertex = static_cast<uint16_t>(denseSign.vertices.size());
+            rd.vertexCount = vertsPerRing;
+            rd.closed = true;
+            TEST_ASSERT_TRUE(denseSign.rings.push_back(rd));
+            const float cx = -1.35f + static_cast<float>(r) * 0.30f;
+            for (uint16_t i = 0; i < vertsPerRing; ++i) {
+                const float ang = (6.2831853f * static_cast<float>(i)) / static_cast<float>(vertsPerRing);
+                VsgVertexIso v{};
+                v.x = cx + std::cos(ang) * 0.11f;
+                v.y = std::sin(ang) * 0.36f;
+                TEST_ASSERT_TRUE(denseSign.vertices.push_back(v));
+            }
+        }
+        assertBothHalvesLit(denseSign);
+    }
+
+    // 2. Single-layer sign with 104 rings (> kMaxRingSpans on both esp32dev & S3) -> directly exercises fillCompoundPolygonStreaming
+    {
+        DecodedVsgSign manyRingsSign;
+        manyRingsSign.valid = true;
+        manyRingsSign.aspect = 3.2f;
+        manyRingsSign.signHalfW = 1.60f;
+        manyRingsSign.signHalfH = 0.50f;
+        manyRingsSign.default3d = SignMode3D::Front2D;
+
+        VsgLayerDesc ly{};
+        ly.group = 0;
+        ly.evenOdd = true;
+        ly.strokeOnly = false;
+        ly.r = 255; ly.g = 255; ly.b = 255;
+        ly.startRing = 0;
+        ly.ringCount = 104U;
+        TEST_ASSERT_TRUE(manyRingsSign.layers.push_back(ly));
+
+        for (uint16_t r = 0; r < 104U; ++r) {
+            VsgRingDesc rd{};
+            rd.startVertex = static_cast<uint16_t>(manyRingsSign.vertices.size());
+            rd.vertexCount = 4U;
+            rd.closed = true;
+            TEST_ASSERT_TRUE(manyRingsSign.rings.push_back(rd));
+            const uint16_t row = r / 26U;
+            const uint16_t col = r % 26U;
+            const float cx = -1.45f + (static_cast<float>(col) * 2.90f) / 25.0f;
+            const float cy = -0.36f + static_cast<float>(row) * 0.24f;
+            const float halfW = 0.045f;
+            const float halfH = 0.085f;
+            const VsgVertexIso q[4] = {
+                {cx - halfW, cy - halfH},
+                {cx + halfW, cy - halfH},
+                {cx + halfW, cy + halfH},
+                {cx - halfW, cy + halfH}
+            };
+            for (int k = 0; k < 4; ++k) {
+                TEST_ASSERT_TRUE(manyRingsSign.vertices.push_back(q[k]));
+            }
+        }
+        assertBothHalvesLit(manyRingsSign);
+    }
+
+    ws.release();
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -8137,6 +8252,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_v4329_ingame_showcase_records_unified_lifecycle);
     RUN_TEST(test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery);
     RUN_TEST(test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption);
+    RUN_TEST(test_vsg1_high_vertex_single_layer_no_truncation);
 
     return UNITY_END();
 }

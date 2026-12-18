@@ -291,6 +291,118 @@ struct FaceProjector {
     }
 };
 
+// Shared Q16.16 scanline intersection sort + even-odd / non-zero winding span filler
+VSG_SIZE_OPT void fillScanlineFromHits(
+    uint16_t* body,
+    uint8_t* litBits,
+    int W,
+    int y,
+    int32_t* xHits,
+    uint8_t hitCount,
+    bool evenOdd,
+    uint16_t color565
+) {
+    if (hitCount < 2U) return;
+    for (uint8_t i = 1; i < hitCount; ++i) {
+        const int32_t key = xHits[i];
+        uint8_t j = i;
+        while (j > 0 && xHits[j - 1] > key) {
+            xHits[j] = xHits[j - 1];
+            --j;
+        }
+        xHits[j] = key;
+    }
+    const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
+    int winding = 0;
+    int32_t spanStartQ16 = 0;
+    for (uint8_t k = 0; k < hitCount; ++k) {
+        const int32_t hVal = xHits[k];
+        const int prev = winding;
+        winding = evenOdd ? (winding ^ 1) : (winding + ((hVal & 1) ? 1 : -1));
+        if (prev == 0 && winding != 0) {
+            spanStartQ16 = hVal;
+        } else if (prev != 0 && winding == 0) {
+            int xa = (spanStartQ16 + 32767) >> 16;
+            int xb = (hVal - 32768) >> 16;
+            if (xa < 0) xa = 0;
+            if (xb >= W) xb = W - 1;
+            if (xa <= xb) fillSpan(body, litBits, rowOff, xa, xb, color565);
+        }
+    }
+}
+
+// Unbounded zero-heap streaming scanline fallback for ultra-dense single-layer logos
+// that still exceed kMaxProjPts or kMaxRingSpans after screen-space sub-pixel collapse.
+// Guarantees NO sign is ever silently cut in half on esp32dev (512 pts) or ESP32-S3 (1024 pts).
+__attribute__((noinline))
+void fillCompoundPolygonStreaming(
+    VsgFrameWorkspace& ws,
+    const FaceProjector& fp,
+    const DecodedVsgSign& sign,
+    const VsgLayerDesc& ly,
+    uint16_t color565
+) {
+    VsgWorkScratch* sc = ws.scratch();
+    const int W = static_cast<int>(ws.width());
+    const int H = static_cast<int>(ws.height());
+    uint16_t* body = ws.body565();
+    uint8_t* litBits = ws.litBits();
+
+    float minYf = static_cast<float>(H);
+    float maxYf = -1.0f;
+    for (uint16_t r = 0; r < ly.ringCount; ++r) {
+        if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
+        const VsgRingDesc& rd = sign.rings[ly.startRing + r];
+        if (rd.vertexCount < 3 || static_cast<size_t>(rd.startVertex) + rd.vertexCount > sign.vertices.size()) continue;
+        for (uint16_t i = 0; i < rd.vertexCount; ++i) {
+            const VsgVertexIso& v = sign.vertices[rd.startVertex + i];
+            float px, py, pScale;
+            fp.project(v.x, v.y, px, py, pScale);
+            if (py < minYf) minYf = py;
+            if (py > maxYf) maxYf = py;
+        }
+    }
+    int y0 = fastCeilInt(minYf - 0.5f);
+    int y1 = fastFloorInt(maxYf - 0.5f);
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H) y1 = H - 1;
+    if (y0 > y1) return;
+
+    for (int y = y0; y <= y1; ++y) {
+        const float py = static_cast<float>(y) + 0.5f;
+        uint8_t hitCount = 0;
+        for (uint16_t r = 0; r < ly.ringCount; ++r) {
+            if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
+            const VsgRingDesc& rd = sign.rings[ly.startRing + r];
+            const uint16_t n = rd.vertexCount;
+            if (n < 3 || static_cast<size_t>(rd.startVertex) + n > sign.vertices.size()) continue;
+            float fx, fy, ps;
+            const VsgVertexIso& v0 = sign.vertices[rd.startVertex];
+            fp.project(v0.x, v0.y, fx, fy, ps);
+            float ax = fx, ay = fy;
+            for (uint16_t i = 0; i < n; ++i) {
+                float bx, by;
+                if (i + 1U < n) {
+                    const VsgVertexIso& vb = sign.vertices[rd.startVertex + i + 1U];
+                    fp.project(vb.x, vb.y, bx, by, ps);
+                } else {
+                    bx = fx;
+                    by = fy;
+                }
+                const bool cond = (ay <= py && by > py) || (by <= py && ay > py);
+                if (cond && hitCount < VsgWorkScratch::kMaxHits) {
+                    const float xHit = ax + ((py - ay) / (by - ay)) * (bx - ax);
+                    const int32_t xQ16 = static_cast<int32_t>(xHit * 65536.0f);
+                    sc->xHits[hitCount++] = (xQ16 & ~1) | (by > ay ? 1 : 0);
+                }
+                ax = bx;
+                ay = by;
+            }
+        }
+        fillScanlineFromHits(body, litBits, W, y, sc->xHits, hitCount, ly.evenOdd, color565);
+    }
+}
+
 #if defined(HARDWARE_PROFILE_ESP32_DEV)
 // Compact Q16.16 scanline polygon rasterizer for Flash-constrained esp32dev (128x32 -> <=32 rows):
 // Zero edge table, zero Shell-sort, zero quadMinX/MaxX -> saves ~1.2 KB Flash & 512 B SRAM!
@@ -346,33 +458,7 @@ void fillCompoundPolygon(
                 }
             }
         }
-        if (hitCount < 2U) continue;
-        for (uint8_t i = 1; i < hitCount; ++i) {
-            const int32_t key = sc->xHits[i];
-            uint8_t j = i;
-            while (j > 0 && sc->xHits[j - 1] > key) {
-                sc->xHits[j] = sc->xHits[j - 1];
-                --j;
-            }
-            sc->xHits[j] = key;
-        }
-        const size_t rowOff = static_cast<size_t>(y) * static_cast<size_t>(W);
-        int winding = 0;
-        int32_t spanStartQ16 = 0;
-        for (uint8_t k = 0; k < hitCount; ++k) {
-            const int32_t hVal = sc->xHits[k];
-            const int prev = winding;
-            winding = evenOdd ? (winding ^ 1) : (winding + ((hVal & 1) ? 1 : -1));
-            if (prev == 0 && winding != 0) {
-                spanStartQ16 = hVal;
-            } else if (prev != 0 && winding == 0) {
-                int xa = (spanStartQ16 + 32767) >> 16;
-                int xb = (hVal - 32768) >> 16;
-                if (xa < 0) xa = 0;
-                if (xb >= W) xb = W - 1;
-                if (xa <= xb) fillSpan(body, litBits, rowOff, xa, xb, color565);
-            }
-        }
+        fillScanlineFromHits(body, litBits, W, y, sc->xHits, hitCount, evenOdd, color565);
     }
 }
 
@@ -868,47 +954,104 @@ void drawVectorFace3D(
             static_cast<int>(ly.b * gEnv) + gl
         );
 
-        uint16_t ptCursor = 0;
-        uint16_t ringCursor = 0;
-        float avgScale = 1.0f;
-
-        for (uint16_t r = 0; r < ly.ringCount; ++r) {
-            if (ringCursor >= VsgWorkScratch::kMaxRingSpans) break;
-            if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
-            const VsgRingDesc& rd = sign.rings[ly.startRing + r];
-            if (static_cast<size_t>(rd.startVertex) + rd.vertexCount > sign.vertices.size()) break;
-            if (ptCursor + rd.vertexCount > VsgWorkScratch::kMaxProjPts) break;
-
-            sc->ringStart[ringCursor] = ptCursor;
-            sc->ringCount[ringCursor] = rd.vertexCount;
-            sc->ringClosed[ringCursor] = rd.closed ? 1U : 0U;
-
-            for (uint16_t i = 0; i < rd.vertexCount; ++i) {
-                const VsgVertexIso& v = sign.vertices[rd.startVertex + i];
-                float pScale;
-                fp.project(v.x, v.y, sc->projPts[ptCursor].x, sc->projPts[ptCursor].y, pScale);
-                if (i == 0) avgScale = pScale;
-                ++ptCursor;
-            }
-            ++ringCursor;
-        }
-
-        if (ringCursor == 0) continue;
-
         if (ly.strokeOnly) {
-            const float radiusPx = std::max(0.60f, ly.strokeWidthIso * cam.fScale * avgScale * 0.5f);
-            for (uint16_t r = 0; r < ringCursor; ++r) {
-                const uint16_t n = sc->ringCount[r];
-                if (n < 2) continue;
-                const uint16_t st = sc->ringStart[r];
-                const uint16_t segs = sc->ringClosed[r] ? n : static_cast<uint16_t>(n - 1U);
+            // Stream strokes directly from sign.vertices — zero kMaxProjPts / kMaxRingSpans cap.
+            for (uint16_t r = 0; r < ly.ringCount; ++r) {
+                if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
+                const VsgRingDesc& rd = sign.rings[ly.startRing + r];
+                if (rd.vertexCount < 2 || static_cast<size_t>(rd.startVertex) + rd.vertexCount > sign.vertices.size()) continue;
+                float fx, fy, pScale;
+                const VsgVertexIso& v0 = sign.vertices[rd.startVertex];
+                fp.project(v0.x, v0.y, fx, fy, pScale);
+                const float radiusPx = std::max(0.60f, ly.strokeWidthIso * cam.fScale * pScale * 0.5f);
+                float px = fx, py = fy;
+                const uint16_t segs = rd.closed ? rd.vertexCount : static_cast<uint16_t>(rd.vertexCount - 1U);
                 for (uint16_t i = 0; i < segs; ++i) {
-                    const VsgProjPt& a = sc->projPts[st + i];
-                    const VsgProjPt& b = sc->projPts[st + ((i + 1U) % n)];
-                    drawCapsuleSegment(ws, a.x, a.y, b.x, b.y, radiusPx, col565);
+                    float nx, ny, ns;
+                    if (i + 1U < rd.vertexCount) {
+                        const VsgVertexIso& vn = sign.vertices[rd.startVertex + i + 1U];
+                        fp.project(vn.x, vn.y, nx, ny, ns);
+                    } else {
+                        nx = fx;
+                        ny = fy;
+                    }
+                    drawCapsuleSegment(ws, px, py, nx, ny, radiusPx, col565);
+                    px = nx;
+                    py = ny;
                 }
             }
-        } else {
+            continue;
+        }
+
+        size_t layerVerts = 0;
+        for (uint16_t r = 0; r < ly.ringCount; ++r) {
+            if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
+            layerVerts += sign.rings[ly.startRing + r].vertexCount;
+        }
+        if (layerVerts == 0) continue;
+
+        bool overflow = (ly.ringCount > VsgWorkScratch::kMaxRingSpans);
+        uint16_t ptCursor = 0;
+        uint16_t ringCursor = 0;
+
+        if (!overflow) {
+            // When a single-layer cursive logo (e.g. Coca-Cola) exceeds kMaxProjPts (512 on esp32dev,
+            // 1024 on S3), adaptively collapse sub-pixel consecutive curve steps in screen space so the
+            // entire logo fits cleanly into the fast pre-projected rasterizer with zero extra SRAM.
+            const bool collapseSubPx = (layerVerts > VsgWorkScratch::kMaxProjPts);
+            const float minStepPx = (layerVerts <= VsgWorkScratch::kMaxProjPts * 2U) ? 0.55f : 1.05f;
+
+            for (uint16_t r = 0; r < ly.ringCount; ++r) {
+                if (static_cast<size_t>(ly.startRing) + r >= sign.rings.size()) break;
+                const VsgRingDesc& rd = sign.rings[ly.startRing + r];
+                if (static_cast<size_t>(rd.startVertex) + rd.vertexCount > sign.vertices.size()) break;
+                if (rd.vertexCount < 3) continue;
+
+                const uint16_t ringSt = ptCursor;
+                uint16_t kept = 0;
+                const bool doCollapse = collapseSubPx && (rd.vertexCount >= 8U);
+                float lastX = 0.0f, lastY = 0.0f;
+
+                for (uint16_t i = 0; i < rd.vertexCount; ++i) {
+                    const VsgVertexIso& v = sign.vertices[rd.startVertex + i];
+                    float px, py, pScale;
+                    fp.project(v.x, v.y, px, py, pScale);
+                    if (doCollapse && kept > 0) {
+                        const uint16_t remaining = static_cast<uint16_t>(rd.vertexCount - 1U - i);
+                        if (kept + remaining >= 3U &&
+                            (std::fabs(px - lastX) + std::fabs(py - lastY)) < minStepPx) {
+                            continue;
+                        }
+                    }
+                    if (ptCursor >= VsgWorkScratch::kMaxProjPts) {
+                        overflow = true;
+                        break;
+                    }
+                    sc->projPts[ptCursor].x = px;
+                    sc->projPts[ptCursor].y = py;
+                    lastX = px;
+                    lastY = py;
+                    ++ptCursor;
+                    ++kept;
+                }
+                if (overflow) break;
+                if (doCollapse && kept >= 4U) {
+                    const VsgProjPt& p0 = sc->projPts[ringSt];
+                    if ((std::fabs(lastX - p0.x) + std::fabs(lastY - p0.y)) < minStepPx) {
+                        --ptCursor;
+                        --kept;
+                    }
+                }
+                sc->ringStart[ringCursor] = ringSt;
+                sc->ringCount[ringCursor] = kept;
+                sc->ringClosed[ringCursor] = rd.closed ? 1U : 0U;
+                ++ringCursor;
+            }
+        }
+
+        if (overflow) {
+            fillCompoundPolygonStreaming(ws, fp, sign, ly, col565);
+        } else if (ringCursor > 0) {
             fillCompoundPolygon(ws, 0, ringCursor, ly.evenOdd, col565);
         }
     }
