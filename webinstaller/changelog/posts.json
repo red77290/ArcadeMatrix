@@ -1,7 +1,57 @@
 {
   "project": "esp32",
-  "latest_version": "v4.5.2",
+  "latest_version": "v4.6.0",
   "posts": [
+    {
+      "version": "v4.6.0",
+      "date": "2026-12-19",
+      "channel": "stable",
+      "tags": ["NEW", "FIX", "PERF"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.6.0",
+      "title": {
+        "en": "Vintage Signs v4.6.0: Dynamic Multi-Tags, Mobile Upload/Edit Popup & Zero-Truncation Cursive SVGs",
+        "fr": "Enseignes Vintage v4.6.0 : Tags Dynamiques, Popup Mobile Upload/Édition & Logos Cursifs Sans Coupure",
+        "es": "Rótulos Vintage v4.6.0: Etiquetas Dinámicas, Ventana Móvil de Subida/Edición y SVGs Cursivos Completos"
+      },
+      "summary": {
+        "en": "Turns Vintage Signs into an open multi-theme sign manager for any custom SVG (brands, diner, cinema, arcade): dynamic multi-tag metadata (/signs/_tags.tsv), mobile Upload/Edit popup with auto-slug naming & 1-tap tag chips, zero-truncation rendering for dense single-layer cursive logos (e.g. Coca-Cola) on esp32dev & S3, plus -4.1 KB Flash pruning on esp32dev.",
+        "fr": "Transforme les Enseignes Vintage en gestionnaire multi-thèmes ouvert à tout SVG personnalisé (marques, diner, cinéma, arcade) : tags dynamiques persistés (/signs/_tags.tsv), popup mobile Upload/Édition avec nommage auto et chips 1-clic, rendu complet sans coupure des logos cursifs denses (ex. Coca-Cola) sur esp32dev & S3, et gain de -4,1 Ko Flash sur esp32dev.",
+        "es": "Convierte Rótulos Vintage en un gestor multitemático abierto a cualquier SVG personalizado (marcas, diner, cine, arcade): etiquetas dinámicas guardadas (/signs/_tags.tsv), ventana móvil de Subida/Edición con renombrado automático y chips en 1 toque, renderizado completo sin cortes para logos cursivos densos (p. ej. Coca-Cola) en esp32dev y S3, y ahorro de -4,1 KB Flash en esp32dev."
+      },
+      "before_after": {
+        "before": {
+          "en": "Signs were limited to fixed arcade categories, mobile users had to rename .vsg files manually before upload, and dense single-layer cursive logos (>512 vertices) cut off halfway on esp32dev.",
+          "fr": "Les enseignes étaient figées sur 3 catégories arcade, il fallait renommer ses fichiers .vsg à la main sur mobile avant import, et les logos cursifs denses en 1 calque (>512 sommets) se coupaient en deux sur esp32dev.",
+          "es": "Los rótulos estaban limitados a categorías arcade fijas, había que renombrar manualmente los .vsg en móvil antes de subirlos y los logos cursivos densos (>512 vértices) se cortaban por la mitad en esp32dev."
+        },
+        "after": {
+          "en": "Create any custom tag on the fly, upload or re-tag signs from a mobile modal with auto-generated slugs, filter live carousels & rotation playlists by tag (cat_<tag>), and render full dense cursive logos cleanly on both esp32dev and ESP32-S3.",
+          "fr": "Créez n'importe quel tag à la volée, importez ou re-taggez vos enseignes depuis une popup mobile avec slug auto-généré, filtrez carrousels et playlists de rotation par tag (cat_<tag>), et affichez en entier les logos cursifs denses sur esp32dev comme sur ESP32-S3.",
+          "es": "Crea cualquier etiqueta al instante, sube o edita rótulos desde un modal móvil con nombre automático, filtra carruseles y playlists de rotación por etiqueta (cat_<tag>) y muestra completos los logos cursivos densos tanto en esp32dev como en ESP32-S3."
+        }
+      },
+      "highlights": {
+        "en": [
+          "NEW — Dynamic Multi-Tag Catalog (/signs/_tags.tsv): Replace fixed categories with custom tags, dynamic filter pills, tag-filtered live carousel & cat_<tag> rotation playlists.",
+          "NEW — Mobile Upload & Tag Editor Modal (🏷): Enter a friendly Sign Name (auto-generates <slug>.vsg) and pick 1-tap tag chips on upload, or edit name/tags in place via POST /api/signs/meta.",
+          "FIX — Zero-Truncation Dense Single-Layer SVGs: Adaptive screen-space sub-pixel collapse + unbounded zero-heap streaming fallback eliminates half-logo cutoffs (e.g. Coca-Cola) on esp32dev 128×32 and ESP32-S3.",
+          "PERF — esp32dev Capability-Driven WebUI Pruning (-4.1 KB Flash): Automatically strips uncompiled audio/sensor/PSRAM engine schemas, WebRadio UI & 52 unused i18n keys on esp32dev while keeping S3 WebUI untouched."
+        ],
+        "fr": [
+          "NEW — Catalogue Multi-Tags Dynamique (/signs/_tags.tsv) : Remplace les catégories figées par des tags libres, filtres pills dynamiques, carrousel filtré par tag & playlists de rotation cat_<tag>.",
+          "NEW — Popup Mobile d'Upload & Édition (🏷) : Saisissez le nom de l'enseigne (slug <slug>.vsg auto-généré) et choisissez vos tags en 1 clic à l'import, ou éditez nom/tags à chaud via POST /api/signs/meta.",
+          "FIX — Logos Cursifs Denses Sans Coupure : Fusion sous-pixel adaptative + fallback streaming zéro-heap illimité supprimant la coupure à moitié (ex. Coca-Cola) sur esp32dev 128×32 et ESP32-S3.",
+          "PERF — Élagage WebUI Ciblé esp32dev (-4,1 Ko Flash) : Retire automatiquement les 4 moteurs audio/capteur/PSRAM non compilés, l'UI WebRadio et 52 clés i18n inutilisées sur esp32dev tout en préservant la WebUI complète sur S3."
+        ],
+        "es": [
+          "NEW — Catálogo Multietiqueta Dinámico (/signs/_tags.tsv): Sustituye las categorías fijas por etiquetas libres, filtros dinámicos, carrusel filtrado por etiqueta y playlists de rotación cat_<tag>.",
+          "NEW — Modal Móvil de Subida y Edición (🏷): Introduce un nombre legible (genera <slug>.vsg automáticamente) y elige etiquetas en 1 toque al subir, o edita nombre/etiquetas sin resubir vía POST /api/signs/meta.",
+          "FIX — SVGs Cursivos Densos Sin Cortes: Fusión subpíxel adaptativa + fallback streaming sin heap ilimitado que elimina cortes a mitad de logo (p. ej. Coca-Cola) en esp32dev 128×32 y ESP32-S3.",
+          "PERF — Poda WebUI por Capacidades en esp32dev (-4,1 KB Flash): Elimina automáticamente los 4 motores audio/sensor/PSRAM no compilados, la UI WebRadio y 52 claves i18n sin uso en esp32dev manteniendo intacta la WebUI en S3."
+        ]
+      }
+    },
     {
       "version": "v4.5.2",
       "date": "2026-12-16",

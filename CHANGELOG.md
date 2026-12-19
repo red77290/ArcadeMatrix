@@ -4,6 +4,22 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.0] - 2026-12-19
+
+### Added
+- **Dynamic Multi-Tag Vintage Sign Catalog (`/signs/_tags.tsv`)**:
+  - Replaced hardcoded sign categories with an open multi-tag metadata system persisted atomically to `/signs/_tags.tsv` (`<slug>\t<label>\t<tags>`), allowing users to organize any custom logo (soda, diner, cinema, brands, retro gaming, etc.) with dynamic filter pills, tag-filtered live carousel, and dynamic `cat_<tag>` rotation playlists.
+  - Added `POST /api/signs/meta` and extended `POST /api/signs/upload?id=&name=&tags=` and `GET /api/signs` (dynamic `cat_<tag>` presets + per-sign `tags` array), fully documented in `docs/openapi.yaml`.
+- **Mobile-Friendly Upload & Tag Editor Modal**:
+  - Added an interactive Upload / Edit popup in Signs Studio where users enter a human-readable **Sign Name** (ArcadeMatrix automatically derives the clean `<slug>.vsg` filename so mobile users never have to rename files manually) and pick/type **Tags** with 1-tap quick-pick chips.
+  - Added a `🏷` quick-edit button on every sign card to rename or re-tag existing signs without re-uploading, with full EN/FR/ES i18n parity.
+
+### Fixed & Performance
+- **Zero-Truncation Dense Single-Layer Vector Rendering (`esp32dev` `128×32` & `ESP32-S3` `256×64`)**:
+  - Fixed silent half-logo truncation on dense single-layer cursive SVGs (e.g. Coca-Cola) exceeding `kMaxProjPts` (`512` on `esp32dev`, `1024` on `ESP32-S3`): added adaptive screen-space sub-pixel vertex collapse plus an unbounded zero-heap `fillCompoundPolygonStreaming` fallback and direct stroke streaming (0 extra SRAM, covered by `test_vsg1_high_vertex_single_layer_no_truncation`).
+- **`esp32dev` Capability-Driven WebUI Pruning (`-4.1 KB` Flash Reclaimed)**:
+  - Automatically prunes the 4 uncompiled audio/sensor/PSRAM engine schemas (`decibelMeter`, `audiovisualizer`, `music_player`, `temp`), the WebRadio HTML/JS card, and 52 exclusive i18n keys during `esp32dev` builds in `scripts/build_webui.py` (keeping S3 WebUI 100% untouched), holding `firmware-esp32dev.bin` (`1,997,968 B`) comfortably below the `1,998,848 B` Dual-OTA ceiling (`ADR-0006`).
+
 ## [4.5.2] - 2026-12-16
 
 ### Added
