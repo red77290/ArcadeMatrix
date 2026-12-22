@@ -4,6 +4,17 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.1] - 2026-12-22
+
+### Improved & Fixed
+- **Instant First-Boot Wi-Fi Access Point Onboarding (`ArcadeMatrix` / `12345678`)**:
+  - Added `WifiConfig::hasConfiguredSsid()` as a single source of truth in `src/core/ConfigLoader.h` (reused by `ConfigLoader` and `AppRuntime`), treating both empty (`""`) and legacy placeholder (`"MyNetwork"`) SSIDs as unconfigured.
+  - An unedited SD card now starts pure `WIFI_AP` immediately (`0 s` wait instead of a `15 s` STA timeout) with zero periodic `10 s` / `30 s` background STA reconnect scans disrupting phones connected to `http://192.168.4.1`, while preserving the exact same boot/runtime path for already-configured Wi-Fi networks.
+  - Applied `BoardProfile::current().configureWifiTxPower()` (`17 dBm` RF surge cap on `esp32dev`) and `WiFi.setSleep(false)` in pure `WIFI_AP` mode, and shipped empty `"ssid": ""` / `"password": ""` defaults in `release/sdCard/config/network.json` (`#98`).
+- **Accurate & Harmonized Wi-Fi Setup Documentation (EN / FR / ES)**:
+  - Fixed the documented fallback SoftAP SSID (`ArcadeMatrix`) and password (`12345678`) and removed the inaccurate "Captive Portal" mention across `docs/QUICKSTART{,_FR,_ES}.md` and `docs/CONFIGURATION{,_FR,_ES}.md` (thanks to `@TooncesToo` in `#97`).
+  - Updated the Web Installer Beginner's Guide (`webinstaller/index.html`), `docs/BEGINNER_GUIDE{,_FR,_ES}.md`, `README{,_FR,_ES}.md`, and `release/sdCard/README{,_FR,_ES}.md` to present both Wi-Fi setup methods: editing `config/network.json` or configuring via the built-in `ArcadeMatrix` Wi-Fi (`http://192.168.4.1` → *System → Network*) (`#98`).
+
 ## [4.6.0] - 2026-12-19
 
 ### Added

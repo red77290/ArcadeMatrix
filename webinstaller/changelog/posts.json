@@ -1,7 +1,54 @@
 {
   "project": "esp32",
-  "latest_version": "v4.6.0",
+  "latest_version": "v4.6.1",
   "posts": [
+    {
+      "version": "v4.6.1",
+      "date": "2026-12-22",
+      "channel": "stable",
+      "tags": ["FIX", "DOCS"],
+      "media": "changelog/media/agenda-sync-preview.svg",
+      "release_url": "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.6.1",
+      "title": {
+        "en": "v4.6.1: Instant Built-in Wi-Fi Setup AP (ArcadeMatrix / 12345678) & Harmonized Onboarding Guides",
+        "fr": "v4.6.1 : Point d'Accès Wi-Fi Instantané (ArcadeMatrix / 12345678) & Guides de Démarrage Harmonisés",
+        "es": "v4.6.1: Punto de Acceso Wi-Fi Instantáneo (ArcadeMatrix / 12345678) y Guías de Inicio Armonizadas"
+      },
+      "summary": {
+        "en": "Makes first-boot Wi-Fi onboarding effortless without editing JSON: unedited SD cards now boot straight into pure SoftAP mode (SSID ArcadeMatrix / password 12345678 → http://192.168.4.1) with 0 s wait, no background STA scan hiccups, and harmonized EN/FR/ES Web Installer & Beginner guides.",
+        "fr": "Rend la configuration Wi-Fi au premier démarrage fluide même sans éditer le JSON : une carte SD vierge démarre immédiatement en mode SoftAP pur (SSID ArcadeMatrix / mot de passe 12345678 → http://192.168.4.1) avec 0 s d'attente, zéro scan STA parasite et des guides Web Installer & Débutant harmonisés (EN/FR/ES).",
+        "es": "Facilita la configuración Wi-Fi del primer arranque sin editar JSON: una tarjeta SD sin editar arranca al instante en modo SoftAP puro (SSID ArcadeMatrix / contraseña 12345678 → http://192.168.4.1) con 0 s de espera, sin escaneos STA molestos y guías Web Installer y Principiantes armonizadas (EN/FR/ES)."
+      },
+      "before_after": {
+        "before": {
+          "en": "Docs listed outdated AP credentials (ArcadeMatrix-Setup / matrix123), the Beginner's Guide claimed manual JSON editing was mandatory, and the default 'MyNetwork' placeholder caused a 15 s boot wait plus periodic STA scans during AP setup.",
+          "fr": "La doc indiquait d'anciens identifiants AP (ArcadeMatrix-Setup / matrix123), le Guide Débutant imposait l'édition manuelle du JSON et le placeholder par défaut « MyNetwork » ajoutait 15 s d'attente au boot plus des scans STA périodiques en mode AP.",
+          "es": "La documentación mostraba credenciales AP antiguas (ArcadeMatrix-Setup / matrix123), la Guía para Principiantes exigía editar el JSON a mano y el valor «MyNetwork» provocaba 15 s de espera al arrancar más escaneos STA periódicos en modo AP."
+        },
+        "after": {
+          "en": "Users can either edit config/network.json on PC/Mac or leave it blank to boot immediately into the ArcadeMatrix SoftAP (password 12345678 → http://192.168.4.1 → System → Network) with rock-solid AP stability and board TX power protection on esp32dev.",
+          "fr": "Vous pouvez soit éditer config/network.json sur PC/Mac, soit le laisser vide pour démarrer instantanément sur le SoftAP ArcadeMatrix (mot de passe 12345678 → http://192.168.4.1 → Système → Réseau) avec un point d'accès parfaitement stable et la bride RF 17 dBm active sur esp32dev.",
+          "es": "Puedes editar config/network.json en PC/Mac o dejarlo vacío para arrancar al instante en el SoftAP ArcadeMatrix (contraseña 12345678 → http://192.168.4.1 → Sistema → Red) con estabilidad total y límite de potencia RF activo en esp32dev."
+        }
+      },
+      "highlights": {
+        "en": [
+          "FIX — Instant 0 s Unconfigured SoftAP & Clean Radio: WifiConfig::hasConfiguredSsid() treats empty and legacy 'MyNetwork' SSIDs as unconfigured, skipping the 15 s timeout & 10 s/30 s STA scans while applying esp32dev 17 dBm TX cap + setSleep(false) in WIFI_AP mode.",
+          "FIX — Ready-to-Use SD Starter Kit: release/sdCard/config/network.json now ships with empty ssid/password defaults so unedited SD cards enter setup AP mode immediately.",
+          "DOCS — Corrected AP Credentials & Harmonized Guides (EN/FR/ES): Updated QUICKSTART, CONFIGURATION (thanks @TooncesToo), Web Installer Beginner's Guide, BEGINNER_GUIDE and READMEs with both JSON and built-in ArcadeMatrix AP setup methods."
+        ],
+        "fr": [
+          "FIX — SoftAP Instantané (0 s) & Radio Propre : WifiConfig::hasConfiguredSsid() ignore les SSID vides et l'ancien placeholder « MyNetwork », supprimant l'attente de 15 s et les scans STA toutes les 10 s/30 s tout en appliquant la bride 17 dBm esp32dev + setSleep(false) en WIFI_AP.",
+          "FIX — Kit Carte SD Prêt à l'Emploi : release/sdCard/config/network.json est livré avec ssid/password vides par défaut pour un démarrage immédiat en mode AP sans édition.",
+          "DOCS — Identifiants AP Corrigés & Guides Harmonisés (EN/FR/ES) : Mise à jour de QUICKSTART, CONFIGURATION (merci @TooncesToo), du Guide Web Installer, de BEGINNER_GUIDE et des README avec les deux méthodes (JSON ou point d'accès ArcadeMatrix)."
+        ],
+        "es": [
+          "FIX — SoftAP Instantáneo (0 s) y Radio Limpia: WifiConfig::hasConfiguredSsid() trata como no configurados los SSID vacíos y 'MyNetwork', eliminando la espera de 15 s y los escaneos STA cada 10 s/30 s y aplicando el límite de 17 dBm en esp32dev + setSleep(false) en modo WIFI_AP.",
+          "FIX — Kit Tarjeta SD Listo para Usar: release/sdCard/config/network.json incluye ssid/password vacíos por defecto para entrar al instante en modo AP sin editar archivos.",
+          "DOCS — Credenciales AP Corregidas y Guías Armonizadas (EN/FR/ES): Actualizados QUICKSTART, CONFIGURATION (gracias @TooncesToo), la Guía del Instalador Web, BEGINNER_GUIDE y READMEs con ambos métodos (JSON o punto de acceso ArcadeMatrix)."
+        ]
+      }
+    },
     {
       "version": "v4.6.0",
       "date": "2026-12-19",
