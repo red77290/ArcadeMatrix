@@ -102,7 +102,7 @@ La interfaz Web (Configuración del Sistema → Hardware) controla directamente 
 | `password` | `String` | La clave WPA2. |
 | `hostname` | `String` | Nombre de host del dispositivo anunciado mediante mDNS / DHCP (`arcadematrix` por defecto). |
 
-Si `ssid` está vacío o las credenciales no logran conectarse, ArcadeMatrix genera automáticamente un SoftAP Captive Portal integrado llamado `ArcadeMatrix-Setup` (IP: `192.168.4.1`) que permite el aprovisionamiento inmediato desde un teléfono o portátil.
+Si `ssid` está vacío o las credenciales no logran conectarse, ArcadeMatrix genera automáticamente un SoftAP integrado llamado `ArcadeMatrix` (contraseña: `12345678`). Conéctese a él desde un teléfono o portátil y abra `http://192.168.4.1` para configurar el Wi-Fi.
 
 También puedes enviar nuevas credenciales Wi-Fi en tiempo de ejecución con `POST /api/wifi { "ssid": "...", "password": "..." }`, lo que las guarda en el almacenamiento persistente y se reconecta.
 

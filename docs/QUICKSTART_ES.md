@@ -47,8 +47,8 @@ pio run -e esp32s3_waveshare -t upload
 
 ## 4. Conexión al Panel de Control Web
 1. En el primer inicio sin Wi-Fi configurado, ArcadeMatrix inicia un punto de acceso:
-   - **SSID**: `ArcadeMatrix-Setup`
-   - **Contraseña**: `matrix123`
+   - **SSID**: `ArcadeMatrix`
+   - **Contraseña**: `12345678`
 2. Abra su navegador en `http://192.168.4.1` (o `http://ArcadeMatrix.local` una vez conectado a su red local).
 3. ¡Configure sus motores, temas y rotación!
 

@@ -47,8 +47,8 @@ pio run -e esp32s3_waveshare -t upload
 
 ## 4. Connexion au Tableau de Bord Web
 1. Au premier démarrage sans Wi-Fi configuré, ArcadeMatrix crée un point d'accès Wi-Fi :
-   - **SSID** : `ArcadeMatrix-Setup`
-   - **Mot de passe** : `matrix123`
+   - **SSID** : `ArcadeMatrix`
+   - **Mot de passe** : `12345678`
 2. Ouvrez votre navigateur sur `http://192.168.4.1` (ou `http://ArcadeMatrix.local` une fois connecté à votre réseau).
 3. Configurez vos moteurs, thèmes, rotation et profitez !
 
