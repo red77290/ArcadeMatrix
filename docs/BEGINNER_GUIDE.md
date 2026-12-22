@@ -11,7 +11,7 @@ This short, jargon-free guide goes straight to the essentials: picking the right
 - [1. How ArcadeMatrix Works (In 4 Quick Steps)](#1-how-arcadematrix-works-in-4-quick-steps)
 - [2. Choose & Plug In Your Controller Board (3 Options)](#2-choose--plug-in-your-controller-board-3-options)
 - [3. Compatible Panels, Resolutions & `5V` Power Sizing (Amperage)](#3-compatible-panels-resolutions--5v-power-sizing-amperage)
-- [4. `config/network.json` Setup (Mandatory Wi-Fi Edit!) & First Boot](#4-confignetworkjson-setup-mandatory-wi-fi-edit--first-boot)
+- [4. Wi-Fi Setup (`config/network.json` or Built-in Access Point) & First Boot](#4-wi-fi-setup-confignetworkjson-or-built-in-access-point--first-boot)
 - [5. Quick Troubleshooting](#5-quick-troubleshooting)
 - [6. Appendix: PC & Console Companion Tools (`ArcadeMatrix-tools.zip`)](#6-appendix-pc--console-companion-tools-arcadematrix-toolszip)
 - [7. Online Mode vs Standalone Offline Mode (With `DMD Media Showcase`) — Which Should I Pick?](#7-online-mode-vs-standalone-offline-mode-with-dmd-media-showcase--which-should-i-pick)
@@ -21,9 +21,9 @@ This short, jargon-free guide goes straight to the essentials: picking the right
 ## 1. How ArcadeMatrix Works (In 4 Quick Steps)
 
 Your display is **100% standalone** (no computer needs to stay connected):
-1. **Prepare a `FAT32` MicroSD card**: extract **[`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip)** directly to the root of the SD card, then **open `config/network.json` in Notepad / TextEdit and enter your `2.4 GHz` Wi-Fi `ssid` and `password`** *(mandatory: Wi-Fi cannot be configured from the LED screen itself!)*.
+1. **Prepare a `FAT32` MicroSD card**: extract **[`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip)** directly to the root of the SD card. *Recommended:* open `config/network.json` in Notepad / TextEdit to enter your `2.4 GHz` Wi-Fi `ssid` and `password` *(or leave them blank to configure Wi-Fi on first boot via ArcadeMatrix's built-in `ArcadeMatrix` Wi-Fi)*.
 2. **Flash the board in 1 click (one time only)**: plug the ESP32 into your PC/Mac via USB, open **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** in Chrome or Edge, and click **Install**.
-3. **Plug the board onto the LED panel & power with `5V`**: on boot, the DMD connects to your Wi-Fi and displays its IP address.
+3. **Plug the board onto the LED panel & power with `5V`**: on boot, the DMD connects to your Wi-Fi and displays its IP address *(or starts the `ArcadeMatrix` access point / password `12345678` if none is configured — open `http://192.168.4.1`)*.
 4. **Control from your phone or PC**: open **`http://arcadematrix.local`** (or the displayed IP) in any browser to pick retro clocks, enable weather/stocks, upload GIFs, or sync **Recalbox / Batocera**.
 
 ---
@@ -114,23 +114,27 @@ Always buy **Indoor RGB `HUB75` / `HUB75E` LED Panels** (avoid *Outdoor* panels)
 
 ---
 
-## 4. `config/network.json` Setup (Mandatory Wi-Fi Edit!) & First Boot
+## 4. Wi-Fi Setup (`config/network.json` or Built-in Access Point) & First Boot
 
-> [!IMPORTANT]
-> **Wi-Fi cannot be configured from the LED display!** You **must manually edit `config/network.json`** on the MicroSD card with your `ssid` and `password` before powering on.
+> [!TIP]
+> **Two ways to connect your `2.4 GHz` Wi-Fi** (a `FAT32` MicroSD card is still required to save settings):
+> - **Method A (Direct — recommended while preparing the SD card)**: edit `config/network.json` on your PC/Mac.
+> - **Method B (No JSON edit)**: leave `config/network.json` blank, power on the DMD, join its built-in Wi-Fi **`ArcadeMatrix`** (password: **`12345678`**), and open **`http://192.168.4.1`** → **System → Network**.
 
 1. **Prepare the `FAT32` MicroSD card**: extract **[`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip)** directly to the root of the SD card (`config/`, `gifs/`, `fighters_32/`...).
-2. **Edit `config/network.json` on the SD card** using *Notepad* (Windows) or *TextEdit* (Mac) to enter your **`2.4 GHz` Wi-Fi** credentials:
-   ```json
-   "wifi": {
-       "ssid": "YourHomeWiFi_2.4GHz",
-       "password": "YourWiFiPassword",
-       "hostname": "arcadematrix"
-   }
-   ```
-   *(If your panel resolution differs from the default `128×32` = `2× 64×32`, also edit `config/hardware.json` — e.g. for `256×64` using `2× 128×64`, set `"width": 128, "height": 64, "chainLength": 2`).*
+2. **Choose how to enter your `2.4 GHz` Wi-Fi**:
+   - **Method A — Edit `config/network.json` on the SD card** using *Notepad* (Windows) or *TextEdit* (Mac):
+     ```json
+     "wifi": {
+         "ssid": "YourHomeWiFi_2.4GHz",
+         "password": "YourWiFiPassword",
+         "hostname": "arcadematrix"
+     }
+     ```
+   - **Method B — Configure from your phone/PC without editing JSON**: leave `ssid` and `password` empty (`""`). On first boot, ArcadeMatrix starts its own Wi-Fi access point (**SSID**: `ArcadeMatrix`, **Password**: `12345678`). Join it, open **`http://192.168.4.1`** (use `http://`, not `https://`), go to **System → Network**, enter your `2.4 GHz` Wi-Fi, and click **Connect Wi-Fi** (saved directly to `/config/network.json` on the SD card).
+   *(If your panel resolution differs from the default `128×32` = `2× 64×32`, you can also edit `config/hardware.json` — e.g. for `256×64` using `2× 128×64`, set `"width": 128, "height": 64, "chainLength": 2` — or change it later from the Web UI.)*
 3. **Flash the firmware in 1 click** at **[red77290.github.io/ArcadeMatrix](https://red77290.github.io/ArcadeMatrix/)** in Chrome or Edge (`Standard ESP32`, `ESP32-S3 (N16R8 / N8R8)`, or `Waveshare ESP32-S3 (N32R16V)`).
-4. **Insert the MicroSD card & power on**: the DMD joins your Wi-Fi and displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera / RetroPie / MiSTer FPGA sync](FRONTEND_SYNC.md)).
+4. **Insert the MicroSD card & power on**: once connected to your Wi-Fi, the DMD displays its IP. Open **`http://arcadematrix.local`** (or `http://<DISPLAYED_IP>`) on your phone or PC to control everything live (clocks, weather, drag-and-drop GIF uploads, [Recalbox / Batocera / RetroPie / MiSTer FPGA sync](FRONTEND_SYNC.md)).
 
 ---
 

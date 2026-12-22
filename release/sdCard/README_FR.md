@@ -3,7 +3,7 @@
 🇬🇧 [English](README.md) | 🇫🇷 Français | 🇪🇸 [Español](README_ES.md)
 
 Ce dossier est un point de départ prêt à l'emploi pour votre carte SD : copiez son contenu à la
-racine d'une carte SD formatée en **FAT32**, renseignez vos identifiants Wi-Fi dans `config/network.json` (et la taille de vos dalles dans `config/hardware.json` si nécessaire), et c'est prêt à démarrer.
+racine d'une carte SD formatée en **FAT32**, renseignez éventuellement vos identifiants Wi-Fi dans `config/network.json` (ou laissez-les vides pour configurer le Wi-Fi au premier démarrage via le Wi-Fi intégré `ArcadeMatrix` / mot de passe `12345678` sur `http://192.168.4.1`, et ajustez la taille de vos dalles dans `config/hardware.json` si nécessaire), et c'est prêt à démarrer.
 
 ```
 sdCard/

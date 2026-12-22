@@ -3850,11 +3850,11 @@
         heroTitle: "📘 Beginner's Guide: Boards, Wiring, HUB75 Panels, 5V PSU & Tools",
         heroIntro: "Straight to the essentials without technical jargon: choose your controller board, wire or plug your HUB75 panels, size your 5V power supply, and use the optional PC/Console tools.",
         s1Title: "1. How ArcadeMatrix Works (In 4 Quick Steps)",
-        s1Alert: "⚠️ Mandatory: Wi-Fi cannot be entered from the LED display! You must edit config/network.json on the MicroSD card (2.4 GHz Wi-Fi) before first boot.",
+        s1Alert: "💡 2 ways to configure Wi-Fi (2.4 GHz): either edit config/network.json on the MicroSD card (fastest while preparing the card), OR leave it blank and connect via ArcadeMatrix's built-in Wi-Fi (SSID: ArcadeMatrix / Password: 12345678 → http://192.168.4.1). A FAT32 MicroSD card is still required to save settings.",
         s1Steps: [
-          "<strong>Prepare a <code>FAT32</code> MicroSD card</strong>: extract <code>ArcadeMatrix-sdcard.zip</code> directly to the root of the SD card, then open <code>config/network.json</code> in Notepad / TextEdit and fill in your <code>2.4 GHz</code> Wi-Fi <code>ssid</code> and <code>password</code>.",
+          "<strong>Prepare a <code>FAT32</code> MicroSD card</strong>: extract <code>ArcadeMatrix-sdcard.zip</code> directly to the root of the SD card. <em>Recommended:</em> open <code>config/network.json</code> in Notepad / TextEdit to fill in your <code>2.4 GHz</code> Wi-Fi <code>ssid</code> and <code>password</code> (or leave them blank to set Wi-Fi later via the built-in <code>ArcadeMatrix</code> access point).",
           "<strong>Flash the board in 1 click (once)</strong>: plug the ESP32 via a USB <em>data</em> cable into Chrome or Edge on the <strong>Web Installer</strong> tab and click <strong>Install</strong>.",
-          "<strong>Plug onto the LED panel &amp; power with <code>5V</code></strong>: connect the board to <code>HUB75 IN</code> on Panel #1. On boot, the DMD joins your Wi-Fi and displays its IP address.",
+          "<strong>Plug onto the LED panel &amp; power with <code>5V</code></strong>: connect the board to <code>HUB75 IN</code> on Panel #1. On boot, the DMD joins your Wi-Fi and displays its IP (or starts the <code>ArcadeMatrix</code> Wi-Fi / password <code>12345678</code> if none is set — open <code>http://192.168.4.1</code> → <em>System → Network</em>).",
           "<strong>Control from phone or PC</strong>: open <code>http://arcadematrix.local</code> (or the displayed IP) to pick retro clocks, weather/stocks, upload GIFs over Wi-Fi, or sync Recalbox / Batocera."
         ],
         s2Title: "2. Choose & Plug In Your Controller Board (3 Options)",
@@ -3919,11 +3919,11 @@
         heroTitle: "📘 Guide Débutant : Cartes, Branchements, Dalles HUB75, Alim 5V & Outils",
         heroIntro: "Droit à l'essentiel et sans jargon : choisir votre carte, brancher vos dalles HUB75, dimensionner votre alimentation 5V et utiliser les outils compagnons PC/Consoles.",
         s1Title: "1. Comment fonctionne ArcadeMatrix ? (En 4 étapes)",
-        s1Alert: "⚠️ Obligatoire : le Wi-Fi ne peut pas se saisir depuis l'écran LED ! Vous devez modifier config/network.json sur la carte MicroSD (Wi-Fi 2.4 GHz) avant le premier allumage.",
+        s1Alert: "💡 2 façons de configurer le Wi-Fi (2.4 GHz) : soit modifier config/network.json sur la carte MicroSD (le plus rapide pendant la préparation de la carte), SOIT le laisser vide et vous connecter au Wi-Fi intégré d'ArcadeMatrix (SSID : ArcadeMatrix / Mot de passe : 12345678 → http://192.168.4.1). Une carte MicroSD FAT32 reste indispensable pour enregistrer les réglages.",
         s1Steps: [
-          "<strong>Préparer une carte MicroSD <code>FAT32</code></strong> : décompressez <code>ArcadeMatrix-sdcard.zip</code> à la racine de la SD, puis ouvrez <code>config/network.json</code> (Bloc-notes / TextEdit) pour renseigner le <code>ssid</code> et <code>password</code> de votre Wi-Fi <code>2.4 GHz</code>.",
+          "<strong>Préparer une carte MicroSD <code>FAT32</code></strong> : décompressez <code>ArcadeMatrix-sdcard.zip</code> à la racine de la SD. <em>Recommandé :</em> ouvrez <code>config/network.json</code> (Bloc-notes / TextEdit) pour renseigner le <code>ssid</code> et <code>password</code> de votre Wi-Fi <code>2.4 GHz</code> (ou laissez-les vides pour configurer le Wi-Fi ensuite via le point d'accès <code>ArcadeMatrix</code>).",
           "<strong>Flasher la carte en 1 clic (une seule fois)</strong> : branchez l'ESP32 avec un câble USB de <em>données</em> sur Chrome ou Edge dans l'onglet <strong>Web Installer</strong> et cliquez sur <strong>Install</strong>.",
-          "<strong>Brancher sur la dalle LED &amp; alimenter en <code>5V</code></strong> : connectez la carte sur la prise <code>HUB75 IN</code> de la dalle n°1. Au démarrage, l'écran rejoint votre Wi-Fi et affiche son IP.",
+          "<strong>Brancher sur la dalle LED &amp; alimenter en <code>5V</code></strong> : connectez la carte sur la prise <code>HUB75 IN</code> de la dalle n°1. Au démarrage, l'écran rejoint votre Wi-Fi et affiche son IP (ou démarre le Wi-Fi <code>ArcadeMatrix</code> / mot de passe <code>12345678</code> si aucun Wi-Fi n'est saisi — ouvrez <code>http://192.168.4.1</code> → <em>Système → Réseau</em>).",
           "<strong>Piloter depuis téléphone ou PC</strong> : ouvrez <code>http://arcadematrix.local</code> (ou l'IP affichée) pour choisir vos horloges rétro, météo/bourse, envoyer vos GIFs en Wi-Fi ou lier Recalbox / Batocera."
         ],
         s2Title: "2. Choisir et brancher sa carte électronique (3 options)",
@@ -3988,11 +3988,11 @@
         heroTitle: "📘 Guía para Principiantes: Placas, Conexiones, Paneles HUB75, Fuente 5V y Herramientas",
         heroIntro: "Directo al grano y sin tecnicismos: elige tu placa, conecta tus paneles HUB75, calcula el amperaje de tu fuente de 5V y aprovecha las herramientas para PC y consolas.",
         s1Title: "1. ¿Cómo funciona ArcadeMatrix? (En 4 pasos rápidos)",
-        s1Alert: "⚠️ Obligatorio: ¡el Wi-Fi no se puede configurar desde la pantalla LED! Debes editar config/network.json en la MicroSD (Wi-Fi 2.4 GHz) antes del primer encendido.",
+        s1Alert: "💡 2 formas de configurar el Wi-Fi (2.4 GHz): editar config/network.json en la MicroSD (lo más rápido al preparar la tarjeta), O dejarlo vacío y conectarte al Wi-Fi integrado de ArcadeMatrix (SSID: ArcadeMatrix / Contraseña: 12345678 → http://192.168.4.1). La tarjeta MicroSD FAT32 sigue siendo necesaria para guardar los ajustes.",
         s1Steps: [
-          "<strong>Preparar una MicroSD <code>FAT32</code></strong>: descomprime <code>ArcadeMatrix-sdcard.zip</code> en la raíz de la SD y abre <code>config/network.json</code> (Bloc de notas / TextEdit) para escribir el <code>ssid</code> y <code>password</code> de tu Wi-Fi <code>2.4 GHz</code>.",
+          "<strong>Preparar una MicroSD <code>FAT32</code></strong>: descomprime <code>ArcadeMatrix-sdcard.zip</code> en la raíz de la SD. <em>Recomendado:</em> abre <code>config/network.json</code> (Bloc de notas / TextEdit) para escribir el <code>ssid</code> y <code>password</code> de tu Wi-Fi <code>2.4 GHz</code> (o déjalos vacíos para configurarlo después mediante el punto de acceso <code>ArcadeMatrix</code>).",
           "<strong>Flashear en 1 clic (una sola vez)</strong>: conecta el ESP32 con un cable USB de <em>datos</em> en Chrome o Edge desde la pestaña <strong>Instalador Web</strong> y pulsa <strong>Install</strong>.",
-          "<strong>Conectar al panel LED y alimentar a <code>5V</code></strong>: enchufa la placa en <code>HUB75 IN</code> del Panel n.º 1. Al arrancar, el DMD se une a tu Wi-Fi y muestra su IP.",
+          "<strong>Conectar al panel LED y alimentar a <code>5V</code></strong>: enchufa la placa en <code>HUB75 IN</code> del Panel n.º 1. Al arrancar, el DMD se une a tu Wi-Fi y muestra su IP (o inicia el Wi-Fi <code>ArcadeMatrix</code> / contraseña <code>12345678</code> si no hay red configurada — abre <code>http://192.168.4.1</code> → <em>Sistema → Red</em>).",
           "<strong>Controlar desde móvil o PC</strong>: abre <code>http://arcadematrix.local</code> (o la IP mostrada) para elegir relojes retro, clima/bolsa, subir GIFs por Wi-Fi o enlazar Recalbox / Batocera."
         ],
         s2Title: "2. Elegir y conectar la placa electrónica (3 opciones)",

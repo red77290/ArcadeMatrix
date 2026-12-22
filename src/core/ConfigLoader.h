@@ -67,6 +67,10 @@ struct WifiConfig {
     String ssid;
     String password;
     String hostname;
+
+    bool hasConfiguredSsid() const {
+        return ssid.length() > 0 && ssid != "MyNetwork";
+    }
 };
 
 struct MqttConfig {
