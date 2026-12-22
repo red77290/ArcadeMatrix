@@ -132,6 +132,13 @@ bool MatrixEngine::begin(const MatrixConfig& config, uint8_t effectiveColorDepth
         mxconfig.driver = HUB75_I2S_CFG::SHIFTREG;
     }
 
+    // Row addressing (row_address_mode, see docs/CONFIGURATION.md).
+    // 5 = SM5266P row driver: row address shifted in on A/B/C with DE control.
+    // Every other value keeps the default binary ABCDE decoder.
+    mxconfig.line_decoder = (config.rowAddressMode == 5)
+        ? HUB75_I2S_CFG::SM5266P
+        : HUB75_I2S_CFG::TYPE138;
+
     mxconfig.double_buff = pipeRes.descriptor.dmaDoubleBuffered;
 
     if (hasPsram) {
