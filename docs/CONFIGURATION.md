@@ -102,7 +102,7 @@ The Web UI (System Settings → Hardware) directly controls these parameters:
 | `password` | `String` | The WPA2 key. |
 | `hostname` | `String` | Device hostname advertised via mDNS / DHCP (`arcadematrix` by default). |
 
-If `ssid` is empty or credentials fail to connect, ArcadeMatrix automatically spawns an onboard Captive Portal SoftAP named `ArcadeMatrix-Setup` (IP: `192.168.4.1`) allowing immediate provisioning from a phone or laptop.
+If `ssid` is empty or credentials fail to connect, ArcadeMatrix automatically starts an onboard SoftAP named `ArcadeMatrix` (password: `12345678`). Join it from a phone or laptop and open `http://192.168.4.1` to provision Wi-Fi.
 
 You can also push new Wi-Fi credentials at runtime via `POST /api/wifi { "ssid": "...", "password": "..." }`, which saves them to persistent storage and reconnects.
 

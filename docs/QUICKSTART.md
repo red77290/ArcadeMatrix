@@ -47,8 +47,8 @@ pio run -e esp32s3_waveshare -t upload
 
 ## 4. Connect to WebUI
 1. On first boot, if Wi-Fi is not configured, ArcadeMatrix starts an Access Point:
-   - **SSID**: `ArcadeMatrix-Setup`
-   - **Password**: `matrix123`
+   - **SSID**: `ArcadeMatrix`
+   - **Password**: `12345678`
 2. Open your browser at `http://192.168.4.1` (or `http://ArcadeMatrix.local` once connected to your local Wi-Fi).
 3. Configure your engines, themes, rotation, and enjoy!
 
