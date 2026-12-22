@@ -33,7 +33,7 @@ Firmware open source pour **ESP32 et ESP32-S3** pilotant des matrices LED RGB **
 
 ## Démarrage rapide (3 étapes)
 
-1. **Préparer la carte MicroSD (`FAT32`)** : décompressez [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) à la racine de la carte SD, puis ouvrez **`config/network.json`** pour renseigner votre **Wi-Fi `2.4 GHz`** (`ssid` et `password`).
+1. **Préparer la carte MicroSD (`FAT32`)** : décompressez [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) à la racine de la carte SD, puis ouvrez **`config/network.json`** pour renseigner votre **Wi-Fi `2.4 GHz`** (`ssid` et `password`) — ou laissez-le vide pour configurer le Wi-Fi au premier démarrage via le point d'accès intégré **`ArcadeMatrix`** (mot de passe **`12345678`** → `http://192.168.4.1`).
 2. **Flasher la carte en 1 clic** : branchez l'ESP32 en USB et utilisez le **[Portail Web Installer](https://red77290.github.io/ArcadeMatrix/)** :
 
 | Version Firmware | Carte Compatible | Résolution Max | Bouton Web Installer |
@@ -42,7 +42,7 @@ Firmware open source pour **ESP32 et ESP32-S3** pilotant des matrices LED RGB **
 | **ESP32-S3 Générique (`esp32s3_n16r8`)** | ESP32-S3-DevKitC-1 44 broches DIY (8 Mo PSRAM) | `256×64` HD | **`ESP32-S3 (N16R8 / N8R8)`** |
 | **Waveshare ESP32-S3 (`esp32s3_waveshare`)** | Waveshare ESP32-S3-RGB-Matrix tout-en-un (`N32R16V`) | `256×64` HD | **`Waveshare ESP32-S3 (N32R16V)`** |
 
-3. **Alimenter en `5V` et piloter** : insérez la MicroSD, alimentez la dalle en **`5V`** (jamais `12V`), puis ouvrez **`http://arcadematrix.local`** (ou l'IP affichée au démarrage) depuis votre téléphone ou PC.
+3. **Alimenter en `5V` et piloter** : insérez la MicroSD, alimentez la dalle en **`5V`** (jamais `12V`), puis ouvrez **`http://arcadematrix.local`** (ou l'IP affichée au démarrage — ou `http://192.168.4.1` sur le Wi-Fi `ArcadeMatrix` si non pré-configuré) depuis votre téléphone ou PC.
 
 ---
 

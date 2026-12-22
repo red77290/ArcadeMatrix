@@ -8113,6 +8113,39 @@ void test_vsg1_high_vertex_single_layer_no_truncation(void) {
     ws.release();
 }
 
+void test_wifi_configured_ssid_placeholder_and_ap_fallback_contract(void) {
+    WifiConfig emptyCfg;
+    emptyCfg.ssid = "";
+    TEST_ASSERT_FALSE(emptyCfg.hasConfiguredSsid());
+
+    WifiConfig placeholderCfg;
+    placeholderCfg.ssid = "MyNetwork";
+    TEST_ASSERT_FALSE(placeholderCfg.hasConfiguredSsid());
+
+    WifiConfig realCfg;
+    realCfg.ssid = "HomeWiFi_2.4G";
+    TEST_ASSERT_TRUE(realCfg.hasConfiguredSsid());
+
+    WifiConfig similarCfg;
+    similarCfg.ssid = "MyNetwork5G";
+    TEST_ASSERT_TRUE(similarCfg.hasConfiguredSsid());
+
+    // AppRuntime must use hasConfiguredSsid() for boot & loop watchdogs and apply TX power cap in pure AP mode
+    const std::string appCpp = readRepoFileForNativeTest("src/core/AppRuntime.cpp");
+    TEST_ASSERT_TRUE(appCpp.find("if (snapshot.wifi.hasConfiguredSsid())") != std::string::npos);
+    TEST_ASSERT_TRUE(appCpp.find("if (snapshot.wifi.hasConfiguredSsid() && millis() - lastWifiCheck > 10000)") != std::string::npos);
+    TEST_ASSERT_TRUE(appCpp.find("if (snapshot.wifi.hasConfiguredSsid() && millis() - lastHeadlessWifiCheck > 10000)") != std::string::npos);
+    const size_t apOnlyPos = appCpp.find("WiFi.mode(WIFI_AP);");
+    TEST_ASSERT_TRUE(apOnlyPos != std::string::npos);
+    const size_t apTxPos = appCpp.find("BoardProfile::current().configureWifiTxPower();", apOnlyPos);
+    TEST_ASSERT_TRUE(apTxPos != std::string::npos && (apTxPos - apOnlyPos) < 256U);
+
+    // Default SD starter kit network.json ships empty Wi-Fi credentials for zero-wait AP onboarding
+    const std::string sdNet = readRepoFileForNativeTest("release/sdCard/config/network.json");
+    TEST_ASSERT_TRUE(sdNet.find("\"ssid\": \"\"") != std::string::npos);
+    TEST_ASSERT_TRUE(sdNet.find("\"password\": \"\"") != std::string::npos);
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -8253,6 +8286,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_frontend_sync_8bit_lock_dmdz_online_sd_and_webui_recovery);
     RUN_TEST(test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption);
     RUN_TEST(test_vsg1_high_vertex_single_layer_no_truncation);
+    RUN_TEST(test_wifi_configured_ssid_placeholder_and_ap_fallback_contract);
 
     return UNITY_END();
 }

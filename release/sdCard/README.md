@@ -3,7 +3,7 @@
 🇬🇧 English | 🇫🇷 [Français](README_FR.md) | 🇪🇸 [Español](README_ES.md)
 
 This folder is a ready-to-use starting point for your SD card: copy its contents to the root of
-a **FAT32**-formatted SD card, edit your Wi-Fi credentials in `config/network.json` (and panel geometry in `config/hardware.json` if needed), and you're ready to boot.
+a **FAT32**-formatted SD card, optionally edit your Wi-Fi credentials in `config/network.json` (or leave them blank to set Wi-Fi on first boot via the built-in `ArcadeMatrix` Wi-Fi / password `12345678` at `http://192.168.4.1`, and adjust panel geometry in `config/hardware.json` if needed), and you're ready to boot.
 
 ```
 sdCard/

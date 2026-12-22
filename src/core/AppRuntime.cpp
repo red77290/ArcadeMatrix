@@ -488,7 +488,7 @@ void AppRuntime::initialize() {
     });
 
     bool wifiConnected = false;
-    if (snapshot.wifi.ssid.length() > 0) {
+    if (snapshot.wifi.hasConfiguredSsid()) {
         WiFi.mode(WIFI_STA);
         WiFi.setHostname(snapshot.wifi.hostname.c_str());
         WiFi.setAutoReconnect(true);
@@ -529,6 +529,8 @@ void AppRuntime::initialize() {
         Serial.println("No Wi-Fi credentials provided. Starting Access Point (AP) Mode.");
         WiFi.mode(WIFI_AP);
         WiFi.softAP("ArcadeMatrix", "12345678");
+        BoardProfile::current().configureWifiTxPower();
+        WiFi.setSleep(false);
         LOGI("WiFi", "AP Mode active. SSID: 'ArcadeMatrix' (key: '12345678') | IP: %s", WiFi.softAPIP().toString().c_str());
     }
     MemTrace::mark("after WiFi init");
@@ -1723,7 +1725,7 @@ void AppRuntime::update() {
 
     if (m_matrixRecovery.headlessMode) {
         static unsigned long lastHeadlessWifiCheck = millis();
-        if (snapshot.wifi.ssid.length() > 0 && millis() - lastHeadlessWifiCheck > 10000) {
+        if (snapshot.wifi.hasConfiguredSsid() && millis() - lastHeadlessWifiCheck > 10000) {
             lastHeadlessWifiCheck = millis();
             if (WiFi.status() != WL_CONNECTED) {
                 WiFi.reconnect();
@@ -1759,7 +1761,7 @@ void AppRuntime::update() {
     // if ESP32 Arduino 2.x STA state machine stays wedged after 3 retries (30 s).
     static unsigned long lastWifiCheck = millis();
     static uint8_t wifiReconnectFails = 0;
-    if (snapshot.wifi.ssid.length() > 0 && millis() - lastWifiCheck > 10000) {
+    if (snapshot.wifi.hasConfiguredSsid() && millis() - lastWifiCheck > 10000) {
         lastWifiCheck = millis();
         if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
             wifiReconnectFails = 0;

@@ -724,7 +724,7 @@ bool ConfigLoader::loadFromSD(const char* filepath) {
     if (sdStorage.exists("/config/hardware.json") && sdStorage.exists("/config/system.json")) {
         LOGI("ConfigLoader", "Loading modular configuration from /config/...");
         if (mgr.loadAll(*this)) {
-            if (wifi.ssid.isEmpty() || wifi.ssid == "MyNetwork") {
+            if (!wifi.hasConfiguredSsid()) {
                 autoHealNetworkFromBackups(sdStorage, mgr, filepath);
             }
             if (sdStorage.exists(filepath)) {
@@ -866,7 +866,7 @@ bool __attribute__((noinline)) ConfigLoader::autoHealNetworkFromBackups(
     ModularConfigManager& mgr,
     const char* filepath
 ) {
-    if (!wifi.ssid.isEmpty() && wifi.ssid != "MyNetwork") {
+    if (wifi.hasConfiguredSsid()) {
         return false;
     }
     String bakPath = String(filepath) + ".bak";
@@ -881,7 +881,7 @@ bool __attribute__((noinline)) ConfigLoader::autoHealNetworkFromBackups(
             break;
         }
         if (!backupCfg->parseFromJson(raw.c_str())) continue;
-        if (!backupCfg->wifi.ssid.isEmpty() && backupCfg->wifi.ssid != "MyNetwork") {
+        if (backupCfg->wifi.hasConfiguredSsid()) {
             LOGW("ConfigLoader", "Auto-healing empty Wi-Fi credentials in /config/network.json from %s (SSID: '%s')",
                  candidates[i], backupCfg->wifi.ssid.c_str());
             wifi = backupCfg->wifi;

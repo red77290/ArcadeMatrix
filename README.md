@@ -33,7 +33,7 @@ Open-source **ESP32 & ESP32-S3** firmware driving **HUB75** RGB LED matrices (`6
 
 ## Quick Start (3 Steps)
 
-1. **Prepare the MicroSD card (`FAT32`)**: extract [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) to the root of the SD card, then edit **`config/network.json`** with your **`2.4 GHz` Wi-Fi** (`ssid` and `password`).
+1. **Prepare the MicroSD card (`FAT32`)**: extract [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) to the root of the SD card, then edit **`config/network.json`** with your **`2.4 GHz` Wi-Fi** (`ssid` and `password`) — or leave it blank to configure Wi-Fi on first boot via the built-in **`ArcadeMatrix`** access point (password **`12345678`** → `http://192.168.4.1`).
 2. **Flash in 1 click**: plug your ESP32 via USB and open the **[Web Installer Portal](https://red77290.github.io/ArcadeMatrix/)**:
 
 | Firmware Build | Compatible Board | Max Resolution | Web Installer Button |
@@ -42,7 +42,7 @@ Open-source **ESP32 & ESP32-S3** firmware driving **HUB75** RGB LED matrices (`6
 | **Generic ESP32-S3 (`esp32s3_n16r8`)** | 44-pin ESP32-S3-DevKitC-1 DIY (8 MB PSRAM) | `256×64` HD | **`ESP32-S3 (N16R8 / N8R8)`** |
 | **Waveshare ESP32-S3 (`esp32s3_waveshare`)** | All-in-one Waveshare ESP32-S3-RGB-Matrix (`N32R16V`) | `256×64` HD | **`Waveshare ESP32-S3 (N32R16V)`** |
 
-3. **Power with `5V` and control**: insert the MicroSD, power the LED panel with **`5V`** (never `12V`), then open **`http://arcadematrix.local`** (or the IP shown at boot) from your phone or PC.
+3. **Power with `5V` and control**: insert the MicroSD, power the LED panel with **`5V`** (never `12V`), then open **`http://arcadematrix.local`** (or the IP shown at boot — or `http://192.168.4.1` on the `ArcadeMatrix` Wi-Fi if not pre-configured) from your phone or PC.
 
 ---
 

@@ -33,7 +33,7 @@ Firmware de código abierto para **ESP32 y ESP32-S3** diseñado para controlar m
 
 ## Inicio rápido (3 pasos)
 
-1. **Preparar la tarjeta MicroSD (`FAT32`)**: descomprime [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) en la raíz de la tarjeta SD y edita **`config/network.json`** con tu **Wi-Fi `2.4 GHz`** (`ssid` y `password`).
+1. **Preparar la tarjeta MicroSD (`FAT32`)**: descomprime [`ArcadeMatrix-sdcard.zip`](https://github.com/red77290/ArcadeMatrix/releases/latest/download/ArcadeMatrix-sdcard.zip) en la raíz de la tarjeta SD y edita **`config/network.json`** con tu **Wi-Fi `2.4 GHz`** (`ssid` y `password`) — o déjalo vacío para configurar el Wi-Fi en el primer arranque mediante el punto de acceso integrado **`ArcadeMatrix`** (contraseña **`12345678`** → `http://192.168.4.1`).
 2. **Flashear en 1 clic**: conecta el ESP32 por USB y usa el **[Portal Web Installer](https://red77290.github.io/ArcadeMatrix/)**:
 
 | Versión Firmware | Placa Compatible | Resolución Máx. | Botón Web Installer |
@@ -42,7 +42,7 @@ Firmware de código abierto para **ESP32 y ESP32-S3** diseñado para controlar m
 | **ESP32-S3 Genérico (`esp32s3_n16r8`)** | ESP32-S3-DevKitC-1 de 44 pines DIY (8 MB PSRAM) | `256×64` HD | **`ESP32-S3 (N16R8 / N8R8)`** |
 | **Waveshare ESP32-S3 (`esp32s3_waveshare`)** | Placa todo-en-uno Waveshare ESP32-S3-RGB-Matrix (`N32R16V`) | `256×64` HD | **`Waveshare ESP32-S3 (N32R16V)`** |
 
-3. **Alimentar a `5V` y controlar**: inserta la MicroSD, alimenta el panel a **`5V`** (nunca `12V`) y abre **`http://arcadematrix.local`** (o la IP mostrada al arrancar) desde tu móvil o PC.
+3. **Alimentar a `5V` y controlar**: inserta la MicroSD, alimenta el panel a **`5V`** (nunca `12V`) y abre **`http://arcadematrix.local`** (o la IP mostrada al arrancar — o `http://192.168.4.1` en el Wi-Fi `ArcadeMatrix` si no estaba preconfigurado) desde tu móvil o PC.
 
 ---
 

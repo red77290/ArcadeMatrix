@@ -1,7 +1,7 @@
 {
   "wifi": {
-    "ssid": "MyNetwork",
-    "password": "SecretPassword",
+    "ssid": "",
+    "password": "",
     "hostname": "arcadematrix"
   },
   "mqtt": {
