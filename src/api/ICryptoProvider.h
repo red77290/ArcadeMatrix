@@ -9,6 +9,7 @@ struct CryptoQuote {
     float price = 0.0f;
     float change24h = 0.0f;
     String imageUrl = "";
+    uint32_t marketCapRank = 0; // 0 = unknown / unranked
     bool valid = false;
 };
 

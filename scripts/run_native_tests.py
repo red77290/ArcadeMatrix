@@ -108,6 +108,8 @@ def main():
         os.path.join(PROJECT_ROOT, "src", "engines", "WebUiSyncEngine.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "VsgSignRenderer.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "SignEngine.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "api", "CoinGeckoProvider.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "api", "YahooFinanceProvider.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "IconService.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "ArtworkService.cpp"),
         os.path.join(PROJECT_ROOT, "test", "native", "test_native_core.cpp"),

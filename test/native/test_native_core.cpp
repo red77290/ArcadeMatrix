@@ -26,6 +26,9 @@
 #include "engines/signs/BuiltinVsgCatalog.h"
 #include "services/IconService.h"
 #include "services/ArtworkService.h"
+#include "api/CoinGeckoProvider.h"
+#include "api/YahooFinanceProvider.h"
+#include "api/MarketSymbolRouter.h"
 #include "../../include/core/EngineContract.h"
 #include "engines/mqttdata/GraphPayload.h"
 #include "engines/mqttdata/FeedPayloads.h"
@@ -8146,6 +8149,186 @@ void test_wifi_configured_ssid_placeholder_and_ap_fallback_contract(void) {
     TEST_ASSERT_TRUE(sdNet.find("\"password\": \"\"") != std::string::npos);
 }
 
+void test_generic_crypto_provider_dynamic_ids_and_zero_hardcoded_lists(void) {
+    // Architectural invariant: no hardcoded symbol->id table in CoinGeckoProvider
+    // and no hardcoded CRYPTO_LIST in YahooFinanceProvider.
+    const std::string cgSrc = readRepoFileForNativeTest("src/api/CoinGeckoProvider.cpp");
+    TEST_ASSERT_TRUE(cgSrc.find("getCoinGeckoId") == std::string::npos);
+    const std::string yfSrc = readRepoFileForNativeTest("src/api/YahooFinanceProvider.cpp");
+    TEST_ASSERT_TRUE(yfSrc.find("CRYPTO_LIST") == std::string::npos);
+    TEST_ASSERT_TRUE(yfSrc.find("isCryptoSymbol") == std::string::npos);
+
+    CoinGeckoProvider cg;
+
+    // 1. Batch symbol lookup discovers IDs dynamically (including long-tail coins like XNO/KAS/TAO)
+    //    and preserves market-cap-desc precedence (never lets lower-cap duplicate overwrite top coin).
+    String batchJson =
+        "["
+        "{\"id\":\"bitcoin\",\"symbol\":\"btc\",\"current_price\":91234.5,\"price_change_percentage_24h\":2.1,\"image\":\"https://img/btc.png\",\"market_cap_rank\":1},"
+        "{\"id\":\"bittensor\",\"symbol\":\"tao\",\"current_price\":420.0,\"price_change_percentage_24h\":5.4,\"image\":\"https://img/tao.png\",\"market_cap_rank\":35},"
+        "{\"id\":\"nano\",\"symbol\":\"xno\",\"current_price\":0.85,\"price_change_percentage_24h\":3.2,\"image\":\"https://img/xno.png\",\"market_cap_rank\":528},"
+        "{\"id\":\"fake-nano-copy\",\"symbol\":\"xno\",\"current_price\":0.0002,\"price_change_percentage_24h\":-95.0,\"image\":\"https://img/fake.png\",\"market_cap_rank\":9999}"
+        "]";
+    std::map<String, CryptoQuote> quotes;
+    TEST_ASSERT_TRUE(cg.parsePrimaryBatch(batchJson, quotes));
+    TEST_ASSERT_EQUAL_STRING("bitcoin", cg.resolveCachedId("BTC").c_str());
+    TEST_ASSERT_EQUAL_STRING("bittensor", cg.resolveCachedId("TAO").c_str());
+    TEST_ASSERT_EQUAL_STRING("nano", cg.resolveCachedId("XNO").c_str());
+    TEST_ASSERT_TRUE(quotes["XNO"].valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.85f, quotes["XNO"].price);
+    TEST_ASSERT_EQUAL_UINT32(528U, quotes["XNO"].marketCapRank);
+    TEST_ASSERT_EQUAL_STRING("https://img/xno.png", quotes["XNO"].imageUrl.c_str());
+
+    // 2. Pass-2 free-text CoinGecko ID resolution (e.g. zelcash, ergo — documented in CryptoEngine)
+    String idsJson =
+        "["
+        "{\"id\":\"zelcash\",\"symbol\":\"flux\",\"current_price\":0.52,\"price_change_percentage_24h\":1.8,\"image\":\"https://img/flux.png\",\"market_cap_rank\":350},"
+        "{\"id\":\"ergo\",\"symbol\":\"erg\",\"current_price\":1.45,\"price_change_percentage_24h\":-2.3,\"image\":\"https://img/erg.png\",\"market_cap_rank\":410}"
+        "]";
+    std::map<String, String> idMap;
+    idMap["zelcash"] = "ZELCASH";
+    idMap["ergo"] = "ERGO";
+    TEST_ASSERT_TRUE(cg.parsePrimaryBatchByIds(idsJson, idMap, quotes));
+    TEST_ASSERT_TRUE(quotes["ZELCASH"].valid);
+    TEST_ASSERT_TRUE(quotes["ERGO"].valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.52f, quotes["ZELCASH"].price);
+    TEST_ASSERT_EQUAL_STRING("https://img/flux.png", quotes["ZELCASH"].imageUrl.c_str());
+    TEST_ASSERT_EQUAL_STRING("zelcash", cg.resolveCachedId("ZELCASH").c_str());
+    TEST_ASSERT_EQUAL_STRING("zelcash", cg.resolveCachedId("FLUX").c_str());
+    TEST_ASSERT_EQUAL_STRING("ergo", cg.resolveCachedId("ERG").c_str());
+
+    // 3. Lazy symbol -> CoinGecko ID lookup parser for cold fetchHistory()
+    String lookupJson = "[{\"id\":\"kaspa\",\"symbol\":\"kas\"}]";
+    TEST_ASSERT_EQUAL_STRING("kaspa", cg.parseCoinIdFromMarkets(lookupJson, "KAS").c_str());
+    TEST_ASSERT_EQUAL_STRING("", cg.parseCoinIdFromMarkets("[]", "ZELCASH").c_str());
+
+    // 4. Multi-currency simple/price parser + market_chart parser
+    float p = 0.0f, chg = 0.0f;
+    TEST_ASSERT_TRUE(cg.parseSimple("{\"nano\":{\"eur\":0.79,\"eur_24h_change\":4.2}}", "nano", "EUR", p, chg));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.79f, p);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 4.2f, chg);
+
+    float pts[8];
+    size_t cnt = 0;
+    float minP = 0.0f, maxP = 0.0f;
+    TEST_ASSERT_TRUE(cg.parseMarketChart("{\"prices\":[[1,0.80],[2,0.86],[3,0.82]]}", Timeframe::Daily, pts, 8, cnt, minP, maxP));
+    TEST_ASSERT_EQUAL(3, cnt);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.80f, minP);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.86f, maxP);
+
+    // 5. Bounded symbol->id cache cap prevents unbounded DRAM growth
+    cg.clearIdCache();
+    for (size_t i = 0; i < CoinGeckoProvider::MAX_SYMBOL_ID_CACHE + 12U; ++i) {
+        cg.cacheSymbolId(String("SYM") + String((int)i), String("coin-") + String((int)i));
+    }
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(CoinGeckoProvider::MAX_SYMBOL_ID_CACHE, cg.idCacheSize());
+}
+
+void test_market_symbol_router_and_yahoo_instrument_type(void) {
+    YahooFinanceProvider yahoo;
+    float price = 0.0f;
+    float change = 0.0f;
+    bool isCrypto = false;
+
+    // Yahoo dynamic instrumentType detection (zero CRYPTO_LIST)
+    String cryptoJson = "{\"chart\":{\"result\":[{\"meta\":{\"instrumentType\":\"CRYPTOCURRENCY\",\"regularMarketPrice\":0.85,\"previousClose\":0.80}}]}}";
+    TEST_ASSERT_TRUE(yahoo.parsePayload(cryptoJson, price, change, &isCrypto));
+    TEST_ASSERT_TRUE(isCrypto);
+    TEST_ASSERT_EQUAL_STRING("", YahooFinanceProvider::buildLogoUrl("XNO-USD", isCrypto).c_str());
+
+    String etfJson = "{\"chart\":{\"result\":[{\"meta\":{\"instrumentType\":\"ETF\",\"regularMarketPrice\":40.50,\"previousClose\":40.00}}]}}";
+    TEST_ASSERT_TRUE(yahoo.parsePayload(etfJson, price, change, &isCrypto));
+    TEST_ASSERT_FALSE(isCrypto);
+    TEST_ASSERT_EQUAL_STRING("https://eodhd.com/img/logos/US/btc.png", YahooFinanceProvider::buildLogoUrl("BTC", isCrypto).c_str());
+
+    // Explicit Yahoo syntax detection
+    TEST_ASSERT_TRUE(market::isExplicitYahooSymbol("BTC-USD"));
+    TEST_ASSERT_TRUE(market::isExplicitYahooSymbol("XNO-USD"));
+    TEST_ASSERT_TRUE(market::isExplicitYahooSymbol("BRK.B"));
+    TEST_ASSERT_TRUE(market::isExplicitYahooSymbol("^GSPC"));
+    TEST_ASSERT_FALSE(market::isExplicitYahooSymbol("BTC"));
+    TEST_ASSERT_FALSE(market::isExplicitYahooSymbol("XNO"));
+    TEST_ASSERT_FALSE(market::isExplicitYahooSymbol("NVDA"));
+
+    // Mixed Dashboard routing: default BTC/ETH/SOL/NVDA + TAO/KAS/XNO/META/COIN/BRK.B/XNO-USD
+    std::vector<String> watchlist;
+    watchlist.push_back("BTC");
+    watchlist.push_back("TAO");
+    watchlist.push_back("XNO");
+    watchlist.push_back("NVDA");
+    watchlist.push_back("META");
+    watchlist.push_back("BRK.B");
+    watchlist.push_back("XNO-USD");
+
+    std::vector<String> bare;
+    market::collectBareMarketSymbols(watchlist, bare);
+    TEST_ASSERT_EQUAL(5, bare.size()); // Excludes BRK.B and XNO-USD
+
+    std::map<String, CryptoQuote> cgQuotes;
+    CryptoQuote qBtc; qBtc.price = 90000.0f; qBtc.change24h = 2.0f; qBtc.imageUrl = "cg/btc.png"; qBtc.marketCapRank = 1; qBtc.valid = true;
+    CryptoQuote qTao; qTao.price = 420.0f; qTao.change24h = 5.0f; qTao.imageUrl = "cg/tao.png"; qTao.marketCapRank = 35; qTao.valid = true;
+    CryptoQuote qXno; qXno.price = 0.85f; qXno.change24h = 3.1f; qXno.imageUrl = "cg/xno.png"; qXno.marketCapRank = 528; qXno.valid = true;
+    CryptoQuote qMetaTok; qMetaTok.price = 0.03f; qMetaTok.change24h = -1.0f; qMetaTok.imageUrl = "cg/meta.png"; qMetaTok.marketCapRank = 950; qMetaTok.valid = true;
+    cgQuotes["BTC"] = qBtc;
+    cgQuotes["TAO"] = qTao;
+    cgQuotes["XNO"] = qXno;
+    cgQuotes["META"] = qMetaTok;
+
+    // Yahoo fallback skips authoritative Top-250 cryptos (BTC, TAO) but includes XNO, NVDA, META, BRK.B, XNO-USD
+    std::vector<String> yahooList;
+    market::buildYahooFallbackList(watchlist, cgQuotes, yahooList);
+    TEST_ASSERT_EQUAL(5, yahooList.size());
+    TEST_ASSERT_EQUAL_STRING("XNO", yahooList[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("NVDA", yahooList[1].c_str());
+    TEST_ASSERT_EQUAL_STRING("META", yahooList[2].c_str());
+    TEST_ASSERT_EQUAL_STRING("BRK.B", yahooList[3].c_str());
+    TEST_ASSERT_EQUAL_STRING("XNO-USD", yahooList[4].c_str());
+
+    // Yahoo resolves NVDA, META (Meta Platforms, beating Metadium #950!), BRK.B, XNO-USD; misses XNO (404)
+    std::map<String, StockQuote> yhQuotes;
+    StockQuote sNvda; sNvda.price = 135.0f; sNvda.change24h = 1.2f; sNvda.imageUrl = "yh/nvda.png"; sNvda.valid = true;
+    StockQuote sMeta; sMeta.price = 610.0f; sMeta.change24h = 0.9f; sMeta.imageUrl = "yh/meta.png"; sMeta.valid = true;
+    StockQuote sBrk;  sBrk.price = 460.0f;  sBrk.change24h = 0.4f;  sBrk.imageUrl = "yh/brk.png";   sBrk.valid = true;
+    StockQuote sXnoUsd; sXnoUsd.price = 0.84f; sXnoUsd.change24h = 3.0f; sXnoUsd.imageUrl = ""; sXnoUsd.valid = true;
+    yhQuotes["NVDA"] = sNvda;
+    yhQuotes["META"] = sMeta;
+    yhQuotes["BRK.B"] = sBrk;
+    yhQuotes["XNO-USD"] = sXnoUsd;
+
+    float outP = 0.0f, outC = 0.0f;
+    String outImg;
+
+    // BTC & TAO -> CoinGecko (with official icons, no Grayscale/China-RE ETF hijack!)
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("BTC", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 90000.0f, outP);
+    TEST_ASSERT_EQUAL_STRING("cg/btc.png", outImg.c_str());
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("TAO", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 420.0f, outP);
+    TEST_ASSERT_EQUAL_STRING("cg/tao.png", outImg.c_str());
+
+    // XNO -> falls back to CoinGecko (with official icon preserved!)
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("XNO", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.85f, outP);
+    TEST_ASSERT_EQUAL_STRING("cg/xno.png", outImg.c_str());
+
+    // META -> Yahoo equity wins over rank #950 Metadium token
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("META", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 610.0f, outP);
+    TEST_ASSERT_EQUAL_STRING("yh/meta.png", outImg.c_str());
+
+    // NVDA, BRK.B, XNO-USD -> Yahoo
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("NVDA", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 135.0f, outP);
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("BRK.B", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 460.0f, outP);
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("XNO-USD", cgQuotes, yhQuotes, outP, outC, outImg));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.84f, outP);
+    TEST_ASSERT_EQUAL_STRING("", outImg.c_str());
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -8287,6 +8470,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption);
     RUN_TEST(test_vsg1_high_vertex_single_layer_no_truncation);
     RUN_TEST(test_wifi_configured_ssid_placeholder_and_ap_fallback_contract);
+    RUN_TEST(test_generic_crypto_provider_dynamic_ids_and_zero_hardcoded_lists);
+    RUN_TEST(test_market_symbol_router_and_yahoo_instrument_type);
 
     return UNITY_END();
 }
