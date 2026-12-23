@@ -7738,7 +7738,7 @@ function showAddScreenModal(selectedEngineId, descriptors, instancesList, defaul
           <input type="text" id="modal-field-variant" class="input" placeholder="BTC,ETH,SOL" value="BTC,ETH">
           <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.35rem; align-items: center;">
             <span style="font-size: 0.72rem; color: var(--text-muted); margin-right: 0.2rem;">⚡ ${t('quick_presets_label', 'Quick presets:')}</span>
-            ${['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'SUI', 'LINK', 'PEPE', 'SHIB', 'NEAR', 'FLUX', 'ERG', 'KAS', 'TAO'].map(c => `
+            ${CRYPTO_QUICK_PRESETS.slice(0, 17).map(c => `
               <button type="button" class="btn btn-sm modal-quick-chip" data-val="${c}" style="font-size: 0.72rem; padding: 0.15rem 0.45rem; background: rgba(255,255,255,0.06); border-radius: 4px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;">${c}</button>
             `).join('')}
           </div>
@@ -9280,6 +9280,15 @@ function buildFileAssetWidget(field, instId, initVal) {
   return container;
 }
 
+// Shared UX quick-preset chips for crypto engines (free-text accepts any CoinGecko/Binance symbol or CoinGecko ID)
+const CRYPTO_QUICK_PRESETS = [
+  "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "SUI", "LINK",
+  "PEPE", "SHIB", "NEAR", "FLUX", "ERG", "KAS", "TAO", "DOT", "LTC", "BCH",
+  "UNI", "APT", "ICP", "FET", "RENDER", "XLM", "ETC", "AAVE", "ALGO", "FIL",
+  "ATOM", "HBAR", "POL", "ARB", "OP", "BONK", "WIF", "TIA", "SEI", "INJ",
+  "CRV", "MKR", "FTM", "RUNE", "SAND", "MANA", "AXS", "GALA", "VET", "TRX"
+];
+
 // Helper: Attach Quick-Preset chips underneath text fields (cities, cryptos, stocks, world clocks)
 function attachQuickPresets(input, fieldId, engineId) {
   let presets = [];
@@ -9294,13 +9303,7 @@ function attachQuickPresets(input, fieldId, engineId) {
       "Sydney, AU", "Dubai, AE", "Singapore, SG", "Toronto, CA"
     ];
   } else if (fieldId === 'coins' || fieldId === 'cryptos' || (fieldId === 'symbols' && eng.includes('crypto'))) {
-    presets = [
-      "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "SUI", "LINK",
-      "PEPE", "SHIB", "NEAR", "DOT", "LTC", "BCH", "UNI", "APT", "TAO", "ICP",
-      "KAS", "FET", "RENDER", "XLM", "ETC", "AAVE", "ALGO", "FIL", "ATOM", "HBAR",
-      "POL", "ARB", "OP", "BONK", "WIF", "FLUX", "ERG", "TIA", "SEI", "INJ",
-      "CRV", "MKR", "FTM", "RUNE", "SAND", "MANA", "AXS", "GALA", "VET", "TRX"
-    ];
+    presets = CRYPTO_QUICK_PRESETS;
     isMulti = true;
   } else if (fieldId === 'symbols' && eng.includes('stock')) {
     presets = [

@@ -278,6 +278,90 @@ void test_parse_yahoo_quote_and_chart(void) {
     TEST_ASSERT_EQUAL_FLOAT(150.25f, maxP);
 }
 
+#include "api/MarketSymbolRouter.h"
+
+/**
+ * @brief Tests dynamic CoinGecko symbol->id caching, market_cap_rank extraction,
+ *        duplicate-ticker precedence, and free-text CoinGecko ID resolution.
+ */
+void test_coingecko_dynamic_resolution_and_ids(void) {
+    CoinGeckoProvider provider;
+    String batchPayload =
+        "["
+        "{\"id\":\"nano\",\"symbol\":\"xno\",\"current_price\":0.85,\"price_change_percentage_24h\":3.1,\"image\":\"https://img/xno.png\",\"market_cap_rank\":528},"
+        "{\"id\":\"fake-xno-copy\",\"symbol\":\"xno\",\"current_price\":0.0001,\"price_change_percentage_24h\":-90.0,\"image\":\"https://img/fake.png\",\"market_cap_rank\":9999}"
+        "]";
+    std::map<String, CryptoQuote> quotes;
+    TEST_ASSERT_TRUE(provider.parsePrimaryBatch(batchPayload, quotes));
+    TEST_ASSERT_EQUAL_STRING("nano", provider.resolveCachedId("XNO").c_str());
+    TEST_ASSERT_TRUE(quotes["XNO"].valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.85f, quotes["XNO"].price);
+    TEST_ASSERT_EQUAL_UINT32(528U, quotes["XNO"].marketCapRank);
+    TEST_ASSERT_EQUAL_STRING("https://img/xno.png", quotes["XNO"].imageUrl.c_str());
+
+    // Pass-2 free-text CoinGecko ID resolution (e.g. zelcash, ergo)
+    String idsPayload =
+        "[{\"id\":\"zelcash\",\"symbol\":\"flux\",\"current_price\":0.55,\"price_change_percentage_24h\":1.2,\"image\":\"https://img/flux.png\",\"market_cap_rank\":350}]";
+    std::map<String, String> idMap;
+    idMap["zelcash"] = "ZELCASH";
+    TEST_ASSERT_TRUE(provider.parsePrimaryBatchByIds(idsPayload, idMap, quotes));
+    TEST_ASSERT_TRUE(quotes["ZELCASH"].valid);
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.55f, quotes["ZELCASH"].price);
+    TEST_ASSERT_EQUAL_STRING("zelcash", provider.resolveCachedId("ZELCASH").c_str());
+    TEST_ASSERT_EQUAL_STRING("zelcash", provider.resolveCachedId("FLUX").c_str());
+}
+
+/**
+ * @brief Tests Yahoo Finance dynamic instrumentType detection and logo URL policy.
+ */
+void test_yahoo_dynamic_instrument_type(void) {
+    YahooFinanceProvider provider;
+    float price = 0.0f;
+    float change = 0.0f;
+    bool isCrypto = false;
+
+    String cryptoPayload = "{\"chart\":{\"result\":[{\"meta\":{\"instrumentType\":\"CRYPTOCURRENCY\",\"regularMarketPrice\":0.85,\"previousClose\":0.80}}]}}";
+    TEST_ASSERT_TRUE(provider.parsePayload(cryptoPayload, price, change, &isCrypto));
+    TEST_ASSERT_TRUE(isCrypto);
+    TEST_ASSERT_EQUAL_STRING("", YahooFinanceProvider::buildLogoUrl("XNO-USD", isCrypto).c_str());
+
+    String equityPayload = "{\"chart\":{\"result\":[{\"meta\":{\"instrumentType\":\"EQUITY\",\"regularMarketPrice\":150.25,\"previousClose\":148.00}}]}}";
+    TEST_ASSERT_TRUE(provider.parsePayload(equityPayload, price, change, &isCrypto));
+    TEST_ASSERT_FALSE(isCrypto);
+    TEST_ASSERT_EQUAL_STRING("https://eodhd.com/img/logos/US/nvda.png", YahooFinanceProvider::buildLogoUrl("NVDA", isCrypto).c_str());
+}
+
+/**
+ * @brief Tests MarketSymbolRouter mixed crypto/stock disambiguation without hardcoded lists.
+ */
+void test_market_symbol_router_disambiguation(void) {
+    std::map<String, CryptoQuote> cg;
+    CryptoQuote btc; btc.price = 90000.0f; btc.change24h = 2.0f; btc.imageUrl = "btc.png"; btc.marketCapRank = 1; btc.valid = true;
+    CryptoQuote xno; xno.price = 0.85f; xno.change24h = 3.1f; xno.imageUrl = "xno.png"; xno.marketCapRank = 528; xno.valid = true;
+    CryptoQuote metaTok; metaTok.price = 0.03f; metaTok.change24h = -1.0f; metaTok.imageUrl = "meta.png"; metaTok.marketCapRank = 950; metaTok.valid = true;
+    cg["BTC"] = btc;
+    cg["XNO"] = xno;
+    cg["META"] = metaTok;
+
+    std::map<String, StockQuote> yh;
+    StockQuote metaStock; metaStock.price = 600.0f; metaStock.change24h = 1.5f; metaStock.imageUrl = "meta_stock.png"; metaStock.valid = true;
+    yh["META"] = metaStock;
+
+    float p = 0.0f, c = 0.0f;
+    String img;
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("BTC", cg, yh, p, c, img));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 90000.0f, p);
+    TEST_ASSERT_EQUAL_STRING("btc.png", img.c_str());
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("META", cg, yh, p, c, img));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 600.0f, p);
+    TEST_ASSERT_EQUAL_STRING("meta_stock.png", img.c_str());
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("XNO", cg, yh, p, c, img));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.85f, p);
+    TEST_ASSERT_EQUAL_STRING("xno.png", img.c_str());
+}
+
 void setup() {
     Serial.begin(115200);
     delay(100);
@@ -286,6 +370,7 @@ void setup() {
     RUN_TEST(test_parse_coingecko_simple);
     RUN_TEST(test_parse_coingecko_malformed);
     RUN_TEST(test_parse_coingecko_market_chart);
+    RUN_TEST(test_coingecko_dynamic_resolution_and_ids);
     RUN_TEST(test_parse_binance);
     RUN_TEST(test_parse_binance_malformed);
     RUN_TEST(test_parse_binance_klines);
@@ -293,6 +378,8 @@ void setup() {
     RUN_TEST(test_parse_yahoo_malformed);
     RUN_TEST(test_parse_yahoo_chart);
     RUN_TEST(test_parse_yahoo_quote_and_chart);
+    RUN_TEST(test_yahoo_dynamic_instrument_type);
+    RUN_TEST(test_market_symbol_router_disambiguation);
     RUN_TEST(test_parse_openweathermap);
     RUN_TEST(test_market_item_valid_flag_and_in_place_preservation);
     UNITY_END();

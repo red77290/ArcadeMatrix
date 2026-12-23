@@ -5,6 +5,7 @@
 #include "../../hal/HardwareHAL.h"
 #include "../../api/YahooFinanceProvider.h"
 #include "../../api/CoinGeckoProvider.h"
+#include "../../api/MarketSymbolRouter.h"
 #include "../../services/IconService.h"
 #include "../../core/net/SecureHttpClient.h"
 #include <WiFi.h>
@@ -670,22 +671,24 @@ void DashboardDataProvider::fetchMarkets() {
     std::map<String, StockQuote> stockQuotes;
     std::map<String, CryptoQuote> cryptoQuotes;
 
-    // Step 1: Batch-query Yahoo Finance for all symbols (stocks and cryptos with -USD mapping)
-    // in a single keepalive TLS session
-    YahooFinanceProvider yahooProvider;
-    yahooProvider.fetchQuotes(symbols, stockQuotes, net::OWNER_DASHBOARD);
-
-    // Step 2: For any symbols not resolved by Yahoo Finance, try CoinGecko as fallback
-    std::vector<String> remainingSymbols;
-    for (const auto& sym : symbols) {
-        if (stockQuotes.find(sym) == stockQuotes.end() || !stockQuotes[sym].valid) {
-            remainingSymbols.push_back(sym);
-        }
+    // Step 1: Batch-query CoinGecko once for bare symbols (resolves Top-250 cryptos with
+    // official icons immediately and caches long-tail crypto candidates like XNO/ERG/zelcash).
+    std::vector<String> bareSymbols;
+    market::collectBareMarketSymbols(symbols, bareSymbols);
+    if (!bareSymbols.empty() && m_isActive.load(std::memory_order_acquire)) {
+        CoinGeckoProvider cgProvider;
+        cgProvider.fetchQuotes(bareSymbols, cryptoQuotes, net::OWNER_DASHBOARD);
     }
 
-    if (!remainingSymbols.empty() && m_isActive.load(std::memory_order_acquire)) {
-        CoinGeckoProvider cgProvider;
-        cgProvider.fetchQuotes(remainingSymbols, cryptoQuotes);
+    // Step 2: Query Yahoo Finance only for explicit Yahoo symbols (BTC-USD, BRK.B, ^GSPC)
+    // and bare symbols not resolved as authoritative Top-250 cryptos (stocks + long-tail checks).
+    std::vector<String> yahooSymbols;
+    market::buildYahooFallbackList(symbols, cryptoQuotes, yahooSymbols);
+    if (!yahooSymbols.empty() &&
+        m_isActive.load(std::memory_order_acquire) &&
+        NetworkBudget::canStartTlsSession()) {
+        YahooFinanceProvider yahooProvider;
+        yahooProvider.fetchQuotes(yahooSymbols, stockQuotes, net::OWNER_DASHBOARD);
     }
 
     // Step 3: Populate the published double-buffered network items
@@ -699,23 +702,8 @@ void DashboardDataProvider::fetchMarkets() {
         float fetchedPrice = 0.0f;
         float fetchedChange = 0.0f;
         String fetchedImgUrl = "";
-        bool fetchSuccess = false;
-
-        auto itS = stockQuotes.find(sym);
-        if (itS != stockQuotes.end() && itS->second.valid) {
-            fetchedPrice = itS->second.price;
-            fetchedChange = itS->second.change24h;
-            fetchedImgUrl = itS->second.imageUrl;
-            fetchSuccess = true;
-        } else {
-            auto itC = cryptoQuotes.find(sym);
-            if (itC != cryptoQuotes.end() && itC->second.valid) {
-                fetchedPrice = itC->second.price;
-                fetchedChange = itC->second.change24h;
-                fetchedImgUrl = itC->second.imageUrl;
-                fetchSuccess = true;
-            }
-        }
+        bool fetchSuccess = market::selectWinningMarketQuote(
+            sym, cryptoQuotes, stockQuotes, fetchedPrice, fetchedChange, fetchedImgUrl);
 
         if (s >= m_netBuffers[writeIdx].marketCount) {
             m_netBuffers[writeIdx].marketCount = (uint8_t)(s + 1);
