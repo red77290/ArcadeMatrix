@@ -10,7 +10,8 @@ static bool isCryptoSymbol(const String& sym) {
     static const char* const CRYPTO_LIST[] = {
         "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "DOT", "LINK",
         "TRX", "MATIC", "POL", "SHIB", "LTC", "BCH", "UNI", "NEAR", "APT", "ATOM",
-        "XLM", "XMR", "FIL", "ICP", "HBAR", "VET", "ALGO", "PEPE", "SUI", "RENDER"
+        "XLM", "XMR", "FIL", "ICP", "HBAR", "VET", "ALGO", "PEPE", "SUI", "RENDER",
+        "XNO"
     };
     for (const char* c : CRYPTO_LIST) {
         if (sym.equalsIgnoreCase(c)) return true;

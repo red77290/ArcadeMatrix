@@ -45,7 +45,8 @@ static const char* getCoinGeckoId(const String& symbol) {
         {"ARB", "arbitrum"},
         {"RNDR", "render-token"},
         {"MKR", "maker"},
-        {"AAVE", "aave"}
+        {"AAVE", "aave"},
+        {"XNO", "nano"}
     };
     for (const auto& item : TABLE) {
         if (symbol.equalsIgnoreCase(item.sym)) {
