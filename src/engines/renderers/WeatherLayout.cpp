@@ -152,15 +152,19 @@ void draw(IDrawingSurface* m, const Page& p, int ox, int oy, uint16_t shadow) {
         return;
     }
 
-    // Square / vertical panels: everything centred in a column.
+    // Square / vertical panels: everything centred in a column. Each text line has the full
+    // width, so the unabbreviated day and condition are used whenever they fit (128x64).
     WeatherIcon::draw(m, icon, (mw - 24) / 2 + ox, 14 + oy, 1);
+    char text[40];
+    fitText(p.labelLong, p.label, mw - 2, 1, text, sizeof(text));
     m->setTextColor(colorLabel);
-    m->setCursor((mw - (int)strlen(p.label) * 6) / 2 + ox, 3 + oy);
-    m->print(p.label);
-    const char* line = p.isNow ? (p.bottomShort[0] ? p.bottomShort : p.bottom) : p.desc;
+    m->setCursor((mw - textW(text, 1)) / 2 + ox, 3 + oy);
+    m->print(text);
+    if (p.isNow) fitText(p.bottom, p.bottomShort, mw - 2, 1, text, sizeof(text));
+    else fitText(p.descLong, p.desc, mw - 2, 1, text, sizeof(text));
     m->setTextColor(colorDesc);
-    m->setCursor((mw - (int)strlen(line) * 6) / 2 + ox, 40 + oy);
-    m->print(line);
+    m->setCursor((mw - textW(text, 1)) / 2 + ox, 40 + oy);
+    m->print(text);
     m->setTextColor(topColor);
     m->setCursor((mw - (int)strlen(p.top) * 6) / 2 + ox, 49 + oy);
     m->print(p.top);
