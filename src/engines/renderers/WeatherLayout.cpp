@@ -72,6 +72,38 @@ void draw(IDrawingSurface* m, const Page& p, int ox, int oy, uint16_t shadow) {
 
     const bool wide = mw >= 256 && mh >= 64;
     const bool mid = !wide && mw >= 128 && mh <= 32;
+    const bool tall = !wide && mw >= 128 && mh >= 64 && mh < 96;
+    if (tall) {
+        // 128x64: double-size icon on the left; day and the two temperatures stacked in the right
+        // column; the condition (or a now page's second line) across the full width at the bottom.
+        const int iconX = 4 + ox;
+        WeatherIcon::draw(m, icon, iconX, 4 + oy, 2);
+        const int colX = iconX + 48 + 4;
+        const int colW = mw - 4 + ox - colX;
+        char text[40];
+        m->setTextSize(1);
+        fitText(p.labelLong, p.label, colW, 1, text, sizeof(text));
+        m->setTextColor(colorLabel);
+        m->setCursor(colX + (colW - textW(text, 1)) / 2, 4 + oy);
+        m->print(text);
+
+        const int ts = (textW(p.top, 2) <= colW && (p.isNow || textW(p.bottom, 2) <= colW)) ? 2 : 1;
+        m->setTextSize(ts);
+        if (p.isNow) {
+            printShadowed(m, colX + (colW - textW(p.top, ts)) / 2, 24 + oy, p.top, topColor, shadow);
+        } else {
+            printShadowed(m, colX + (colW - textW(p.top, ts)) / 2, 16 + oy, p.top, topColor, shadow);
+            printShadowed(m, colX + (colW - textW(p.bottom, ts)) / 2, 34 + oy, p.bottom, bottomColor, shadow);
+        }
+
+        m->setTextSize(1);
+        if (p.isNow) fitText(p.bottom, p.bottomShort, mw - 4, 1, text, sizeof(text));
+        else fitText(p.descLong, p.desc, mw - 4, 1, text, sizeof(text));
+        m->setTextColor(p.isNow ? bottomColor : colorDesc);
+        m->setCursor((mw - textW(text, 1)) / 2 + ox, 55 + oy);
+        m->print(text);
+        return;
+    }
     if (wide || mid) {
         const int s = wide ? 2 : 1;
         const int margin = wide ? 8 : 4;
