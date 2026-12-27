@@ -4,6 +4,25 @@ All notable changes to the **ArcadeMatrix (ESP32)** firmware, WebUI, and tooling
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.2] - 2026-12-27
+
+### Added
+- **Dedicated `128×64` & `128×128` Weather Layout + Full Day/Condition Names**:
+  - Added a dedicated `128×64` page layout in `src/engines/renderers/WeatherLayout.cpp` (double-size 48×48 weather icon on the left, day label over size-2 high/low temperatures on the right with automatic size-1 overflow fallback, and full-width condition or NOW line 2 along the bottom), centered vertically on `128×128` panels as well (thanks to `@TooncesToo` in `#102`).
+  - Square and vertical panels (`64×64`, `32×64`) now render full unabbreviated day and condition names whenever they fit via `fitText()`, with native rendering unit tests covering `128×64`, `128×128`, `64×64`, and `32×64`.
+- **HUB75 Shift-Register Row Drivers (`SM5266P` & `595 / SM5368`)**:
+  - Wired `row_address_mode` into `MatrixEngine::begin()`: `5` enables `HUB75_I2S_CFG::SM5266P` (shift register + DE, hardware-verified on Waveshare ESP32-S3 + 2× P3 64×64 `Q3F32V4.1` panels — thanks to `@TooncesToo` in `#101`), `1` enables `HUB75_I2S_CFG::TYPE595` (`SM5368`), and `0` (plus legacy `2`–`4`) keeps `TYPE138`.
+  - Cleaned up the WebUI `hw-row-addr-type` selector (EN/FR/ES tooltips & `CONFIGURATION*.md`), logged the resolved `row_addr` decoder at boot, and added native mapping tests.
+
+### Fixed & Performance
+- **Fixed Network-Triggered mDNS Reboot (`libmdns.a` Known-Answer Null Dereference)**:
+  - Replaced the prebuilt ESP-IDF 4.4.7 `libmdns.a` with an exact source build in `lib/mdns/` adding the missing null-pointer guards in `_mdns_remove_scheduled_answer` (matching Espressif `esp-protocols@4fa3023`) and `_mdns_remove_parsed_question`, preventing reboots caused by truncated mDNS queries followed by known-answer packets (thanks to `@TooncesToo` in `#103`).
+  - Compiling `lib/mdns/` with `-Os` without unused console commands also reclaims **1,040 B of Flash** on `esp32dev`.
+- **Generic Dynamic Crypto & Stock Resolution (Zero Hardcoded Symbol Tables)**:
+  - Removed hardcoded CoinGecko symbol→ID maps and Yahoo `CRYPTO_LIST` tables in favor of dynamic `/coins/markets?symbols=...` resolution with cached IDs, 3-step Dashboard routing (`MarketSymbolRouter.h`: CoinGecko `symbols` → Yahoo Finance → CoinGecko `ids` only for non-strict-Yahoo unresolved symbols), and dynamic `meta.instrumentType` detection (`#100`).
+  - Switched CoinGecko batch parsing to zero-heap element-by-element `Stream&` streaming (`StaticJsonDocument<768>` + HTTP/1.0 single-shot against Cloudflare chunked encoding), shrank `YahooFinanceProvider::parsePayload` from a 2 KB heap doc to `StaticJsonDocument<384>`, and skipped non-US/index/FX 404 logo fetches.
+  - **`esp32dev` Dual-OTA Flash Budget**: `firmware-esp32dev.bin` drops to **`1,997,200 B`** (`-800 B` smaller than `v4.6.1`, `1,648 B` under the `1,998,848 B` Dual-OTA ceiling / `+34,416 B` under `ota_0`).
+
 ## [4.6.1] - 2026-12-22
 
 ### Improved & Fixed

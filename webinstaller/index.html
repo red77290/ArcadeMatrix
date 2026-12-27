@@ -2024,8 +2024,58 @@
 
     const FALLBACK_POSTS = {
       project: "esp32",
-      latest_version: "v4.6.1",
+      latest_version: "v4.6.2",
       posts: [
+        {
+          version: "v4.6.2",
+          date: "2026-12-27",
+          channel: "stable",
+          tags: ["NEW", "FIX", "PERF"],
+          media: "changelog/media/agenda-sync-preview.svg",
+          release_url: "https://github.com/red77290/ArcadeMatrix/releases/tag/v4.6.2",
+          title: {
+            en: "v4.6.2: mDNS Crash Fix, Dynamic Crypto Resolution, SM5266P Row Drivers & 128×64 Weather Layout",
+            fr: "v4.6.2 : Correctif Crash mDNS, Résolution Crypto Dynamique, Pilotes SM5266P & Météo 128×64",
+            es: "v4.6.2: Corrección Crash mDNS, Resolución Cripto Dinámica, Controladores SM5266P y Clima 128×64"
+          },
+          summary: {
+            en: "Eliminates network-triggered mDNS reboots on ESP32/ESP32-S3, replaces hardcoded crypto/stock symbol lists with dynamic streaming resolution, unlocks SM5266P & 595/SM5368 HUB75 row drivers, and introduces a dedicated 128×64 / 128×128 weather layout — while reclaiming 800 B of esp32dev Flash.",
+            fr: "Supprime les redémarrages déclenchés par les paquets mDNS known-answer sur ESP32/ESP32-S3, remplace les listes crypto/actions codées en dur par une résolution dynamique en streaming, active les pilotes de lignes HUB75 SM5266P & 595/SM5368 et ajoute un layout météo 128×64 / 128×128 dédié — tout en regagnant 800 o de Flash sur esp32dev.",
+            es: "Elimina los reinicios por paquetes mDNS known-answer en ESP32/ESP32-S3, sustituye las listas fijas de cripto/acciones por resolución dinámica en streaming, habilita los controladores de filas HUB75 SM5266P y 595/SM5368 e incorpora un diseño de clima dedicado 128×64 / 128×128 — ahorrando 800 B de Flash en esp32dev."
+          },
+          before_after: {
+            before: {
+              en: "Prebuilt ESP-IDF 4.4.7 libmdns.a could reboot the board on truncated mDNS known-answer packets; newer altcoins required hardcoded ID tables; SM5266P panels displayed scrambled rows; and 128×64 panels fell back to the narrow single-column weather layout.",
+              fr: "La lib précompilée libmdns.a (ESP-IDF 4.4.7) pouvait faire redémarrer la carte sur des paquets mDNS known-answer ; les nouveaux altcoins dépendaient d'une table codée en dur ; les dalles SM5266P affichaient des lignes brouillées ; et les panneaux 128×64 retombaient sur la colonne météo étroite.",
+              es: "La librería precompilada libmdns.a (ESP-IDF 4.4.7) podía reiniciar la placa con paquetes mDNS known-answer; las altcoins nuevas requerían tablas fijas; los paneles SM5266P mostraban filas desordenadas; y los paneles 128×64 usaban el diseño estrecho de una sola columna."
+            },
+            after: {
+              en: "Patched source-built mDNS handles known-answer sequences safely (-1 KB Flash on esp32dev), any crypto or stock resolves dynamically with zero heap JSON docs during TLS, SM5266P and 595/SM5368 row drivers work out of the box from WebUI, and 128×64 / 128×128 panels display a crisp double-size icon weather page.",
+              fr: "Le composant mDNS compilé depuis les sources gère les paquets known-answer sans crash (-1 Ko de Flash sur esp32dev), n'importe quelle crypto ou action est résolue dynamiquement sans allocation heap JSON pendant TLS, les pilotes SM5266P et 595/SM5368 fonctionnent depuis la WebUI, et les panneaux 128×64 / 128×128 profitent d'une page météo avec icône double taille.",
+              es: "El componente mDNS compilado desde fuentes maneja los paquetes known-answer sin fallos (-1 KB de Flash en esp32dev), cualquier cripto o acción se resuelve dinámicamente sin heap JSON durante TLS, los controladores SM5266P y 595/SM5368 funcionan desde la WebUI y los paneles 128×64 / 128×128 lucen una página de clima con icono de tamaño doble."
+            }
+          },
+          highlights: {
+            en: [
+              "FIX — mDNS Known-Answer Reboot Fix & -1 KB esp32dev Flash (#103, thanks @TooncesToo): Builds ESP-IDF 4.4.7 mdns from source with null-pointer guards in _mdns_remove_scheduled_answer and _mdns_remove_parsed_question, stopping LAN-triggered reboots while saving 1,040 B Flash on esp32dev.",
+              "NEW — Dynamic Crypto & Stock Resolution (#100): Zero hardcoded coin tables, element-by-element Stream& CoinGecko parsing (0 B JSON heap during TLS), 3-step Dashboard quota-safe routing, and StaticJsonDocument<384> Yahoo quote parsing.",
+              "NEW — SM5266P & 595/SM5368 HUB75 Row Drivers (#101, thanks @TooncesToo): Hardware-verified SM5266P row addressing (mode 5) and TYPE595/SM5368 (mode 1) with clean WebUI selector, boot decoder logging, and legacy 2–4 OTA fallback.",
+              "NEW — Dedicated 128×64 / 128×128 Weather Layout (#102, thanks @TooncesToo): Double-size 48×48 icon, stacked day + size-2 temperatures with overflow fallback, full-width condition/NOW line, and full day/condition names on 64×64 / 32×64."
+            ],
+            fr: [
+              "FIX — Correctif Reboot mDNS Known-Answer & -1 Ko Flash esp32dev (#103, merci @TooncesToo) : Compile le composant mdns ESP-IDF 4.4.7 depuis les sources avec les gardes anti-NULL dans _mdns_remove_scheduled_answer et _mdns_remove_parsed_question, éliminant les reboots réseau tout en économisant 1 040 o de Flash.",
+              "NEW — Résolution Dynamique Crypto & Actions (#100) : Zéro table de cryptos en dur, parsing CoinGecko en streaming élément par élément (0 o heap JSON pendant TLS), routage Dashboard en 3 étapes économe en quota et StaticJsonDocument<384> côté Yahoo Finance.",
+              "NEW — Pilotes de Lignes HUB75 SM5266P & 595/SM5368 (#101, merci @TooncesToo) : Support matériel validé SM5266P (mode 5) et TYPE595/SM5368 (mode 1) avec sélecteur WebUI nettoyé, log au démarrage et compatibilité OTA des anciens modes 2–4.",
+              "NEW — Layout Météo Dédié 128×64 / 128×128 (#102, merci @TooncesToo) : Icône double taille 48×48, jour + températures taille 2 avec repli anti-débordement, condition/ligne NOW pleine largeur et noms complets sur 64×64 / 32×64."
+            ],
+            es: [
+              "FIX — Corrección Reinicio mDNS Known-Answer y -1 KB Flash esp32dev (#103, gracias @TooncesToo): Compila el componente mdns de ESP-IDF 4.4.7 desde fuentes con guardas nulas en _mdns_remove_scheduled_answer y _mdns_remove_parsed_question, evitando reinicios en red y ahorrando 1 040 B de Flash.",
+              "NEW — Resolución Dinámica de Cripto y Acciones (#100): Cero tablas fijas de monedas, streaming JSON elemento por elemento en CoinGecko (0 B de heap durante TLS), enrutamiento Dashboard de 3 pasos sin desperdicio de cuota y StaticJsonDocument<384> en Yahoo Finance.",
+              "NEW — Controladores de Filas HUB75 SM5266P y 595/SM5368 (#101, gracias @TooncesToo): Soporte verificado en hardware para SM5266P (modo 5) y TYPE595/SM5368 (modo 1), selector WebUI limpio, log de arranque y compatibilidad OTA para modos 2–4.",
+              "NEW — Diseño de Clima Dedicado 128×64 / 128×128 (#102, gracias @TooncesToo): Icono doble 48×48, día y temperaturas en tamaño 2 con reducción automática, línea de condición/NOW de ancho completo y nombres completos en 64×64 / 32×64."
+            ]
+          }
+        },
         {
           version: "v4.6.1",
           date: "2026-12-22",
