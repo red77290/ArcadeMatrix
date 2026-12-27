@@ -107,6 +107,8 @@ def main():
         os.path.join(PROJECT_ROOT, "src", "engines", "PixelcadeArtResolver.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "WebUiSyncEngine.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "VsgSignRenderer.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "WeatherIcon.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "WeatherLayout.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "SignEngine.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "IconService.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "ArtworkService.cpp"),

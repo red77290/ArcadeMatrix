@@ -30,6 +30,7 @@
 #include "engines/mqttdata/GraphPayload.h"
 #include "engines/mqttdata/FeedPayloads.h"
 #include "engines/mqttdata/DataSession.h"
+#include "engines/renderers/WeatherLayout.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -8146,6 +8147,222 @@ void test_wifi_configured_ssid_placeholder_and_ap_fallback_contract(void) {
     TEST_ASSERT_TRUE(sdNet.find("\"password\": \"\"") != std::string::npos);
 }
 
+void test_hub75_row_address_mode_decoder_mapping_and_legacy_fallback(void) {
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(0)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::ShiftReg595),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(1)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Sm5266p),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(5)));
+
+    // Legacy RPi-inspired modes (2..4) and out-of-range values must safely fall back to Binary138
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(2)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(3)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(4)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(-1)));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(Hub75RowDecoder::Binary138),
+                            static_cast<uint8_t>(resolveHub75RowDecoder(99)));
+
+    // MatrixEngine must wire TYPE595, SM5266P, TYPE138, and log active row_addr at boot
+    const std::string matrixCpp = readRepoFileForNativeTest("src/core/MatrixEngine.cpp");
+    TEST_ASSERT_TRUE(matrixCpp.find("HUB75_I2S_CFG::SM5266P") != std::string::npos);
+    TEST_ASSERT_TRUE(matrixCpp.find("HUB75_I2S_CFG::TYPE595") != std::string::npos);
+    TEST_ASSERT_TRUE(matrixCpp.find("HUB75_I2S_CFG::TYPE138") != std::string::npos);
+    TEST_ASSERT_TRUE(matrixCpp.find("row_addr=%u") != std::string::npos);
+
+    // WebUI select exposes only functional ESP32 decoders (0, 1, 5) — no dead 2..4 options
+    const std::string html = readRepoFileForNativeTest("data/index.html");
+    const size_t selPos = html.find("id=\"hw-row-addr-type\"");
+    TEST_ASSERT_TRUE(selPos != std::string::npos);
+    const size_t selEnd = html.find("</select>", selPos);
+    TEST_ASSERT_TRUE(selEnd != std::string::npos);
+    const std::string selectBlock = html.substr(selPos, selEnd - selPos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"0\"") != std::string::npos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"1\"") != std::string::npos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"5\"") != std::string::npos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"2\"") == std::string::npos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"3\"") == std::string::npos);
+    TEST_ASSERT_TRUE(selectBlock.find("value=\"4\"") == std::string::npos);
+}
+
+void test_weather_layout_128x64_128x128_and_square_panels(void) {
+    struct DrawnText {
+        int16_t x;
+        int16_t y;
+        uint8_t size;
+        uint16_t color;
+        std::string text;
+    };
+    struct DrawnCircle {
+        int16_t x;
+        int16_t y;
+        int16_t r;
+    };
+    class RecordingWeatherSurface : public IDrawingSurface {
+    public:
+        int16_t curX = 0;
+        int16_t curY = 0;
+        uint8_t curSize = 1;
+        uint16_t curColor = 0;
+        std::vector<DrawnText> texts;
+        std::vector<DrawnCircle> circles;
+
+        RecordingWeatherSurface(int16_t w, int16_t h) : IDrawingSurface(w, h, w, h) {}
+        void drawPixel(int16_t, int16_t, uint16_t) override {}
+        void fillCircle(int16_t x0, int16_t y0, int16_t r, uint16_t) override {
+            circles.push_back(DrawnCircle{x0, y0, r});
+        }
+        void setCursor(int16_t x, int16_t y) override { curX = x; curY = y; }
+        void setTextColor(uint16_t c) override { curColor = c; }
+        void setTextSize(uint8_t s) override { curSize = s; }
+        void print(const char* s) override {
+            if (s) texts.push_back(DrawnText{curX, curY, curSize, curColor, std::string(s)});
+        }
+        void clear(uint16_t = 0) override {}
+        PresentationTiming present() override { return PresentationTiming{}; }
+        void blit565(const uint16_t*, int16_t, int16_t, int16_t, int16_t, int16_t = -1) override {}
+        CanvasView acquireCanvas() override { return CanvasView{}; }
+        void releaseCanvas() override {}
+        bool hasCanvas() const override { return false; }
+        CanvasStorage canvasStorage() const override { return CanvasStorage::NONE; }
+        PresentationStrategy presentationStrategy() const override { return PresentationStrategy::DIRECT_DMA_SINGLE; }
+        size_t memoryUsageBytes() const override { return 0; }
+    };
+
+    auto findText = [](const std::vector<DrawnText>& texts, const std::string& needle, uint16_t excludeShadow = 1U) -> const DrawnText* {
+        for (const auto& t : texts) {
+            if (t.text == needle && t.color != excludeShadow) return &t;
+        }
+        return nullptr;
+    };
+
+    // 1. 128x64 forecast page: double-size sun (r=12), full day name, size-2 temps, bottom condition
+    {
+        RecordingWeatherSurface s(128, 64);
+        weather_layout::Page p;
+        p.icon = "01d";
+        snprintf(p.label, sizeof(p.label), "MON");
+        snprintf(p.labelLong, sizeof(p.labelLong), "MONDAY");
+        snprintf(p.desc, sizeof(p.desc), "Cloudy");
+        snprintf(p.descLong, sizeof(p.descLong), "Partly Cloudy");
+        weather_layout::setRange(p, 70.0f, 90.0f, true);
+
+        weather_layout::draw(&s, p, 0, 0, 1U);
+
+        TEST_ASSERT_FALSE(s.circles.empty());
+        TEST_ASSERT_EQUAL_INT16(12, s.circles[0].r); // scale=2 sun radius 6*2=12
+        TEST_ASSERT_EQUAL_INT16(28, s.circles[0].x); // iconX=4 + 12*2
+        TEST_ASSERT_EQUAL_INT16(28, s.circles[0].y); // baseY=0 + 4 + 12*2
+
+        const DrawnText* lbl = findText(s.texts, "MONDAY");
+        TEST_ASSERT_NOT_NULL(lbl);
+        TEST_ASSERT_EQUAL_INT16(4, lbl->y);
+        TEST_ASSERT_EQUAL_UINT8(1U, lbl->size);
+
+        const DrawnText* top = findText(s.texts, p.top);
+        const DrawnText* bot = findText(s.texts, p.bottom);
+        TEST_ASSERT_NOT_NULL(top);
+        TEST_ASSERT_NOT_NULL(bot);
+        TEST_ASSERT_EQUAL_UINT8(2U, top->size);
+        TEST_ASSERT_EQUAL_UINT8(2U, bot->size);
+        TEST_ASSERT_EQUAL_INT16(16, top->y);
+        TEST_ASSERT_EQUAL_INT16(34, bot->y);
+
+        const DrawnText* desc = findText(s.texts, "Partly Cloudy");
+        TEST_ASSERT_NOT_NULL(desc);
+        TEST_ASSERT_EQUAL_INT16(55, desc->y);
+    }
+
+    // 2. 128x64 temperature overflow (6 chars = 70 px > 68 px column): drops cleanly to size 1
+    {
+        RecordingWeatherSurface s(128, 64);
+        weather_layout::Page p;
+        p.icon = "01d";
+        snprintf(p.label, sizeof(p.label), "MON");
+        snprintf(p.top, sizeof(p.top), "-105F!");
+        snprintf(p.bottom, sizeof(p.bottom), "-110F!");
+
+        weather_layout::draw(&s, p, 0, 0, 1U);
+
+        const DrawnText* top = findText(s.texts, "-105F!");
+        TEST_ASSERT_NOT_NULL(top);
+        TEST_ASSERT_EQUAL_UINT8(1U, top->size);
+    }
+
+    // 3. 128x64 NOW page: single size-2 reading at y=24, bottom line centred at y=55
+    {
+        RecordingWeatherSurface s(128, 64);
+        weather_layout::Page p;
+        p.isNow = true;
+        p.icon = "01d";
+        snprintf(p.label, sizeof(p.label), "NOW");
+        snprintf(p.top, sizeof(p.top), "72F");
+        snprintf(p.bottom, sizeof(p.bottom), "41%% NE 9mph");
+        snprintf(p.bottomShort, sizeof(p.bottomShort), "41%%");
+
+        weather_layout::draw(&s, p, 0, 0, 1U);
+
+        const DrawnText* top = findText(s.texts, "72F");
+        TEST_ASSERT_NOT_NULL(top);
+        TEST_ASSERT_EQUAL_UINT8(2U, top->size);
+        TEST_ASSERT_EQUAL_INT16(24, top->y);
+        const DrawnText* line2 = findText(s.texts, "41% NE 9mph");
+        TEST_ASSERT_NOT_NULL(line2);
+        TEST_ASSERT_EQUAL_INT16(55, line2->y);
+    }
+
+    // 4. 128x128 panel: uses mid64 layout centred vertically (baseY = 32), not tiny 64x64 column
+    {
+        RecordingWeatherSurface s(128, 128);
+        weather_layout::Page p;
+        p.icon = "01d";
+        snprintf(p.label, sizeof(p.label), "TUE");
+        snprintf(p.labelLong, sizeof(p.labelLong), "TUESDAY");
+        snprintf(p.descLong, sizeof(p.descLong), "Clear Sky");
+        weather_layout::setRange(p, 12.0f, 24.0f, false);
+
+        weather_layout::draw(&s, p, 0, 0, 1U);
+
+        TEST_ASSERT_FALSE(s.circles.empty());
+        TEST_ASSERT_EQUAL_INT16(12, s.circles[0].r); // double-size icon
+        TEST_ASSERT_EQUAL_INT16(60, s.circles[0].y); // baseY=32 + 4 + 24
+
+        const DrawnText* lbl = findText(s.texts, "TUESDAY");
+        TEST_ASSERT_NOT_NULL(lbl);
+        TEST_ASSERT_EQUAL_INT16(36, lbl->y); // 4 + 32
+        const DrawnText* desc = findText(s.texts, "Clear Sky");
+        TEST_ASSERT_NOT_NULL(desc);
+        TEST_ASSERT_EQUAL_INT16(87, desc->y); // 55 + 32
+    }
+
+    // 5. 64x64 and 32x64 square/vertical panels: full name when it fits, short fallback when narrow
+    {
+        RecordingWeatherSurface s64(64, 64);
+        weather_layout::Page p;
+        p.icon = "01d";
+        snprintf(p.label, sizeof(p.label), "MON");
+        snprintf(p.labelLong, sizeof(p.labelLong), "MONDAY");
+        snprintf(p.desc, sizeof(p.desc), "Clear");
+        snprintf(p.descLong, sizeof(p.descLong), "Clear Sky");
+        weather_layout::setRange(p, 10.0f, 20.0f, false);
+
+        weather_layout::draw(&s64, p, 0, 0, 1U);
+        TEST_ASSERT_EQUAL_INT16(6, s64.circles[0].r); // scale=1 sun radius 6
+        TEST_ASSERT_NOT_NULL(findText(s64.texts, "MONDAY"));
+        TEST_ASSERT_NOT_NULL(findText(s64.texts, "Clear Sky"));
+
+        RecordingWeatherSurface s32(32, 64);
+        weather_layout::draw(&s32, p, 0, 0, 1U);
+        TEST_ASSERT_NULL(findText(s32.texts, "MONDAY"));
+        TEST_ASSERT_NOT_NULL(findText(s32.texts, "MON"));
+        TEST_ASSERT_NOT_NULL(findText(s32.texts, "Clear"));
+    }
+}
+
 // =========================================================================
 // Main Runner (Unity Execution)
 // =========================================================================
@@ -8287,6 +8504,8 @@ int main(int argc, char** argv) {
     RUN_TEST(test_vsg1_vector_sign_decoder_solid_3d_wide_cube_and_preemption);
     RUN_TEST(test_vsg1_high_vertex_single_layer_no_truncation);
     RUN_TEST(test_wifi_configured_ssid_placeholder_and_ap_fallback_contract);
+    RUN_TEST(test_hub75_row_address_mode_decoder_mapping_and_legacy_fallback);
+    RUN_TEST(test_weather_layout_128x64_128x128_and_square_panels);
 
     return UNITY_END();
 }

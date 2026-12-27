@@ -31,17 +31,22 @@ public:
         (void)r;
         drawPixel(x0, y0, color);
     }
+    virtual void fillCircle(int16_t x0, int16_t y0, int16_t r, uint16_t color) {
+        (void)r;
+        drawPixel(x0, y0, color);
+    }
     virtual void drawChar(int16_t x, int16_t y, unsigned char c, uint16_t color, uint16_t bg, uint8_t size) {
         (void)c; (void)bg; (void)size;
         drawPixel(x, y, color);
     }
     virtual void fillScreen(uint16_t color) { (void)color; }
-    void setCursor(int16_t x, int16_t y) { (void)x; (void)y; }
-    void setTextColor(uint16_t c) { (void)c; }
-    void setTextSize(uint8_t s) { (void)s; }
+    virtual void cp437(bool x = true) { (void)x; }
+    virtual void setCursor(int16_t x, int16_t y) { (void)x; (void)y; }
+    virtual void setTextColor(uint16_t c) { (void)c; }
+    virtual void setTextSize(uint8_t s) { (void)s; }
     void setTextWrap(bool w) { (void)w; }
     void setFont(const void* f = nullptr) { (void)f; }
-    void print(const char* s) { (void)s; }
+    virtual void print(const char* s) { (void)s; }
     int16_t width() const { return _width; }
     int16_t height() const { return _height; }
     uint8_t getRotation() const { return rotation; }
