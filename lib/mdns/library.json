@@ -1,0 +1,8 @@
+{
+  "name": "mdns",
+  "version": "4.4.7",
+  "description": "ESP-IDF v4.4.7 mdns component (commit 38eeba213a) with two added null checks, marked 'ArcadeMatrix patch' in mdns.c. Replaces the prebuilt libmdns.a of the Arduino core.",
+  "license": "Apache-2.0",
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}
