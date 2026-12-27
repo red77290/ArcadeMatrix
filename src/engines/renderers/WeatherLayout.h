@@ -8,6 +8,7 @@ class IDrawingSurface;
  * The weather page layout, shared by every screen that shows a forecast page so they look the same
  * (the same pixels as the RPi firmware's weather screen):
  *  - 256x64 and 128x32: icon | day label + condition | the two temperatures right-aligned;
+ *  - 128x64: double-size icon | day label over the two temperatures, condition along the bottom;
  *  - 64x32 and square/vertical panels: the compact layouts.
  * Temperatures carry the degree sign ("90°F"); in °F the high is on top and the low below (US
  * convention), in °C the low is on top. A "now" page (the MQTT Data engine's weather NOW page) shows a
