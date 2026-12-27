@@ -14,7 +14,8 @@ public:
 
     bool fetchQuote(const String& symbol, float& outPrice, float& outChange, String& outImageUrl) override;
     bool fetchQuotes(const std::vector<String>& symbols, std::map<String, CryptoQuote>& outQuotes) override;
-    bool fetchQuotes(const std::vector<String>& symbols, std::map<String, CryptoQuote>& outQuotes, uint16_t ownerId);
+    bool fetchQuotes(const std::vector<String>& symbols, std::map<String, CryptoQuote>& outQuotes, uint16_t ownerId, bool allowIdFallback = true);
+    bool fetchQuotesByIds(const std::vector<String>& symbols, std::map<String, CryptoQuote>& outQuotes, uint16_t ownerId);
     bool fetchHistory(const String& symbol, Timeframe tf, float* outPoints, size_t maxPoints, size_t& outCount, float& outMin, float& outMax) override;
 
     // Dynamic symbol -> CoinGecko ID cache helpers (zero hardcoded coin table)

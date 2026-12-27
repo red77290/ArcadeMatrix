@@ -77,7 +77,11 @@ bool extractCloseSeries(JsonDocument& doc,
 } // namespace
 
 String YahooFinanceProvider::buildLogoUrl(const String& cleanSymbol, bool isCryptoInstrument) {
-    if (isCryptoInstrument || cleanSymbol.isEmpty() || cleanSymbol.indexOf('-') != -1) {
+    if (isCryptoInstrument || cleanSymbol.isEmpty() ||
+        cleanSymbol.indexOf('-') != -1 ||
+        cleanSymbol.indexOf('^') != -1 ||
+        cleanSymbol.indexOf('=') != -1 ||
+        cleanSymbol.indexOf('.') != -1) {
         return "";
     }
     String lowerSymbol = cleanSymbol;
@@ -132,7 +136,8 @@ bool YahooFinanceProvider::parsePayload(Stream& stream, float& outPrice, float& 
     StaticJsonDocument<256> filter;
     populateMetaFilter(filter);
 
-    DynamicJsonDocument doc(2048);
+    // Filtered response carries only 4 scalar meta fields (~160 B); avoid 2 KB heap alloc during TLS.
+    StaticJsonDocument<384> doc;
     DeserializationError err = deserializeJson(doc, stream, DeserializationOption::Filter(filter));
     if (!err) {
         return extractMetaFromDoc(doc, outPrice, outChange, outIsCrypto);
@@ -145,7 +150,7 @@ bool YahooFinanceProvider::parsePayload(const String& payload, float& outPrice, 
     StaticJsonDocument<256> filter;
     populateMetaFilter(filter);
 
-    DynamicJsonDocument doc(2048);
+    StaticJsonDocument<384> doc;
     DeserializationError err = deserializeJson(doc, payload.c_str(), DeserializationOption::Filter(filter));
     if (!err) {
         return extractMetaFromDoc(doc, outPrice, outChange, outIsCrypto);

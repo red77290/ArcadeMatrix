@@ -329,6 +329,8 @@ void test_yahoo_dynamic_instrument_type(void) {
     TEST_ASSERT_TRUE(provider.parsePayload(equityPayload, price, change, &isCrypto));
     TEST_ASSERT_FALSE(isCrypto);
     TEST_ASSERT_EQUAL_STRING("https://eodhd.com/img/logos/US/nvda.png", YahooFinanceProvider::buildLogoUrl("NVDA", isCrypto).c_str());
+    TEST_ASSERT_EQUAL_STRING("", YahooFinanceProvider::buildLogoUrl("^GSPC", false).c_str());
+    TEST_ASSERT_EQUAL_STRING("", YahooFinanceProvider::buildLogoUrl("MC.PA", false).c_str());
 }
 
 /**
@@ -339,6 +341,7 @@ void test_market_symbol_router_disambiguation(void) {
     CryptoQuote btc; btc.price = 90000.0f; btc.change24h = 2.0f; btc.imageUrl = "btc.png"; btc.marketCapRank = 1; btc.valid = true;
     CryptoQuote xno; xno.price = 0.85f; xno.change24h = 3.1f; xno.imageUrl = "xno.png"; xno.marketCapRank = 528; xno.valid = true;
     CryptoQuote metaTok; metaTok.price = 0.03f; metaTok.change24h = -1.0f; metaTok.imageUrl = "meta.png"; metaTok.marketCapRank = 950; metaTok.valid = true;
+    CryptoQuote bch; bch.price = 480.0f; bch.change24h = 1.1f; bch.imageUrl = "bch.png"; bch.marketCapRank = 18; bch.valid = true;
     cg["BTC"] = btc;
     cg["XNO"] = xno;
     cg["META"] = metaTok;
@@ -346,6 +349,18 @@ void test_market_symbol_router_disambiguation(void) {
     std::map<String, StockQuote> yh;
     StockQuote metaStock; metaStock.price = 600.0f; metaStock.change24h = 1.5f; metaStock.imageUrl = "meta_stock.png"; metaStock.valid = true;
     yh["META"] = metaStock;
+
+    std::vector<String> syms;
+    syms.push_back("BTC");
+    syms.push_back("META");
+    syms.push_back("XNO");
+    syms.push_back("BITCOIN-CASH");
+    syms.push_back("BRK.B");
+    std::vector<String> idFallback;
+    market::buildCoinGeckoIdFallbackList(syms, cg, yh, idFallback);
+    TEST_ASSERT_EQUAL(1, idFallback.size());
+    TEST_ASSERT_EQUAL_STRING("BITCOIN-CASH", idFallback[0].c_str());
+    cg["BITCOIN-CASH"] = bch;
 
     float p = 0.0f, c = 0.0f;
     String img;
@@ -360,6 +375,10 @@ void test_market_symbol_router_disambiguation(void) {
     TEST_ASSERT_TRUE(market::selectWinningMarketQuote("XNO", cg, yh, p, c, img));
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.85f, p);
     TEST_ASSERT_EQUAL_STRING("xno.png", img.c_str());
+
+    TEST_ASSERT_TRUE(market::selectWinningMarketQuote("BITCOIN-CASH", cg, yh, p, c, img));
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 480.0f, p);
+    TEST_ASSERT_EQUAL_STRING("bch.png", img.c_str());
 }
 
 void setup() {

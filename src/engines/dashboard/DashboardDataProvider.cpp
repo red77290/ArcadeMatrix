@@ -671,13 +671,13 @@ void DashboardDataProvider::fetchMarkets() {
     std::map<String, StockQuote> stockQuotes;
     std::map<String, CryptoQuote> cryptoQuotes;
 
-    // Step 1: Batch-query CoinGecko once for bare symbols (resolves Top-250 cryptos with
-    // official icons immediately and caches long-tail crypto candidates like XNO/ERG/zelcash).
+    // Step 1: Single CoinGecko GET for bare ticker symbols (no Pass-2 ID fallback here so
+    // stock tickers like NVDA/AAPL/META never burn extra CoinGecko API quota).
     std::vector<String> bareSymbols;
     market::collectBareMarketSymbols(symbols, bareSymbols);
     if (!bareSymbols.empty() && m_isActive.load(std::memory_order_acquire)) {
         CoinGeckoProvider cgProvider;
-        cgProvider.fetchQuotes(bareSymbols, cryptoQuotes, net::OWNER_DASHBOARD);
+        cgProvider.fetchQuotes(bareSymbols, cryptoQuotes, net::OWNER_DASHBOARD, false);
     }
 
     // Step 2: Query Yahoo Finance only for explicit Yahoo symbols (BTC-USD, BRK.B, ^GSPC)
@@ -689,6 +689,18 @@ void DashboardDataProvider::fetchMarkets() {
         NetworkBudget::canStartTlsSession()) {
         YahooFinanceProvider yahooProvider;
         yahooProvider.fetchQuotes(yahooSymbols, stockQuotes, net::OWNER_DASHBOARD);
+    }
+
+    // Step 3: Only if symbols remain unresolved by BOTH CoinGecko Pass 1 and Yahoo (e.g.
+    // free-text CoinGecko IDs such as "zelcash", "ergo", "bitcoin-cash", "shiba-inu"),
+    // perform one CoinGecko /coins/markets?ids=... batch query.
+    std::vector<String> cgIdFallbackSymbols;
+    market::buildCoinGeckoIdFallbackList(symbols, cryptoQuotes, stockQuotes, cgIdFallbackSymbols);
+    if (!cgIdFallbackSymbols.empty() &&
+        m_isActive.load(std::memory_order_acquire) &&
+        NetworkBudget::canStartTlsSession()) {
+        CoinGeckoProvider cgIdProvider;
+        cgIdProvider.fetchQuotesByIds(cgIdFallbackSymbols, cryptoQuotes, net::OWNER_DASHBOARD);
     }
 
     // Step 3: Populate the published double-buffered network items

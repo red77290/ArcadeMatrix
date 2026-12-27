@@ -30,6 +30,27 @@ inline bool isExplicitYahooSymbol(const String& sym) {
 }
 
 /**
+ * @brief Returns true for symbols that belong strictly to Yahoo Finance (indices, FX,
+ *        exchange-suffixed equities, or explicit fiat/crypto quote pairs like BTC-USD)
+ *        and must never be sent to CoinGecko's /coins/markets?ids= fallback.
+ *
+ * Hyphenated free-text CoinGecko IDs (e.g. "bitcoin-cash", "shiba-inu", "avalanche-2")
+ * return false here so they can fall back to CoinGecko IDs if Yahoo returns 404.
+ */
+inline bool isStrictYahooOnlySymbol(const String& sym) {
+    if ((sym.indexOf('.') != -1) || (sym.indexOf('^') != -1) || (sym.indexOf('=') != -1)) {
+        return true;
+    }
+    int dash = sym.lastIndexOf('-');
+    if (dash <= 0) return false;
+    String suffix = sym.substring(dash + 1);
+    suffix.toUpperCase();
+    return (suffix == "USD") || (suffix == "EUR") || (suffix == "GBP") ||
+           (suffix == "JPY") || (suffix == "CAD") || (suffix == "AUD") ||
+           (suffix == "CHF") || (suffix == "BTC") || (suffix == "ETH");
+}
+
+/**
  * @brief Returns true if a CoinGecko quote represents a top-ranked cryptocurrency
  *        that should win without querying Yahoo Finance.
  */
@@ -78,6 +99,30 @@ inline void buildYahooFallbackList(const std::vector<String>& symbols,
 }
 
 /**
+ * @brief Builds the optional list of symbols unresolved by BOTH CoinGecko Pass 1
+ *        (/coins/markets?symbols=...) and Yahoo Finance that may be direct CoinGecko IDs
+ *        (e.g. "zelcash", "ergo", "bitcoin-cash", "shiba-inu").
+ *
+ * Regular stocks already resolved by Yahoo (NVDA, AAPL, META) and strict Yahoo-only
+ * syntax (BRK.B, ^GSPC, XNO-USD) are excluded so zero CoinGecko quota is wasted on them.
+ */
+inline void buildCoinGeckoIdFallbackList(const std::vector<String>& symbols,
+                                         const std::map<String, CryptoQuote>& cryptoQuotes,
+                                         const std::map<String, StockQuote>& stockQuotes,
+                                         std::vector<String>& outCgIdSymbols) {
+    outCgIdSymbols.clear();
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        const String& sym = symbols[i];
+        if (sym.isEmpty() || isStrictYahooOnlySymbol(sym)) continue;
+        std::map<String, CryptoQuote>::const_iterator itC = cryptoQuotes.find(sym);
+        if (itC != cryptoQuotes.end() && itC->second.valid) continue;
+        std::map<String, StockQuote>::const_iterator itS = stockQuotes.find(sym);
+        if (itS != stockQuotes.end() && itS->second.valid) continue;
+        outCgIdSymbols.push_back(sym);
+    }
+}
+
+/**
  * @brief Selects the winning quote for a mixed Dashboard watchlist symbol without
  *        relying on any hardcoded cryptocurrency symbol list.
  */
@@ -88,6 +133,7 @@ inline bool selectWinningMarketQuote(const String& sym,
                                      float& outChange,
                                      String& outImageUrl) {
     const bool explicitYahoo = isExplicitYahooSymbol(sym);
+    const bool strictYahooOnly = isStrictYahooOnlySymbol(sym);
     std::map<String, CryptoQuote>::const_iterator itC = cryptoQuotes.find(sym);
     std::map<String, StockQuote>::const_iterator itS = stockQuotes.find(sym);
 
@@ -105,7 +151,7 @@ inline bool selectWinningMarketQuote(const String& sym,
         return true;
     }
 
-    if (!explicitYahoo && itC != cryptoQuotes.end() && itC->second.valid) {
+    if (!strictYahooOnly && itC != cryptoQuotes.end() && itC->second.valid) {
         outPrice = itC->second.price;
         outChange = itC->second.change24h;
         outImageUrl = itC->second.imageUrl;
