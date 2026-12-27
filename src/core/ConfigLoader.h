@@ -63,6 +63,20 @@ struct MatrixConfig {
     int slot_transition_duration_ms = 500;
 };
 
+enum class Hub75RowDecoder : uint8_t {
+    Binary138 = 0,   ///< Default 3-to-8 binary ABCDE decoder (74HC138)
+    ShiftReg595 = 1, ///< Shift register row driver (595 / SM5368)
+    Sm5266p = 5      ///< SM5266P shift register + DE row driver
+};
+
+/// Maps persisted `row_address_mode` to an active ESP32 HUB75 line decoder.
+/// Legacy values (2..4) and out-of-range inputs safely fall back to Binary138.
+inline Hub75RowDecoder resolveHub75RowDecoder(int rowAddressMode) {
+    if (rowAddressMode == 5) return Hub75RowDecoder::Sm5266p;
+    if (rowAddressMode == 1) return Hub75RowDecoder::ShiftReg595;
+    return Hub75RowDecoder::Binary138;
+}
+
 struct WifiConfig {
     String ssid;
     String password;
