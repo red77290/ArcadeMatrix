@@ -10,3 +10,7 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# Mark vendored third-party C libraries so GitHub language stats and PR diffs exclude them.
+lib/mdns/** linguist-vendored
+lib/minimp3/** linguist-vendored
