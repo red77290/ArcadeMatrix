@@ -110,6 +110,8 @@ def main():
         os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "WeatherIcon.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "renderers", "WeatherLayout.cpp"),
         os.path.join(PROJECT_ROOT, "src", "engines", "SignEngine.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "api", "CoinGeckoProvider.cpp"),
+        os.path.join(PROJECT_ROOT, "src", "api", "YahooFinanceProvider.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "IconService.cpp"),
         os.path.join(PROJECT_ROOT, "src", "services", "ArtworkService.cpp"),
         os.path.join(PROJECT_ROOT, "test", "native", "test_native_core.cpp"),

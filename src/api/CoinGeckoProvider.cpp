@@ -1,67 +1,390 @@
 #include "CoinGeckoProvider.h"
+#if defined(ARDUINO)
 #include "../core/Logger.h"
 #include "../core/NetworkBudget.h"
 #include "../core/net/SecureHttpClient.h"
+#endif
 
-static const char* getCoinGeckoId(const String& symbol) {
-    struct SymId { const char* sym; const char* id; };
-    static const SymId TABLE[] = {
-        {"BTC", "bitcoin"},
-        {"ETH", "ethereum"},
-        {"SOL", "solana"},
-        {"BNB", "binancecoin"},
-        {"XRP", "ripple"},
-        {"DOGE", "dogecoin"},
-        {"ADA", "cardano"},
-        {"AVAX", "avalanche-2"},
-        {"DOT", "polkadot"},
-        {"LINK", "chainlink"},
-        {"TRX", "tron"},
-        {"MATIC", "matic-network"},
-        {"POL", "polygon-ecosystem-token"},
-        {"SHIB", "shiba-inu"},
-        {"LTC", "litecoin"},
-        {"BCH", "bitcoin-cash"},
-        {"UNI", "uniswap"},
-        {"NEAR", "near"},
-        {"APT", "aptos"},
-        {"ATOM", "cosmos"},
-        {"XLM", "stellar"},
-        {"XMR", "monero"},
-        {"FIL", "filecoin"},
-        {"ICP", "internet-computer"},
-        {"HBAR", "hedera-hashgraph"},
-        {"VET", "vechain"},
-        {"ALGO", "algorand"},
-        {"PEPE", "pepe"},
-        {"SUI", "sui"},
-        {"RENDER", "render-token"},
-        {"KAS", "kaspa"},
-        {"FET", "artificial-superintelligence-alliance"},
-        {"TAO", "bittensor"},
-        {"INJ", "injective-protocol"},
-        {"STX", "blockstack"},
-        {"OP", "optimism"},
-        {"ARB", "arbitrum"},
-        {"RNDR", "render-token"},
-        {"MKR", "maker"},
-        {"AAVE", "aave"}
-    };
-    for (const auto& item : TABLE) {
-        if (symbol.equalsIgnoreCase(item.sym)) {
-            return item.id;
+namespace {
+
+String normalizeUpper(const String& raw) {
+    String out = raw;
+    out.trim();
+    out.toUpperCase();
+    return out;
+}
+
+String normalizeLower(const String& raw) {
+    String out = raw;
+    out.trim();
+    out.toLowerCase();
+    return out;
+}
+
+void populateCoinObjectFilter(StaticJsonDocument<256>& filter) {
+    filter["symbol"] = true;
+    filter["current_price"] = true;
+    filter["price_change_percentage_24h"] = true;
+    filter["image"] = true;
+    filter["id"] = true;
+    filter["market_cap_rank"] = true;
+}
+
+bool isJsonWs(int c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+enum MarketsParseMode {
+    MODE_BY_SYMBOL = 0,
+    MODE_BY_IDS = 1,
+    MODE_FIND_ID = 2
+};
+
+struct MarketsStreamSink {
+    MarketsParseMode mode;
+    CoinGeckoProvider* provider;
+    std::map<String, CryptoQuote>* outQuotes;
+    const std::map<String, String>* idToRequestedKey;
+    String targetSym;
+    String firstId;
+    String matchedId;
+    bool anyValid;
+
+    MarketsStreamSink()
+        : mode(MODE_BY_SYMBOL),
+          provider(nullptr),
+          outQuotes(nullptr),
+          idToRequestedKey(nullptr),
+          anyValid(false) {}
+
+    void onCoin(JsonObject coin) {
+        if (mode == MODE_FIND_ID) {
+            if (!matchedId.isEmpty()) return; // Keep draining to ']' so keep-alive TCP pipe stays clean
+            String id = normalizeLower(String(coin["id"] | ""));
+            if (id.isEmpty()) return;
+            if (firstId.isEmpty()) firstId = id;
+            String sym = normalizeUpper(String(coin["symbol"] | ""));
+            if (!targetSym.isEmpty() && sym == targetSym) {
+                matchedId = id;
+            }
+            return;
+        }
+
+        String id = normalizeLower(String(coin["id"] | ""));
+        String sym = normalizeUpper(String(coin["symbol"] | ""));
+
+        CryptoQuote q;
+        q.price = coin["current_price"] | 0.0f;
+        q.change24h = coin["price_change_percentage_24h"] | 0.0f;
+        q.imageUrl = String(coin["image"] | "");
+        q.marketCapRank = coin["market_cap_rank"] | 0U;
+        q.valid = (q.price > 0.0f);
+        if (!q.valid) return;
+
+        if (mode == MODE_BY_SYMBOL) {
+            if (sym.isEmpty()) return;
+            // CoinGecko returns coins sorted by market_cap_desc; never let a lower-cap
+            // duplicate symbol overwrite the top-ranked coin.
+            if (outQuotes->find(sym) == outQuotes->end()) {
+                (*outQuotes)[sym] = q;
+                if (!id.isEmpty() && provider) {
+                    provider->cacheSymbolId(sym, id);
+                }
+            }
+            anyValid = true;
+            return;
+        }
+
+        // MODE_BY_IDS
+        if (id.isEmpty()) return;
+        String targetKey;
+        if (idToRequestedKey) {
+            std::map<String, String>::const_iterator reqIt = idToRequestedKey->find(id);
+            targetKey = (reqIt != idToRequestedKey->end()) ? reqIt->second : normalizeUpper(id);
+        } else {
+            targetKey = normalizeUpper(id);
+        }
+        if (!targetKey.isEmpty() && outQuotes->find(targetKey) == outQuotes->end()) {
+            (*outQuotes)[targetKey] = q;
+            if (provider) provider->cacheSymbolId(targetKey, id);
+            anyValid = true;
+        }
+        if (!sym.isEmpty() && provider) {
+            provider->cacheSymbolId(sym, id);
         }
     }
-    return nullptr;
+};
+
+#if defined(ARDUINO)
+int readNextNonWs(Stream& stream) {
+    char c = 0;
+    while (stream.readBytes(&c, 1) == 1) {
+        if (!isJsonWs(static_cast<unsigned char>(c))) {
+            return static_cast<unsigned char>(c);
+        }
+    }
+    return -1;
+}
+
+net::SecureHttpOptions makeCoinGeckoOptions(uint16_t ownerId) {
+    net::SecureHttpOptions options;
+    options.ownerId = ownerId;
+    options.requestTimeoutMs = 4500;
+    options.handshakeTimeoutSec = 6;
+    // Force HTTP/1.0 so Cloudflare never wraps /coins/markets or /market_chart in
+    // Transfer-Encoding: chunked while we stream-parse directly from res.stream().
+    options.useHttp10 = true;
+    options.keepAlive = false;
+    return options;
+}
+
+// Streams a CoinGecko /coins/markets JSON array one coin object at a time directly from Stream&
+// (reusing the firmware's existing ArduinoJson Stream deserializer with zero template bloat and
+// zero DynamicJsonDocument heap allocation during TLS).
+bool streamMarketsFromStream(Stream& stream, MarketsStreamSink& sink) {
+    if (readNextNonWs(stream) != '[') return false;
+
+    StaticJsonDocument<256> filter;
+    populateCoinObjectFilter(filter);
+    StaticJsonDocument<768> coinDoc;
+
+    for (;;) {
+        coinDoc.clear();
+        if (deserializeJson(coinDoc, stream, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+            break;
+        }
+        JsonObject coin = coinDoc.as<JsonObject>();
+        if (!coin.isNull()) {
+            sink.onCoin(coin);
+        }
+        if (readNextNonWs(stream) != ',') break;
+    }
+
+    return sink.anyValid;
+}
+#endif
+
+// Streams a CoinGecko /coins/markets JSON array string one balanced {...} coin object at a time
+// using ArduinoJson's existing const char* filtered deserializer.
+bool streamMarketsFromString(const String& payload, MarketsStreamSink& sink) {
+    const char* s = payload.c_str();
+    const size_t n = payload.length();
+    size_t pos = 0U;
+    while (pos < n && isJsonWs(static_cast<unsigned char>(s[pos]))) ++pos;
+    if (pos >= n || s[pos] != '[') return false;
+    ++pos;
+
+    StaticJsonDocument<256> filter;
+    populateCoinObjectFilter(filter);
+    StaticJsonDocument<768> coinDoc;
+
+    bool expectComma = false;
+    while (pos < n) {
+        while (pos < n && isJsonWs(static_cast<unsigned char>(s[pos]))) ++pos;
+        if (pos >= n || s[pos] == ']') break;
+        if (expectComma) {
+            if (s[pos] != ',') break;
+            ++pos;
+            while (pos < n && isJsonWs(static_cast<unsigned char>(s[pos]))) ++pos;
+            if (pos >= n || s[pos] == ']') break;
+        }
+        if (s[pos] != '{') break;
+
+        size_t start = pos;
+        int depth = 0;
+        bool inStr = false;
+        bool esc = false;
+        while (pos < n) {
+            char ch = s[pos++];
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (ch == '\\') {
+                    esc = true;
+                } else if (ch == '"') {
+                    inStr = false;
+                }
+            } else if (ch == '"') {
+                inStr = true;
+            } else if (ch == '{') {
+                ++depth;
+            } else if (ch == '}') {
+                if (--depth == 0) break;
+            }
+        }
+        if (depth != 0) break;
+
+        coinDoc.clear();
+        if (deserializeJson(coinDoc, s + start, DeserializationOption::Filter(filter)) != DeserializationError::Ok) {
+            break;
+        }
+        JsonObject coin = coinDoc.as<JsonObject>();
+        if (!coin.isNull()) {
+            sink.onCoin(coin);
+        }
+        expectComma = true;
+    }
+
+    return sink.anyValid;
+}
+
+bool extractSimplePriceDoc(JsonDocument& doc,
+                           const String& coinId,
+                           const String& vsCurrency,
+                           float& outPrice,
+                           float& outChange) {
+    String normId = normalizeLower(coinId);
+    String cur = normalizeLower(vsCurrency);
+    if (cur.isEmpty()) cur = "usd";
+
+    if (!doc.containsKey(normId.c_str())) return false;
+    JsonObject item = doc[normId.c_str()];
+    if (item.isNull()) return false;
+
+    String changeKey = cur + "_24h_change";
+    outPrice = item[cur.c_str()] | (item["usd"] | 0.0f);
+    outChange = item[changeKey.c_str()] | (item["usd_24h_change"] | 0.0f);
+    return (outPrice > 0.0f);
+}
+
+bool extractPrimarySingleDoc(JsonDocument& doc,
+                             float& outPrice,
+                             float& outChange,
+                             String& outImageUrl,
+                             String* outId,
+                             CoinGeckoProvider& provider) {
+    if (!doc.is<JsonArray>() || doc.size() == 0) return false;
+    JsonObject coin = doc[0];
+    if (coin.isNull()) return false;
+
+    outPrice = coin["current_price"] | 0.0f;
+    outChange = coin["price_change_percentage_24h"] | 0.0f;
+    outImageUrl = String(coin["image"] | "");
+    String id = normalizeLower(String(coin["id"] | ""));
+    String sym = normalizeUpper(String(coin["symbol"] | ""));
+    if (outId && !id.isEmpty()) {
+        *outId = id;
+    }
+    if (outPrice > 0.0f && !sym.isEmpty() && !id.isEmpty()) {
+        provider.cacheSymbolId(sym, id);
+    }
+    return (outPrice > 0.0f);
+}
+
+#if defined(ARDUINO)
+bool fetchIdsOnSession(CoinGeckoProvider& provider,
+                       net::SecureHttpSession& session,
+                       const String& vsCur,
+                       const std::vector<String>& symbols,
+                       std::map<String, CryptoQuote>& outQuotes,
+                       bool& rateLimited) {
+    std::map<String, String> idToRequestedKey;
+    String joinedIds = "";
+    for (size_t i = 0; i < symbols.size(); ++i) {
+        String sym = normalizeUpper(symbols[i]);
+        if (sym.isEmpty()) continue;
+        std::map<String, CryptoQuote>::const_iterator existing = outQuotes.find(sym);
+        if (existing != outQuotes.end() && existing->second.valid) continue;
+
+        String candidateId = provider.resolveCachedId(sym);
+        if (candidateId.isEmpty()) {
+            candidateId = normalizeLower(sym);
+        }
+        if (candidateId.isEmpty()) continue;
+        if (idToRequestedKey.find(candidateId) == idToRequestedKey.end()) {
+            idToRequestedKey[candidateId] = sym;
+            if (!joinedIds.isEmpty()) joinedIds += ",";
+            joinedIds += candidateId;
+        }
+    }
+    if (joinedIds.isEmpty()) return false;
+
+    String idsPath = "/api/v3/coins/markets?vs_currency=" + vsCur + "&ids=" + joinedIds;
+    auto resIds = session.get(idsPath);
+    bool found = false;
+    if (resIds.statusCode() == 429) {
+        rateLimited = true;
+        LOGW("CoinGecko", "Rate limited (HTTP 429) on ids markets query");
+    } else if (resIds.ok() && provider.parsePrimaryBatchByIds(resIds.stream(), idToRequestedKey, outQuotes)) {
+        found = true;
+    }
+    resIds.consume();
+    return found;
+}
+#endif
+
+bool downsamplePrices(const float* rawPrices,
+                      size_t n,
+                      Timeframe tf,
+                      float* outPoints,
+                      size_t maxPoints,
+                      size_t& outCount,
+                      float& outMin,
+                      float& outMax) {
+    if (n == 0 || !outPoints || maxPoints == 0) return false;
+
+    outCount = 0;
+    outMin = 1e9f;
+    outMax = -1e9f;
+
+    size_t startIdx = 0;
+    size_t endIdx = n;
+    if (tf == Timeframe::Hourly && n > 12) {
+        startIdx = n - 12;
+    }
+
+    size_t range = endIdx - startIdx;
+    size_t step = (range > maxPoints) ? (range / maxPoints) : 1;
+    if (step == 0) step = 1;
+
+    for (size_t i = startIdx; i < endIdx && outCount < maxPoints; i += step) {
+        float val = rawPrices[i];
+        outPoints[outCount++] = val;
+        if (val < outMin) outMin = val;
+        if (val > outMax) outMax = val;
+    }
+
+    return (outCount > 0 && outMin <= outMax);
+}
+
+} // namespace
+
+String CoinGeckoProvider::resolveCachedId(const String& symbol) const {
+    String upper = normalizeUpper(symbol);
+    if (upper.isEmpty()) return "";
+    std::map<String, String>::const_iterator it = m_symbolToId.find(upper);
+    return (it != m_symbolToId.end()) ? it->second : "";
+}
+
+void CoinGeckoProvider::cacheSymbolId(const String& symbol, const String& coinId) {
+    String upper = normalizeUpper(symbol);
+    String lowerId = normalizeLower(coinId);
+    if (upper.isEmpty() || lowerId.isEmpty()) return;
+
+    std::map<String, String>::iterator existing = m_symbolToId.find(upper);
+    if (existing != m_symbolToId.end()) {
+        existing->second = lowerId;
+        return;
+    }
+
+    if (m_symbolToId.size() >= MAX_SYMBOL_ID_CACHE && !m_symbolToId.empty()) {
+        m_symbolToId.erase(m_symbolToId.begin());
+    }
+    m_symbolToId[upper] = lowerId;
+}
+
+void CoinGeckoProvider::clearIdCache() {
+    m_symbolToId.clear();
 }
 
 bool CoinGeckoProvider::fetchQuote(const String& symbol, float& outPrice, float& outChange, String& outImageUrl) {
-    String upperSymbol = symbol;
-    upperSymbol.toUpperCase();
-    upperSymbol.trim();
+    String upperSymbol = normalizeUpper(symbol);
+    if (upperSymbol.isEmpty()) return false;
+    std::vector<String> single;
+    single.push_back(upperSymbol);
     std::map<String, CryptoQuote> quotes;
-    if (fetchQuotes({upperSymbol}, quotes)) {
-        auto it = quotes.find(upperSymbol);
+    if (fetchQuotes(single, quotes)) {
+        std::map<String, CryptoQuote>::const_iterator it = quotes.find(upperSymbol);
         if (it != quotes.end() && it->second.valid) {
             outPrice = it->second.price;
             outChange = it->second.change24h;
@@ -73,201 +396,211 @@ bool CoinGeckoProvider::fetchQuote(const String& symbol, float& outPrice, float&
 }
 
 bool CoinGeckoProvider::fetchQuotes(const std::vector<String>& symbols, std::map<String, CryptoQuote>& outQuotes) {
+#if defined(ARDUINO)
+    return fetchQuotes(symbols, outQuotes, net::OWNER_ANY, true);
+#else
+    (void)symbols;
+    (void)outQuotes;
+    return false;
+#endif
+}
+
+bool CoinGeckoProvider::fetchQuotes(const std::vector<String>& symbols,
+                                    std::map<String, CryptoQuote>& outQuotes,
+                                    uint16_t ownerId,
+                                    bool allowIdFallback) {
+#if !defined(ARDUINO)
+    (void)symbols;
+    (void)outQuotes;
+    (void)ownerId;
+    (void)allowIdFallback;
+    return false;
+#else
     if (symbols.empty()) return false;
-    
-    String vsCur = m_currency;
-    vsCur.toLowerCase();
+
+    String vsCur = normalizeLower(m_currency);
     if (vsCur.isEmpty()) vsCur = "usd";
 
+    std::vector<String> uniqueUpper;
     String joinedSymbols = "";
     for (size_t i = 0; i < symbols.size(); ++i) {
-        String sym = symbols[i];
-        sym.toLowerCase();
-        sym.trim();
-        if (sym.isEmpty()) continue;
+        String upper = normalizeUpper(symbols[i]);
+        if (upper.isEmpty()) continue;
+        bool duplicate = false;
+        for (size_t j = 0; j < uniqueUpper.size(); ++j) {
+            if (uniqueUpper[j] == upper) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) continue;
+        uniqueUpper.push_back(upper);
+
+        String lower = upper;
+        lower.toLowerCase();
         if (!joinedSymbols.isEmpty()) joinedSymbols += ",";
-        joinedSymbols += sym;
+        joinedSymbols += lower;
     }
     if (joinedSymbols.isEmpty()) return false;
 
-    // Single batch query to CoinGecko /coins/markets
-    String cgUrl = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=" + vsCur + "&symbols=" + joinedSymbols;
-    auto res = net::SecureHttpClient::get(cgUrl);
+    net::SecureHttpSession session("api.coingecko.com", 443, makeCoinGeckoOptions(ownerId));
+
     bool anyFound = false;
-    if (res.ok() && parsePrimaryBatch(res.stream(), outQuotes)) {
-        anyFound = !outQuotes.empty();
+    bool rateLimited = false;
+
+    // Pass 1: Single batch query by ticker symbols (/coins/markets?symbols=...)
+    // Automatically discovers and caches symbol -> CoinGecko ID for all matched coins.
+    {
+        String path = "/api/v3/coins/markets?vs_currency=" + vsCur + "&symbols=" + joinedSymbols;
+        auto res = session.get(path);
+        if (res.statusCode() == 429) {
+            rateLimited = true;
+            LOGW("CoinGecko", "Rate limited (HTTP 429) on batch markets query");
+        } else if (res.ok() && parsePrimaryBatch(res.stream(), outQuotes)) {
+            anyFound = !outQuotes.empty();
+        }
+        res.consume();
     }
 
-    // Check if any requested symbols were missed
-    std::vector<String> missingSymbols;
-    for (const auto& s : symbols) {
-        String upper = s;
-        upper.toUpperCase();
-        upper.trim();
-        if (outQuotes.find(upper) == outQuotes.end() || !outQuotes[upper].valid) {
-            missingSymbols.push_back(upper);
-        }
-    }
+    if (rateLimited || !allowIdFallback) return anyFound;
 
-    // If some were missed and we have their IDs, try simple/price with multiple IDs
-    if (!missingSymbols.empty()) {
-        String joinedIds = "";
-        for (const auto& sym : missingSymbols) {
-            auto it = m_symbolToId.find(sym);
-            if (it != m_symbolToId.end() && !it->second.isEmpty()) {
-                if (!joinedIds.isEmpty()) joinedIds += ",";
-                joinedIds += it->second;
-            }
-        }
-        if (!joinedIds.isEmpty()) {
-            String cgSimpleUrl = "https://api.coingecko.com/api/v3/simple/price?ids=" + joinedIds + "&vs_currencies=" + vsCur + "&include_24hr_change=true";
-            auto resSimple = net::SecureHttpClient::get(cgSimpleUrl);
-            if (resSimple.ok()) {
-                DynamicJsonDocument doc(2048);
-                if (deserializeJson(doc, resSimple.stream()) == DeserializationError::Ok) {
-                    for (const auto& sym : missingSymbols) {
-                        auto it = m_symbolToId.find(sym);
-                        if (it != m_symbolToId.end() && doc.containsKey(it->second)) {
-                            JsonObject item = doc[it->second];
-                            float p = item[vsCur] | 0.0f;
-                            float c = item[vsCur + "_24h_change"] | 0.0f;
-                            if (p > 0.0f) {
-                                CryptoQuote q;
-                                q.price = p;
-                                q.change24h = c;
-                                q.valid = true;
-                                outQuotes[sym] = q;
-                                anyFound = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // Pass 2: Query any entries missed by Pass 1 as CoinGecko IDs
+    // (resolves direct CoinGecko IDs such as "zelcash", "ergo", "nano" with icons and market_cap_rank).
+    if (fetchIdsOnSession(*this, session, vsCur, uniqueUpper, outQuotes, rateLimited)) {
+        anyFound = true;
     }
 
     return anyFound;
+#endif
 }
 
+bool CoinGeckoProvider::fetchQuotesByIds(const std::vector<String>& symbols,
+                                         std::map<String, CryptoQuote>& outQuotes,
+                                         uint16_t ownerId) {
+#if !defined(ARDUINO)
+    (void)symbols;
+    (void)outQuotes;
+    (void)ownerId;
+    return false;
+#else
+    if (symbols.empty()) return false;
+
+    String vsCur = normalizeLower(m_currency);
+    if (vsCur.isEmpty()) vsCur = "usd";
+
+    net::SecureHttpSession session("api.coingecko.com", 443, makeCoinGeckoOptions(ownerId));
+
+    bool rateLimited = false;
+    return fetchIdsOnSession(*this, session, vsCur, symbols, outQuotes, rateLimited);
+#endif
+}
+
+#if defined(ARDUINO)
 bool CoinGeckoProvider::parsePrimaryBatch(Stream& stream, std::map<String, CryptoQuote>& outQuotes) {
-    StaticJsonDocument<256> filter;
-    filter[0]["symbol"] = true;
-    filter[0]["current_price"] = true;
-    filter[0]["price_change_percentage_24h"] = true;
-    filter[0]["image"] = true;
-    filter[0]["id"] = true;
-
-    DynamicJsonDocument doc(4096);
-    DeserializationError err = deserializeJson(doc, stream, DeserializationOption::Filter(filter));
-    if (!err && doc.is<JsonArray>()) {
-        for (JsonObject coin : doc.as<JsonArray>()) {
-            String sym = coin["symbol"].as<String>();
-            sym.toUpperCase();
-            CryptoQuote q;
-            q.price = coin["current_price"] | 0.0f;
-            q.change24h = coin["price_change_percentage_24h"] | 0.0f;
-            q.imageUrl = coin["image"].as<String>();
-            q.valid = (q.price > 0.0f);
-            if (q.valid) {
-                outQuotes[sym] = q;
-                if (coin.containsKey("id")) {
-                    m_symbolToId[sym] = coin["id"].as<String>();
-                }
-            }
-        }
-        return !outQuotes.empty();
-    }
-    return false;
+    MarketsStreamSink sink;
+    sink.mode = MODE_BY_SYMBOL;
+    sink.provider = this;
+    sink.outQuotes = &outQuotes;
+    return streamMarketsFromStream(stream, sink);
 }
 
-bool CoinGeckoProvider::parsePrimaryBatch(const String& payload, std::map<String, CryptoQuote>& outQuotes) {
-    StaticJsonDocument<256> filter;
-    filter[0]["symbol"] = true;
-    filter[0]["current_price"] = true;
-    filter[0]["price_change_percentage_24h"] = true;
-    filter[0]["image"] = true;
-    filter[0]["id"] = true;
+bool CoinGeckoProvider::parsePrimaryBatchByIds(Stream& stream,
+                                               const std::map<String, String>& idToRequestedKey,
+                                               std::map<String, CryptoQuote>& outQuotes) {
+    MarketsStreamSink sink;
+    sink.mode = MODE_BY_IDS;
+    sink.provider = this;
+    sink.outQuotes = &outQuotes;
+    sink.idToRequestedKey = &idToRequestedKey;
+    return streamMarketsFromStream(stream, sink);
+}
 
-    DynamicJsonDocument doc(4096);
-    DeserializationError err = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
-    if (!err && doc.is<JsonArray>()) {
-        for (JsonObject coin : doc.as<JsonArray>()) {
-            String sym = coin["symbol"].as<String>();
-            sym.toUpperCase();
-            CryptoQuote q;
-            q.price = coin["current_price"] | 0.0f;
-            q.change24h = coin["price_change_percentage_24h"] | 0.0f;
-            q.imageUrl = coin["image"].as<String>();
-            q.valid = (q.price > 0.0f);
-            if (q.valid) {
-                outQuotes[sym] = q;
-                if (coin.containsKey("id")) {
-                    m_symbolToId[sym] = coin["id"].as<String>();
-                }
-            }
-        }
-        return !outQuotes.empty();
-    }
-    return false;
+String CoinGeckoProvider::parseCoinIdFromMarkets(Stream& stream, const String& symbol) {
+    MarketsStreamSink sink;
+    sink.mode = MODE_FIND_ID;
+    sink.targetSym = normalizeUpper(symbol);
+    streamMarketsFromStream(stream, sink);
+    return !sink.matchedId.isEmpty() ? sink.matchedId : sink.firstId;
 }
 
 bool CoinGeckoProvider::parsePrimary(Stream& stream, float& outPrice, float& outChange, String& outImageUrl, String* outId) {
     DynamicJsonDocument doc(2048);
     DeserializationError err = deserializeJson(doc, stream);
-    if (!err && doc.is<JsonArray>() && doc.size() > 0) {
-        JsonObject coin = doc[0];
-        outPrice = coin["current_price"] | 0.0f;
-        outChange = coin["price_change_percentage_24h"] | 0.0f;
-        outImageUrl = coin["image"].as<String>();
-        if (outId && coin.containsKey("id")) {
-            *outId = coin["id"].as<String>();
-        }
-        return (outPrice > 0.0f);
-    }
-    return false;
-}
-
-bool CoinGeckoProvider::parsePrimary(const String& payload, float& outPrice, float& outChange, String& outImageUrl, String* outId) {
-    DynamicJsonDocument doc(2048);
-    DeserializationError err = deserializeJson(doc, payload);
-    if (!err && doc.is<JsonArray>() && doc.size() > 0) {
-        JsonObject coin = doc[0];
-        outPrice = coin["current_price"] | 0.0f;
-        outChange = coin["price_change_percentage_24h"] | 0.0f;
-        outImageUrl = coin["image"].as<String>();
-        if (outId && coin.containsKey("id")) {
-            *outId = coin["id"].as<String>();
-        }
-        return (outPrice > 0.0f);
+    if (!err) {
+        return extractPrimarySingleDoc(doc, outPrice, outChange, outImageUrl, outId, *this);
     }
     return false;
 }
 
 bool CoinGeckoProvider::parseSimple(Stream& stream, const String& coinId, float& outPrice, float& outChange) {
+    return parseSimple(stream, coinId, "usd", outPrice, outChange);
+}
+
+bool CoinGeckoProvider::parseSimple(Stream& stream, const String& coinId, const String& vsCurrency, float& outPrice, float& outChange) {
     DynamicJsonDocument doc(1024);
     DeserializationError err = deserializeJson(doc, stream);
-    if (!err && doc.containsKey(coinId)) {
-        JsonObject item = doc[coinId];
-        outPrice = item["usd"] | 0.0f;
-        outChange = item["usd_24h_change"] | 0.0f;
-        return (outPrice > 0.0f);
+    if (!err) {
+        return extractSimplePriceDoc(doc, coinId, vsCurrency, outPrice, outChange);
+    }
+    return false;
+}
+#endif
+
+bool CoinGeckoProvider::parsePrimaryBatch(const String& payload, std::map<String, CryptoQuote>& outQuotes) {
+    MarketsStreamSink sink;
+    sink.mode = MODE_BY_SYMBOL;
+    sink.provider = this;
+    sink.outQuotes = &outQuotes;
+    return streamMarketsFromString(payload, sink);
+}
+
+bool CoinGeckoProvider::parsePrimaryBatchByIds(const String& payload,
+                                               const std::map<String, String>& idToRequestedKey,
+                                               std::map<String, CryptoQuote>& outQuotes) {
+    MarketsStreamSink sink;
+    sink.mode = MODE_BY_IDS;
+    sink.provider = this;
+    sink.outQuotes = &outQuotes;
+    sink.idToRequestedKey = &idToRequestedKey;
+    return streamMarketsFromString(payload, sink);
+}
+
+String CoinGeckoProvider::parseCoinIdFromMarkets(const String& payload, const String& symbol) {
+    MarketsStreamSink sink;
+    sink.mode = MODE_FIND_ID;
+    sink.targetSym = normalizeUpper(symbol);
+    streamMarketsFromString(payload, sink);
+    return !sink.matchedId.isEmpty() ? sink.matchedId : sink.firstId;
+}
+
+bool CoinGeckoProvider::parsePrimary(const String& payload, float& outPrice, float& outChange, String& outImageUrl, String* outId) {
+    DynamicJsonDocument doc(2048);
+    DeserializationError err = deserializeJson(doc, payload.c_str());
+    if (!err) {
+        return extractPrimarySingleDoc(doc, outPrice, outChange, outImageUrl, outId, *this);
     }
     return false;
 }
 
 bool CoinGeckoProvider::parseSimple(const String& payload, const String& coinId, float& outPrice, float& outChange) {
+    return parseSimple(payload, coinId, "usd", outPrice, outChange);
+}
+
+bool CoinGeckoProvider::parseSimple(const String& payload, const String& coinId, const String& vsCurrency, float& outPrice, float& outChange) {
     DynamicJsonDocument doc(1024);
-    DeserializationError err = deserializeJson(doc, payload);
-    if (!err && doc.containsKey(coinId)) {
-        JsonObject item = doc[coinId];
-        outPrice = item["usd"] | 0.0f;
-        outChange = item["usd_24h_change"] | 0.0f;
-        return (outPrice > 0.0f);
+    DeserializationError err = deserializeJson(doc, payload.c_str());
+    if (!err) {
+        return extractSimplePriceDoc(doc, coinId, vsCurrency, outPrice, outChange);
     }
     return false;
 }
 
 bool CoinGeckoProvider::fetchHistory(const String& symbol, Timeframe tf, float* outPoints, size_t maxPoints, size_t& outCount, float& outMin, float& outMax) {
+#if !defined(ARDUINO)
+    (void)symbol; (void)tf; (void)outPoints; (void)maxPoints;
+    (void)outCount; (void)outMin; (void)outMax;
+    return false;
+#else
     if (!outPoints || maxPoints == 0) return false;
 
     // Safety guard against memory explosion
@@ -277,16 +610,41 @@ bool CoinGeckoProvider::fetchHistory(const String& symbol, Timeframe tf, float* 
         return false;
     }
 
-    String upper = symbol;
-    upper.toUpperCase();
-    const char* knownId = getCoinGeckoId(upper);
-    String coinId;
-    if (knownId) {
-        coinId = knownId;
-    } else {
-        auto it = m_symbolToId.find(upper);
-        coinId = (it != m_symbolToId.end()) ? it->second : symbol;
-        coinId.toLowerCase();
+    String upper = normalizeUpper(symbol);
+    String lower = normalizeLower(symbol);
+    if (upper.isEmpty()) return false;
+
+    net::SecureHttpSession session("api.coingecko.com", 443, makeCoinGeckoOptions(net::OWNER_CRYPTO));
+
+    // Resolve CoinGecko ID dynamically from cache; if cold (e.g. Binance->CoinGecko fallback),
+    // perform a 1-shot lookup and cache the mapping before querying market_chart.
+    String coinId = resolveCachedId(upper);
+    if (coinId.isEmpty()) {
+        String lookupPath = "/api/v3/coins/markets?vs_currency=usd&symbols=" + lower + "&per_page=1";
+        auto lookupRes = session.get(lookupPath);
+        const int lookupStatus = lookupRes.statusCode();
+        const bool lookupOk = lookupRes.ok();
+        if (lookupOk) {
+            String resolved = parseCoinIdFromMarkets(lookupRes.stream(), upper);
+            if (!resolved.isEmpty()) {
+                coinId = resolved;
+                cacheSymbolId(upper, coinId);
+            }
+        }
+        lookupRes.consume();
+
+        if (!lookupOk) {
+            if (lookupStatus == 429) {
+                LOGW("CoinGecko", "Rate limited (HTTP 429) during dynamic ID lookup for %s", upper.c_str());
+            }
+            return false;
+        }
+
+        // Lookup succeeded (HTTP 200) with no symbol match: fall back to raw lowercased token so
+        // direct CoinGecko IDs (e.g. "zelcash", "ergo", "nano") resolve on market_chart.
+        if (coinId.isEmpty()) {
+            coinId = lower;
+        }
     }
 
     const char* days = "1";
@@ -297,18 +655,22 @@ bool CoinGeckoProvider::fetchHistory(const String& symbol, Timeframe tf, float* 
         case Timeframe::Monthly: days = "30"; break;
     }
 
-    String vsCur = m_currency;
-    vsCur.toLowerCase();
+    String vsCur = normalizeLower(m_currency);
     if (vsCur.isEmpty()) vsCur = "usd";
 
-    String url = "https://api.coingecko.com/api/v3/coins/" + coinId + "/market_chart?vs_currency=" + vsCur + "&days=" + String(days);
-    auto res = net::SecureHttpClient::get(url);
+    String chartPath = "/api/v3/coins/" + coinId + "/market_chart?vs_currency=" + vsCur + "&days=" + String(days);
+    auto res = session.get(chartPath);
+    bool ok = false;
     if (res.ok() && parseMarketChart(res.stream(), tf, outPoints, maxPoints, outCount, outMin, outMax)) {
-        return true;
+        cacheSymbolId(upper, coinId);
+        ok = true;
     }
-    return false;
+    res.consume();
+    return ok;
+#endif
 }
 
+#if defined(ARDUINO)
 bool CoinGeckoProvider::parseMarketChart(Stream& stream, float* outPoints, size_t maxPoints, size_t& outCount, float& outMin, float& outMax) {
     return parseMarketChart(stream, Timeframe::Daily, outPoints, maxPoints, outCount, outMin, outMax);
 }
@@ -345,7 +707,7 @@ bool CoinGeckoProvider::parseMarketChart(Stream& stream, Timeframe tf, float* ou
         if (c == '[') break;
     }
 
-    constexpr size_t MAX_RAW_PRICES = 320;
+    static const size_t MAX_RAW_PRICES = 320U;
     float rawPrices[MAX_RAW_PRICES];
     size_t n = 0;
 
@@ -353,12 +715,10 @@ bool CoinGeckoProvider::parseMarketChart(Stream& stream, Timeframe tf, float* ou
     while ((c = readNextByte()) >= 0) {
         if (c == ']') break;
         if (c == '[') {
-            // Read until comma
             int ch = -1;
             while ((ch = readNextByte()) >= 0) {
                 if (ch == ',') break;
             }
-            // Read price float until ']'
             char numBuf[32];
             size_t numLen = 0;
             while ((ch = readNextByte()) >= 0) {
@@ -375,31 +735,9 @@ bool CoinGeckoProvider::parseMarketChart(Stream& stream, Timeframe tf, float* ou
         }
     }
 
-    if (n == 0) return false;
-
-    outCount = 0;
-    outMin = 1e9f;
-    outMax = -1e9f;
-
-    size_t startIdx = 0;
-    size_t endIdx = n;
-    if (tf == Timeframe::Hourly && n > 12) {
-        startIdx = n - 12;
-    }
-
-    size_t range = endIdx - startIdx;
-    size_t step = (range > maxPoints) ? (range / maxPoints) : 1;
-    if (step == 0) step = 1;
-
-    for (size_t i = startIdx; i < endIdx && outCount < maxPoints; i += step) {
-        float val = rawPrices[i];
-        outPoints[outCount++] = val;
-        if (val < outMin) outMin = val;
-        if (val > outMax) outMax = val;
-    }
-
-    return (outCount > 0 && outMin <= outMax);
+    return downsamplePrices(rawPrices, n, tf, outPoints, maxPoints, outCount, outMin, outMax);
 }
+#endif
 
 bool CoinGeckoProvider::parseMarketChart(const String& payload, float* outPoints, size_t maxPoints, size_t& outCount, float& outMin, float& outMax) {
     return parseMarketChart(payload, Timeframe::Daily, outPoints, maxPoints, outCount, outMin, outMax);
@@ -414,12 +752,12 @@ bool CoinGeckoProvider::parseMarketChart(const String& payload, Timeframe tf, fl
     int startArr = payload.indexOf('[', pricesPos);
     if (startArr < 0) return false;
 
-    constexpr size_t MAX_RAW_PRICES = 320;
+    static const size_t MAX_RAW_PRICES = 320U;
     float rawPrices[MAX_RAW_PRICES];
     size_t n = 0;
 
     int cur = startArr + 1;
-    int len = payload.length();
+    int len = static_cast<int>(payload.length());
 
     while (cur < len) {
         int openBracket = payload.indexOf('[', cur);
@@ -443,28 +781,5 @@ bool CoinGeckoProvider::parseMarketChart(const String& payload, Timeframe tf, fl
         if (cur < len && payload[cur] == ']') break;
     }
 
-    if (n == 0) return false;
-
-    outCount = 0;
-    outMin = 1e9f;
-    outMax = -1e9f;
-
-    size_t startIdx = 0;
-    size_t endIdx = n;
-    if (tf == Timeframe::Hourly && n > 12) {
-        startIdx = n - 12;
-    }
-
-    size_t range = endIdx - startIdx;
-    size_t step = (range > maxPoints) ? (range / maxPoints) : 1;
-    if (step == 0) step = 1;
-
-    for (size_t i = startIdx; i < endIdx && outCount < maxPoints; i += step) {
-        float val = rawPrices[i];
-        outPoints[outCount++] = val;
-        if (val < outMin) outMin = val;
-        if (val > outMax) outMax = val;
-    }
-
-    return (outCount > 0 && outMin <= outMax);
+    return downsamplePrices(rawPrices, n, tf, outPoints, maxPoints, outCount, outMin, outMax);
 }

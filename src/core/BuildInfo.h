@@ -1,10 +1,10 @@
 #pragma once
 #ifndef FIRMWARE_VERSION
-#define FIRMWARE_VERSION "4.4.1-dev"
+#define FIRMWARE_VERSION "4.6.1"
 #endif
 #ifndef BUILD_GIT_COMMIT
-#define BUILD_GIT_COMMIT "2eec77f"
+#define BUILD_GIT_COMMIT "5fcf8ad"
 #endif
 #ifndef BUILD_TIMESTAMP
-#define BUILD_TIMESTAMP "2026-12-15 18:11:13 UTC"
+#define BUILD_TIMESTAMP "2026-12-22 10:09:32 UTC"
 #endif
