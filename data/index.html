@@ -1993,11 +1993,9 @@ select.input option {
               <div class="form-group">
                 <label><span data-i18n="hw_row_addr_type_label">Row Addr Type</span> <span class="tooltip-icon" data-i18n-tooltip="tt_hw_row_addr">?</span></label>
                 <select id="hw-row-addr-type" class="input">
-                  <option value="0">0 - Direct Binary (Default)</option>
-                  <option value="1">1 - Shift Register (ShiftReg)</option>
-                  <option value="2">2 - Direct 16 Lines (AB)</option>
-                  <option value="3">3 - Direct 32 Lines (ABC)</option>
-                  <option value="4">4 - Direct 64 Lines (ABCD)</option>
+                  <option value="0">0 - Direct Binary / 74HC138 (Default)</option>
+                  <option value="1">1 - Shift Register (595 / SM5368)</option>
+                  <option value="5">5 - SM5266P (Shift Register + DE)</option>
                 </select>
               </div>
             </div>
@@ -3279,7 +3277,7 @@ const translations = {
     tt_hw_rgb: "Change this if your colors appear swapped (e.g., Red looks Blue).",
     tt_hw_limit_refresh: "Caps the DMA refresh rate in Hz. Set to 0 to leave it uncapped and let the driver pick the maximum stable rate.",
     tt_hw_driver_chip: "Selects the matrix driver IC (SHIFTREG standard, FM6124/FM6126A for P2 HD panels, ICN2038S, SM16208).",
-    tt_hw_row_addr: "Row addressing mode. 0 = direct binary (default), 1 = shift register, 2 = direct 16 lines (AB), 3 = direct 32 lines (ABC), 4 = direct 64 lines (ABCD).",
+    tt_hw_row_addr: "Row addressing mode. 0 = direct binary / 74HC138 (default), 1 = shift register (595 / SM5368), 5 = SM5266P row driver (shift register + DE).",
     tt_hw_rows: "Physical height of the matrix in pixels (LED rows), e.g. 64 for a 64x64 or 256x64 display.",
     tt_hw_cols: "Physical width of a single panel in pixels, e.g. 64 or 128. Total width equals Cols multiplied by Chain Length.",
     tt_hw_screen_rotation: "Physical mounting orientation offset. 0° = Landscape (YOKO), 90°/270° = Vertical Portrait (TATE).",
@@ -4547,7 +4545,7 @@ const translations = {
     tt_hw_rgb: "Modifiez ceci si vos couleurs sont inversées (ex: le rouge apparait bleu).",
     tt_hw_limit_refresh: "Plafonne la frequence de rafraichissement DMA en Hz. Mettez 0 pour laisser le pilote choisir la frequence stable maximale.",
     tt_hw_driver_chip: "Sélectionne le contrôleur matériel des panneaux LED (SHIFTREG standard, FM6124/FM6126A pour dalles P2 HD, ICN2038S, SM16208).",
-    tt_hw_row_addr: "Mode d'adressage des lignes. 0 = binaire direct (defaut), 1 = registre a decalage, 2 = 16 lignes directes (AB), 3 = 32 lignes directes (ABC), 4 = 64 lignes directes (ABCD).",
+    tt_hw_row_addr: "Mode d'adressage des lignes. 0 = binaire direct / 74HC138 (defaut), 1 = registre a decalage (595 / SM5368), 5 = pilote de lignes SM5266P (registre a decalage + DE).",
     tt_hw_rows: "Hauteur physique de la matrice en pixels (lignes de LED), ex. 64 pour un affichage 64x64 ou 256x64.",
     tt_hw_cols: "Largeur physique d'une seule dalle en pixels (ex. 64 ou 128). La largeur totale correspond aux colonnes multipliées par la longueur de chaîne.",
     tt_hw_screen_rotation: "Décalage d'orientation physique du montage. 0° = Paysage (YOKO), 90°/270° = Portrait vertical (TATE).",
@@ -5815,7 +5813,7 @@ const translations = {
     tt_hw_rgb: "Cambia esto si tus colores aparecen intercambiados (ej: rojo se ve azul).",
     tt_hw_limit_refresh: "Limita la frecuencia de refresco DMA en Hz. Ponlo a 0 para que el controlador elija la frecuencia estable maxima.",
     tt_hw_driver_chip: "Selecciona el chip controlador de matriz (SHIFTREG estándar, FM6124/FM6126A para dalles P2 HD, ICN2038S, SM16208).",
-    tt_hw_row_addr: "Modo de direccionamiento de filas. 0 = binario directo (predeterminado), 1 = registro de desplazamiento, 2 = 16 lineas directas (AB), 3 = 32 lineas directas (ABC), 4 = 64 lineas directas (ABCD).",
+    tt_hw_row_addr: "Modo de direccionamiento de filas. 0 = binario directo / 74HC138 (predeterminado), 1 = registro de desplazamiento (595 / SM5368), 5 = controlador de filas SM5266P (registro de desplazamiento + DE).",
     tt_hw_rows: "Altura física de la matriz en píxeles (filas LED), ej. 64 para pantallas de 64x64 o 256x64.",
     tt_hw_cols: "Ancho físico de un panel en píxeles (ej. 64 o 128). El ancho total es Columnas multiplicado por la Longitud de cadena.",
     tt_hw_screen_rotation: "Desfase de orientación física de montaje. 0° = Horizontal (YOKO), 90°/270° = Vertical (TATE).",
@@ -12230,7 +12228,8 @@ async function initSettings() {
     setVal('hw-parallel', 1);
     setVal('hw-driver-chip', matrix.driver_chip || 'SHIFTREG');
     setVal('hw-rgb', matrix.rgb_sequence || 'RGB');
-    setVal('hw-row-addr-type', matrix.row_address_mode ?? 0);
+    const rowAddrMode = Number(matrix.row_address_mode ?? 0);
+    setVal('hw-row-addr-type', (rowAddrMode === 1 || rowAddrMode === 5) ? rowAddrMode : 0);
     setVal('hw-color-depth', matrix.color_depth ?? matrix.pwm_bits ?? 0);
     setVal('hw-latch-blanking', matrix.latch_blanking ?? 4);
     setVal('hw-limit-refresh', matrix.limit_refresh_rate_hz ?? 0);

@@ -1,8 +1,8 @@
 #include "WeatherLayout.h"
-#include "../../core/drawing/IDrawingSurface.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "../../core/drawing/IDrawingSurface.h"
 #include "WeatherIcon.h"
 
 namespace weather_layout {
@@ -17,31 +17,35 @@ int textW(const char* t, int size) {
     return n ? (int)n * 6 * size - size : 0;
 }
 
-/// Long text when it fits `w`, else the short one, else the short one cut ("Partl." style).
-void fitText(const char* longText, const char* shortText, int w, int size, char* out, size_t cap) {
-    if (longText[0] && textW(longText, size) <= w) { strlcpy(out, longText, cap); return; }
-    strlcpy(out, shortText[0] ? shortText : longText, cap);
-    const int maxChars = (w + size) / (6 * size) > 1 ? (w + size) / (6 * size) : 1;
-    if ((int)strlen(out) > maxChars && (size_t)maxChars < cap) {
-        if (maxChars > 3) out[maxChars - 1] = '.';
-        out[maxChars] = '\0';
-    }
-}
-
-void printShadowed(IDrawingSurface* m, int x, int y, const char* t, uint16_t c, uint16_t shadow) {
-    m->setTextColor(shadow);
-    m->setCursor(x + 1, y + 1);
-    m->print(t);
-    m->setTextColor(c);
-    m->setCursor(x, y);
-    m->print(t);
-}
-
 void cut(char* t, int maxChars) {
     if ((int)strlen(t) > maxChars) {
         if (maxChars > 3) t[maxChars - 1] = '.';
         t[maxChars] = '\0';
     }
+}
+
+/// Long text when it fits `w`, else the short one, else the short one cut ("Partl." style).
+void fitText(const char* longText, const char* shortText, int w, int size, char* out, size_t cap) {
+    if (longText[0] && textW(longText, size) <= w) { strlcpy(out, longText, cap); return; }
+    strlcpy(out, shortText[0] ? shortText : longText, cap);
+    int maxChars = (w + size) / (6 * size);
+    if (maxChars < 1) maxChars = 1;
+    if ((size_t)maxChars < cap) cut(out, maxChars);
+}
+
+void printAt(IDrawingSurface* m, int x, int y, const char* t, uint16_t c) {
+    m->setTextColor(c);
+    m->setCursor(x, y);
+    m->print(t);
+}
+
+void printCentered(IDrawingSurface* m, int areaX, int areaW, int y, int size, const char* t, uint16_t c) {
+    printAt(m, areaX + (areaW - textW(t, size)) / 2, y, t, c);
+}
+
+void printShadowed(IDrawingSurface* m, int x, int y, const char* t, uint16_t c, uint16_t shadow) {
+    printAt(m, x + 1, y + 1, t, shadow);
+    printAt(m, x, y, t, c);
 }
 
 }  // namespace
@@ -72,6 +76,35 @@ void draw(IDrawingSurface* m, const Page& p, int ox, int oy, uint16_t shadow) {
 
     const bool wide = mw >= 256 && mh >= 64;
     const bool mid = !wide && mw >= 128 && mh <= 32;
+    const bool mid64 = !wide && mw >= 128 && mh >= 64;
+    if (mid64) {
+        // 128x64 (and vertically centred on 128x128): double-size icon on the left; day and the
+        // two temperatures stacked in the right column; condition (or now line 2) along the bottom.
+        const int baseY = (mh - 64) / 2 + oy;
+        const int iconX = 4 + ox;
+        WeatherIcon::draw(m, icon, iconX, 4 + baseY, 2);
+        const int colX = iconX + 48 + 4;
+        const int colW = mw - 4 + ox - colX;
+        char text[40];
+        m->setTextSize(1);
+        fitText(p.labelLong, p.label, colW, 1, text, sizeof(text));
+        printCentered(m, colX, colW, 4 + baseY, 1, text, colorLabel);
+
+        const int ts = (textW(p.top, 2) <= colW && (p.isNow || textW(p.bottom, 2) <= colW)) ? 2 : 1;
+        m->setTextSize(ts);
+        if (p.isNow) {
+            printShadowed(m, colX + (colW - textW(p.top, ts)) / 2, 24 + baseY, p.top, topColor, shadow);
+        } else {
+            printShadowed(m, colX + (colW - textW(p.top, ts)) / 2, 16 + baseY, p.top, topColor, shadow);
+            printShadowed(m, colX + (colW - textW(p.bottom, ts)) / 2, 34 + baseY, p.bottom, bottomColor, shadow);
+        }
+
+        m->setTextSize(1);
+        if (p.isNow) fitText(p.bottom, p.bottomShort, mw - 4, 1, text, sizeof(text));
+        else fitText(p.descLong, p.desc, mw - 4, 1, text, sizeof(text));
+        printCentered(m, ox, mw, 55 + baseY, 1, text, colorDesc);
+        return;
+    }
     if (wide || mid) {
         const int s = wide ? 2 : 1;
         const int margin = wide ? 8 : 4;
@@ -98,28 +131,20 @@ void draw(IDrawingSurface* m, const Page& p, int ox, int oy, uint16_t shadow) {
         if (wide) {
             strlcpy(text, (p.labelLong[0] && textW(p.labelLong, 2) <= midW) ? p.labelLong : p.label, sizeof(text));
             m->setTextSize(2);
-            m->setTextColor(colorLabel);
-            m->setCursor(midX, row1);
-            m->print(text);
+            printAt(m, midX, row1, text, colorLabel);
             if (!p.isNow && (p.descLong[0] || p.desc[0])) {
                 const char* desc = p.descLong[0] ? p.descLong : p.desc;
                 int size = textW(desc, 2) <= midW ? 2 : 1;
                 if (size == 1 && textW(desc, 1) > midW) desc = p.desc;   // last resort: short form
                 m->setTextSize(size);
-                m->setTextColor(colorDesc);
-                m->setCursor(midX, size == 2 ? row2 : row2 + 4);
-                m->print(desc);
+                printAt(m, midX, size == 2 ? row2 : row2 + 4, desc, colorDesc);
             }
         } else {
             fitText(p.labelLong, p.label, midW, 1, text, sizeof(text));
-            m->setTextColor(colorLabel);
-            m->setCursor(midX, row1);
-            m->print(text);
+            printAt(m, midX, row1, text, colorLabel);
             if (!p.isNow && (p.descLong[0] || p.desc[0])) {
                 fitText(p.descLong, p.desc, midW, 1, text, sizeof(text));
-                m->setTextColor(colorDesc);
-                m->setCursor(midX, row2);
-                m->print(text);
+                printAt(m, midX, row2, text, colorDesc);
             }
         }
         return;
@@ -132,42 +157,30 @@ void draw(IDrawingSurface* m, const Page& p, int ox, int oy, uint16_t shadow) {
         WeatherIcon::draw(m, icon, iconX, (mh - 24) / 2 + oy, 1);
         const int rightX = iconX + 26;
         const int maxChars = (mw - rightX - 1) / 6 > 1 ? (mw - rightX - 1) / 6 : 1;
-        m->setTextColor(colorLabel);
-        m->setCursor(rightX, 2 + oy);
-        m->print(p.label);
-        m->setTextColor(topColor);
-        m->setCursor(rightX, 11 + oy);
-        m->print(p.top);
+        printAt(m, rightX, 2 + oy, p.label, colorLabel);
+        printAt(m, rightX, 11 + oy, p.top, topColor);
         if (!p.isNow) {
-            m->setTextColor(bottomColor);
-            m->setCursor(rightX + (int)strlen(p.top) * 6 + 2, 11 + oy);
-            m->print(p.bottom);
+            printAt(m, rightX + (int)strlen(p.top) * 6 + 2, 11 + oy, p.bottom, bottomColor);
         }
         char text[40];
         strlcpy(text, p.isNow ? (p.bottomShort[0] ? p.bottomShort : p.bottom) : p.desc, sizeof(text));
         cut(text, maxChars);
-        m->setTextColor(colorDesc);
-        m->setCursor(rightX, 21 + oy);
-        m->print(text);
+        printAt(m, rightX, 21 + oy, text, colorDesc);
         return;
     }
 
-    // Square / vertical panels: everything centred in a column.
+    // Square / vertical panels (64x64, 32x64): everything centred in a column. Each text line has
+    // the full width, so the unabbreviated day and condition are used whenever they fit.
     WeatherIcon::draw(m, icon, (mw - 24) / 2 + ox, 14 + oy, 1);
-    m->setTextColor(colorLabel);
-    m->setCursor((mw - (int)strlen(p.label) * 6) / 2 + ox, 3 + oy);
-    m->print(p.label);
-    const char* line = p.isNow ? (p.bottomShort[0] ? p.bottomShort : p.bottom) : p.desc;
-    m->setTextColor(colorDesc);
-    m->setCursor((mw - (int)strlen(line) * 6) / 2 + ox, 40 + oy);
-    m->print(line);
-    m->setTextColor(topColor);
-    m->setCursor((mw - (int)strlen(p.top) * 6) / 2 + ox, 49 + oy);
-    m->print(p.top);
+    char text[40];
+    fitText(p.labelLong, p.label, mw - 2, 1, text, sizeof(text));
+    printCentered(m, ox, mw, 3 + oy, 1, text, colorLabel);
+    if (p.isNow) fitText(p.bottom, p.bottomShort, mw - 2, 1, text, sizeof(text));
+    else fitText(p.descLong, p.desc, mw - 2, 1, text, sizeof(text));
+    printCentered(m, ox, mw, 40 + oy, 1, text, colorDesc);
+    printCentered(m, ox, mw, 49 + oy, 1, p.top, topColor);
     if (!p.isNow) {
-        m->setTextColor(bottomColor);
-        m->setCursor((mw - (int)strlen(p.bottom) * 6) / 2 + ox, 57 + oy);
-        m->print(p.bottom);
+        printCentered(m, ox, mw, 57 + oy, 1, p.bottom, bottomColor);
     }
 }
 

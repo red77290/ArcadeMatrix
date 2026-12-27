@@ -108,8 +108,9 @@ bool MatrixEngine::begin(const MatrixConfig& config, uint8_t effectiveColorDepth
     );
     uint8_t depth = effectiveColorDepth > 0 ? effectiveColorDepth : pipeRes.effectiveColorDepth;
 
-    LOGI("MatrixEngine", "Effective color depth: %u bits (configured=%d, geometry=%ux%u, psram=%d)",
-         depth, config.colorDepth, totalWidth, config.height, hasPsram);
+    const Hub75RowDecoder rowDecoder = resolveHub75RowDecoder(config.rowAddressMode);
+    LOGI("MatrixEngine", "Effective color depth: %u bits (configured=%d, geometry=%ux%u, psram=%d, row_addr=%u)",
+         depth, config.colorDepth, totalWidth, config.height, hasPsram, (unsigned)rowDecoder);
     
     mxconfig.setPixelColorDepthBits(depth);
     mxconfig.min_refresh_rate = config.limitRefreshRateHz > 0 ? config.limitRefreshRateHz : 90;
@@ -130,6 +131,17 @@ bool MatrixEngine::begin(const MatrixConfig& config, uint8_t effectiveColorDepth
         mxconfig.driver = HUB75_I2S_CFG::DP3246;
     } else {
         mxconfig.driver = HUB75_I2S_CFG::SHIFTREG;
+    }
+
+    // Row addressing (row_address_mode, see docs/CONFIGURATION.md).
+    // 1 = 595/SM5368 shift register, 5 = SM5266P shift register + DE,
+    // 0 (and legacy 2..4) = default binary ABCDE decoder (TYPE138).
+    if (rowDecoder == Hub75RowDecoder::Sm5266p) {
+        mxconfig.line_decoder = HUB75_I2S_CFG::SM5266P;
+    } else if (rowDecoder == Hub75RowDecoder::ShiftReg595) {
+        mxconfig.line_decoder = HUB75_I2S_CFG::TYPE595;
+    } else {
+        mxconfig.line_decoder = HUB75_I2S_CFG::TYPE138;
     }
 
     mxconfig.double_buff = pipeRes.descriptor.dmaDoubleBuffered;
