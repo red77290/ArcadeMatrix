@@ -4,6 +4,7 @@
 #include "ICryptoProvider.h"
 #include "IStockProvider.h"
 #include <map>
+#include <strings.h>
 #include <vector>
 
 namespace market {
@@ -43,11 +44,14 @@ inline bool isStrictYahooOnlySymbol(const String& sym) {
     }
     int dash = sym.lastIndexOf('-');
     if (dash <= 0) return false;
-    String suffix = sym.substring(dash + 1);
-    suffix.toUpperCase();
-    return (suffix == "USD") || (suffix == "EUR") || (suffix == "GBP") ||
-           (suffix == "JPY") || (suffix == "CAD") || (suffix == "AUD") ||
-           (suffix == "CHF") || (suffix == "BTC") || (suffix == "ETH");
+    const char* suf = sym.c_str() + dash + 1;
+    static const char* const kQuoteSuffixes[] = {
+        "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "BTC", "ETH"
+    };
+    for (size_t i = 0; i < (sizeof(kQuoteSuffixes) / sizeof(kQuoteSuffixes[0])); ++i) {
+        if (strcasecmp(suf, kQuoteSuffixes[i]) == 0) return true;
+    }
+    return false;
 }
 
 /**
