@@ -118,7 +118,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site _site/guide
-          cp webinstaller/index.html webinstaller/manifest-esp32dev.json webinstaller/manifest-esp32s3_waveshare.json webinstaller/manifest-esp32s3_n16r8.json _site/
+          cp webinstaller/index.html webinstaller/logo.svg webinstaller/manifest-esp32dev.json webinstaller/manifest-esp32s3_waveshare.json webinstaller/manifest-esp32s3_n16r8.json _site/
           cp -r webinstaller/bin _site/bin
           cp -r webinstaller/changelog _site/changelog
           cp docs/assets/guide/*.png _site/guide/
